@@ -64,6 +64,9 @@ const MIGRATIONS: &[&str] = &[
     crate::planning::access::MIGRATION,
     // 14: Länge des aktuellen Timer-Laufs (Zeiterfassung bei geänderter Dauer), SQL in `time/store.rs`
     crate::time::store::MIGRATION_TIMER_RUN,
+    // 15: Herkunft importierter Inhalte (Issue #554): Import-Datum/Erledigt-Datum der Tickets, Originalautor/-datum der
+    // Kommentare, Herkunft der Zeiteinträge, SQL in `planning/provenance.rs`
+    crate::planning::provenance::MIGRATION,
 ];
 
 /// Schema-Version dieser Programmversion (auch für die Rettung einer beschädigten Datenbank in eine neue Datei).

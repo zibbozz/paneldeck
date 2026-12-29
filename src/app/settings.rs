@@ -76,7 +76,7 @@ impl App {
             if let Some(p) = pos {
                 b = b.with_position(p);
             }
-            let vid = egui::ViewportId::from_hash_of(("settings_win", self.wins.cur));
+            let vid = egui::ViewportId::from_hash_of(("settings_win", self.wins.serial_of(self.wins.cur)));
             ctx.show_viewport_immediate(vid, b, |vctx, class| {
                 if class == egui::ViewportClass::Embedded {
                     self.settings_in_hub(vctx);
@@ -205,6 +205,7 @@ impl App {
     /// veraltet und beim nächsten Tippen wieder gespeichert).
     pub(super) fn reset_text_buffers(&mut self) {
         self.editor_svc.excludes_buf = None;
+        self.ed.ai.page.reset_buffers();
         self.editor_svc.reset_map_buf();
         self.models_ui.sensitive_text = None;
     }
@@ -218,28 +219,6 @@ impl App {
         }
     }
 
-    /// Ordner-Kontextmenü entfernen (Zurücksetzen).
-    pub(super) fn reset_context_menu(&mut self) {
-        let exe = self.exe.clone();
-        let shown = state::lang();
-        state::set_lang(state::persisted_lang(self.settings.language));
-        let r = crate::integration::set_context(false, &exe);
-        state::set_lang(shown);
-        match r {
-            Ok(()) => self.win_context = crate::integration::Status::Off,
-            Err(e) => self.hooks_msg = e,
-        }
-    }
-
-    /// Eintrag „In Paneldeck-Editor öffnen“ entfernen (Zurücksetzen).
-    pub(super) fn reset_edit_context(&mut self) {
-        let exe = self.exe.clone();
-        match crate::integration::set_edit_context(false, &exe) {
-            Ok(()) => self.editor_svc.edit_context = crate::integration::Status::Off,
-            Err(e) => self.hooks_msg = e,
-        }
-    }
-
     /// Globale Hooks entfernen (Zurücksetzen).
     pub(super) fn reset_hooks_global(&mut self) {
         self.hooks_msg = match hooks::global_settings_path().map(|p| hooks::uninstall_global(&p)) {
@@ -248,6 +227,11 @@ impl App {
             None => state::t("~/.claude nicht gefunden", "~/.claude not found").into(),
         };
         self.refresh_hooks_global();
+    }
+
+    /// Statuszeile ausschalten (Zurücksetzen): der frühere Eintrag kommt zurück (#457).
+    pub(super) fn reset_statusline(&mut self) {
+        self.set_statusline(false);
     }
 
     /// Offene Fenster des Hubs, die eine Seite öffnen kann (Aufräumen, Theme-Editor, Regeln beim Speichern): geht eines
@@ -404,7 +388,7 @@ impl App {
                 tut_cmd = self.settings_page(ui, cx);
                 if self.hub_dialog_sig() != before && self.settings_owns_dialogs() {
                     // Fenster des Hubs (Aufräumen, Theme-Editor, Regeln) liegen sonst hinter den Einstellungen.
-                    ui.ctx().send_viewport_cmd_to(super::multiwin::viewport_of(self.wins.cur), egui::ViewportCommand::Focus);
+                    ui.ctx().send_viewport_cmd_to(self.wins.viewport_of(self.wins.cur), egui::ViewportCommand::Focus);
                 }
                 // Ausgeblendete Zeilen (Suche) mit „Alle zeigen“.
                 let hidden = cx.hidden();
@@ -450,7 +434,7 @@ impl App {
         // Strg+Alt+S auch im Einstellungsfenster selbst (#413): nur das Fenster nach vorn holen.
         self.settings_hotkey(ctx);
         // Kürzel-Aufnahme und Rückfragen haben die Tastatur.
-        if self.capture_key.is_some() || self.settings_nav.ask.is_some() || self.remember_off_ask.is_some() || (self.settings_owns_dialogs() && self.confirm_restore.is_some()) {
+        if self.capture_key.is_some() || self.settings_nav.ask.is_some() || self.remember_off_ask.is_some() || (self.settings_owns_dialogs() && (self.confirm_restore.is_some() || self.fullbk.confirm.is_some())) {
             return;
         }
         let n = &mut self.settings_nav;
@@ -504,6 +488,7 @@ impl App {
             Page::GeneralNotifications => self.page_notifications(ui, cx),
             Page::GeneralWindow => self.page_window(ui, cx),
             Page::GeneralIntegration => self.page_integration(ui, cx),
+            Page::GeneralContextMenu => self.page_context_menu(ui, cx),
             Page::AppearanceTheme => self.page_theme(ui, cx),
             Page::AppearanceFonts => self.page_fonts(ui, cx),
             Page::AppearanceTransparency => self.page_transparency(ui, cx),
@@ -523,6 +508,8 @@ impl App {
             Page::EditorSearchFormat => self.editor_search_format_page(ui, cx),
             Page::EditorSyntax => self.editor_languages_page(ui, cx),
             Page::EditorSmart => self.editor_smart_page(ui, cx),
+            Page::EditorAi => self.editor_ai_page(ui, cx),
+            Page::EditorPack => self.editor_langpack_page(ui, cx),
             Page::EditorDiff => self.editor_compare_page(ui, cx),
             Page::EditorOnSave => {
                 block(ui, cx, "save_actions", false, |ui| self.save_actions_settings_ui(ui));
@@ -538,6 +525,12 @@ impl App {
             Page::ModelsServers => self.models_servers_page(ui, cx),
             Page::ModelsTools => self.models_tools_page(ui, cx),
             Page::ModelsCompact => self.models_compact_page(ui, cx),
+            Page::ModelsPrompts => self.models_prompts_page(ui, cx),
+            Page::ModelsAgent => self.models_agent_page(ui, cx),
+            Page::ModelsMemory => self.models_memory_page(ui, cx),
+            Page::ModelsHooks => self.models_hooks_page(ui, cx),
+            Page::ModelsKnowledge => self.knowledge_settings_page(ui, cx),
+            Page::ModelsImages => self.image_gen_settings_page(ui, cx),
             Page::AgentsAccess => self.agents_access_page(ui, cx),
             Page::AgentsEditor => self.editor_agents_page(ui, cx),
             Page::AgentsSetup => self.agents_setup_page(ui, cx),
@@ -553,6 +546,27 @@ impl App {
                 block(ui, cx, "licenses", false, |ui| {
                     egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 200.0).max(200.0)).id_salt("lic").show(ui, |ui| {
                         ui.label(RichText::new(include_str!("../../THIRD_PARTY.md")).small().monospace());
+                    });
+                });
+                // Sprachpaket (#368): Lizenzen der Werkzeuge (langpack\LICENSES.txt), nur wenn installiert
+                let pack = self.ed.smart.pack_now(std::time::Instant::now());
+                block(ui, cx, "licenses_langpack", false, |ui| {
+                    // Review 3.5.0: bis 16 MB – nicht je Bild kopieren und nicht als ein Label setzen, sondern nur die
+                    // sichtbaren Zeilen zeigen (Zeilenanfänge einmal je Text).
+                    egui::CollapsingHeader::new(cx.lang.t("Sprachpaket", "Language pack")).id_salt("lic_pack").show(ui, |ui| match pack.as_ref().and_then(|p| p.licenses.as_deref()) {
+                        Some(text) => {
+                            let starts = cached_line_starts(text);
+                            let row = ui.text_style_height(&egui::TextStyle::Small);
+                            egui::ScrollArea::both().max_height(400.0).id_salt("lic_pack_scroll").show_rows(ui, row, starts.len(), |ui, range| {
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                for i in range {
+                                    ui.label(RichText::new(line_at(text, &starts, i)).small().monospace());
+                                }
+                            });
+                        }
+                        None => {
+                            ui.label(RichText::new(cx.lang.t("Kein Sprachpaket installiert.", "No language pack installed.")).small());
+                        }
                     });
                 });
             }
@@ -634,9 +648,8 @@ impl App {
         let lang = cx.lang;
         if !self.win_probed {
             self.win_autostart = crate::integration::autostart_status();
-            self.win_context = crate::integration::context_status();
-            self.editor_svc.edit_context = crate::integration::edit_context_status();
             self.win_probed = true;
+            self.ctx_probed = false;
         }
         if cx.plain() {
             ui.horizontal_wrapped(|ui| {
@@ -677,30 +690,8 @@ impl App {
             }
             other_hint(ui, lang, &self.win_autostart, lang.t("Der Autostart-Eintrag", "The autostart entry"));
         });
-        if cfg!(target_os = "macos") {
-            // macOS (#150): Finder-Integration schreibt Paneldeck nicht – Hinweis auf die Anleitung (Schnellaktion).
-            note(ui, cx, lang.t("Finder: „In Paneldeck öffnen“ lässt sich als Schnellaktion selbst anlegen – Anleitung in docs/de/macos.md.", "Finder: “Open in Paneldeck” can be added as a Quick Action yourself – see docs/en/macos.md."));
-        } else {
-            srow(ui, cx, "context_menu", |ui| {
-                let mut v = self.win_context.is_mine();
-                if style::toggle(ui, &mut v).changed() {
-                    // Die Menütexte landen in der Registry: in der gespeicherten Sprache, nicht in der von `--lang`.
-                    let shown = state::lang();
-                    state::set_lang(state::persisted_lang(self.settings.language));
-                    let r = crate::integration::set_context(v, &exe);
-                    state::set_lang(shown);
-                    match r {
-                        Ok(()) => self.win_context = if v { crate::integration::Status::Mine } else { crate::integration::Status::Off },
-                        Err(e) => err = Some(e),
-                    }
-                }
-                other_hint(ui, lang, &self.win_context, lang.t("Das Kontextmenü", "The context menu"));
-            });
-        }
-        // „In Paneldeck-Editor öffnen“ für alle Dateien (#54, nur Windows, Standard aus).
-        if let Some(e) = self.edit_context_row(ui, cx, &exe) {
-            err = Some(e);
-        }
+        // Kontextmenü (#525): eigene Seite.
+        super::settings_items::link(ui, cx, lang.t("Rechtsklick-Einträge im Dateimanager:", "Right-click entries in the file manager:"), Page::GeneralContextMenu);
         if let Some(e) = err {
             self.hooks_msg = e;
         }
@@ -1267,6 +1258,21 @@ impl App {
                 ui.colored_label(Color32::LIGHT_RED, &self.hooks_msg);
             }
         });
+        // Nutzung in der Seitenleiste (#457): trägt Paneldeck als Statuszeile ein bzw. stellt den früheren Eintrag wieder her;
+        // für von Paneldeck gestartete WSL-Sitzungen (#572) wirkt derselbe Schalter über deren eigene Settings-Datei (Text: settings_items.rs).
+        let mut on = self.statusline_on;
+        srow(ui, cx, "claude_statusline", |ui| {
+            style::toggle(ui, &mut on);
+        });
+        if on != self.statusline_on {
+            self.set_statusline(on);
+        }
+        if !self.statusline_msg.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.statusline_msg);
+        }
+        srow(ui, cx, "claude_context_tokens", |ui| {
+            style::toggle(ui, &mut self.settings.claude_context_tokens);
+        });
     }
 
     // ---------------------------------------------------------------------------------------------- Daten, Info
@@ -1453,9 +1459,56 @@ fn terminal_tab(ui: &mut Ui, lang: Lang) {
     }
 }
 
+/// Anfänge der Zeilen von `text` (Byte-Positionen; mindestens eine Zeile).
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1).filter(|&i| i < text.len())).collect()
+}
+
+/// Zeile `i` ohne Zeilenende (leer, wenn die Grenzen nicht zum Text passen).
+fn line_at<'a>(text: &'a str, starts: &[usize], i: usize) -> &'a str {
+    let (a, b) = (starts.get(i).copied().unwrap_or(text.len()), starts.get(i + 1).copied().unwrap_or(text.len()));
+    text.get(a..b).unwrap_or("").trim_end_matches(['\r', '\n'])
+}
+
+/// [`line_starts`] einmal je Text (erkannt an Adresse, Länge, Anfang und Ende) statt in jedem Bild.
+fn cached_line_starts(text: &str) -> std::sync::Arc<Vec<usize>> {
+    type Key = (usize, usize, u64);
+    static CACHE: std::sync::Mutex<Option<(Key, std::sync::Arc<Vec<usize>>)>> = std::sync::Mutex::new(None);
+    let edge = |s: &[u8]| s.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(256);
+    let key: Key = (text.as_ptr() as usize, text.len(), edge(&bytes[..n]) ^ edge(&bytes[bytes.len() - n..]).rotate_left(1));
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, v)) = g.as_ref()
+        && *k == key
+    {
+        return v.clone();
+    }
+    let v = std::sync::Arc::new(line_starts(text));
+    *g = Some((key, v.clone()));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 3.5.0: lange Lizenztexte zeilenweise (nur sichtbare Zeilen), Zeilenanfänge einmal je Text.
+    #[test]
+    fn license_text_is_split_into_rows_once() {
+        let t = "MIT\r\n\nCopyright (c) Ä\nlast";
+        let s = line_starts(t);
+        assert_eq!(s.len(), 4);
+        assert_eq!((0..4).map(|i| line_at(t, &s, i)).collect::<Vec<_>>(), ["MIT", "", "Copyright (c) Ä", "last"]);
+        assert_eq!(line_at(t, &s, 9), "", "außerhalb");
+        assert_eq!(line_starts(""), [0]);
+        assert_eq!(line_starts("a\n"), [0], "kein leerer Rest hinter dem letzten Zeilenende");
+        let a = cached_line_starts(t);
+        let b = cached_line_starts(t);
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "nur einmal berechnet");
+        let other = String::from("x\ny");
+        assert_eq!(cached_line_starts(&other).len(), 2);
+    }
 
     #[test]
     fn hit_counts_read_naturally_in_both_languages() {

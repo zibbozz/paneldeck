@@ -22,6 +22,9 @@ pub(super) struct ProcRun {
     /// Nächste noch nicht ausgewertete absolute Zeile der Ausgabe.
     scanned: Option<u64>,
     stamp: u64,
+    /// Der letzte Durchgang hat bis zum Cursor ausgewertet, nachdem die Ausgabe ruhte (kein weiterer Durchgang nötig,
+    /// solange nichts Neues kommt).
+    settled: bool,
     /// Erkannte lokale Adressen (neueste zuletzt).
     pub urls: Vec<String>,
     /// Gezählte Fehlerzeilen des laufenden bzw. letzten Laufs.
@@ -36,6 +39,25 @@ pub(super) struct ProcRun {
     pub leftover: bool,
     /// Nächste Prüfung auf solche Nachfahren (nach dem Ende, dann jede Sekunde, solange welche laufen).
     leftover_check: Option<Instant>,
+}
+
+/// So lange muss die Ausgabe ruhen, bevor die Zeilen direkt über dem Cursor ausgewertet werden.
+const SCAN_SETTLE: Duration = Duration::from_millis(300);
+/// So viele Zeilen über dem Cursor werden erst nach der Ruhepause ausgewertet.
+const SCAN_LAG: u64 = 2;
+
+/// Bis wohin (ausschließlich, absolute Zeile) die Ausgabe ausgewertet wird. Die Pseudokonsole kann den Cursor schon
+/// weiterbewegen, bevor sie die Zeile darüber zeichnet; eine zu früh gelesene leere Zeile würde nie wieder angesehen
+/// (Fehlerzeilen gingen verloren). Darum zählen die letzten [`SCAN_LAG`] Zeilen erst nach einer Ruhepause (`quiet`);
+/// `flush` (Prozess beendet) wertet auch die Cursor-Zeile aus.
+fn scan_end(cur: u64, quiet: bool, flush: bool) -> u64 {
+    if flush {
+        cur + 1
+    } else if quiet {
+        cur
+    } else {
+        cur.saturating_sub(SCAN_LAG)
+    }
 }
 
 impl ProcRun {
@@ -190,6 +212,16 @@ pub(super) struct ProcsState {
 }
 
 impl ProcsState {
+    /// Speichern gesperrt (Grund für den Nutzer, `procs::FileMeta::locked`) – App-Befehle (#527) ändern dann nichts.
+    pub(super) fn save_blocked(&self) -> Option<&str> {
+        self.meta.locked.as_deref()
+    }
+
+    /// Eine geänderte Liste speichern (noch nicht übernommen); den Fehler meldet der Aufrufer (App-Befehle, #527).
+    pub(super) fn save_defs(&self, dir: &std::path::Path, defs: &[ProcDef]) -> std::io::Result<()> {
+        procs::save(dir, defs, &self.meta)
+    }
+
     pub fn load(dir: &std::path::Path) -> ProcsState {
         let (defs, meta, load_notice) = procs::load(dir);
         ProcsState { defs, load_notice, meta, ..Default::default() }
@@ -501,6 +533,7 @@ impl App {
                 run.life.on_spawned(Ok(()));
                 run.scanned = None;
                 run.stamp = 0;
+                run.settled = false;
                 run.urls.clear();
                 run.errors = 0;
                 run.log = log;
@@ -528,17 +561,19 @@ impl App {
         let Some(run) = self.procs.runs.get_mut(&id) else { return };
         let Some(s) = run.session.as_ref() else { return };
         let stamp = s.output_stamp();
-        if !flush && stamp == run.stamp {
+        if !flush && stamp == run.stamp && run.settled {
             return;
         }
         run.stamp = stamp;
         if s.alt_screen() {
             return;
         }
+        let quiet = s.quiet_for() >= SCAN_SETTLE;
         let cur = s.abs_cursor_line();
         let base = s.hist_base();
         let from = run.scanned.unwrap_or(base).max(base);
-        let end = if flush { cur + 1 } else { cur };
+        let end = scan_end(cur, quiet, flush);
+        run.settled = flush || quiet;
         if end <= from {
             return;
         }
@@ -588,8 +623,14 @@ impl App {
             let open = state.is_open();
             // Gezählt werden auch die llama.cpp-Server (#404), die darunter in der Liste stehen.
             let servers = crate::llm::llamacpp::manager::manager().snapshot();
-            let running = self.procs.defs.iter().filter(|d| self.procs.status(d.id).active()).count() + servers.iter().filter(|s| s.phase.active()).count();
-            let total = self.procs.defs.len() + servers.len();
+            // Das Badge zählt genau, was die Liste zeigt (#449): Einträge anderer Projekte zählen nicht mit.
+            let pid = self.active_project;
+            let known: Vec<u64> = self.projects.iter().map(|p| p.id).collect();
+            let shown: Vec<u64> = self.procs.defs.iter().filter(|d| procs::listed_in(d, pid, &known) || self.procs.status(d.id).active()).map(|d| d.id).collect();
+            // … und die sd-server der Bilderzeugung (#483).
+            let sd = crate::imagegen::server::manager().snapshot();
+            let running = shown.iter().filter(|id| self.procs.status(**id).active()).count() + servers.iter().filter(|s| s.phase.active()).count() + sd.iter().filter(|s| s.phase.active()).count();
+            let total = shown.len() + servers.len() + sd.len();
             ui.horizontal(|ui| {
                 let (r, resp) = ui.allocate_exact_size(Vec2::new((ui.available_width() - 34.0).max(40.0), 22.0), Sense::click());
                 let p = ui.painter();
@@ -620,12 +661,11 @@ impl App {
             if !open {
                 return;
             }
-            let pid = self.active_project;
-            let shown: Vec<u64> = self.procs.defs.iter().filter(|d| d.project == 0 || d.project == pid || self.procs.status(d.id).active()).map(|d| d.id).collect();
             // llama.cpp-Server, die Paneldeck selbst gestartet hat (#404), stehen mit in der Liste.
-            let llama = !servers.is_empty();
+            let llama = !servers.is_empty() || !sd.is_empty();
             if shown.is_empty() && llama {
                 self.llama_proc_rows(ui);
+                self.sdcpp_proc_rows(ui);
                 return;
             }
             if shown.is_empty() {
@@ -674,6 +714,7 @@ impl App {
                 }
                 if llama {
                     self.llama_proc_rows(ui);
+                    self.sdcpp_proc_rows(ui);
                 }
             });
         });
@@ -1224,19 +1265,25 @@ impl App {
             "read_process_output" => {
                 let key = args.get("process").ok_or_else(|| er("bad_args", state::t("process fehlt", "process is missing").into()))?;
                 let id = find(key)?;
-                let lines = args.get("lines").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 2000) as usize;
                 let r = self.procs.runs.get(&id);
-                let (text, more) = r.and_then(|r| r.session.as_ref()).map(|s| s.tail_text(lines)).unwrap_or_default();
+                // Text, Cursor und Lücken (#460: `cursor`, `strip_ansi`; ein neuer Lauf gilt als `restarted`).
+                let read = match r.and_then(|r| r.session.as_ref()) {
+                    Some(s) => crate::app::mcp::sessinfo::session_read_json(&mut self.mcp.pins, s, crate::readcursor::Kind::Process, id, args, false)?,
+                    None => json!({"text": "", "more_above": false, "next_cursor": null}),
+                };
                 let status = r.map(|r| r.life.status).unwrap_or_default();
                 let mut v = json!({
                     "process": id,
                     "status": status.as_str(),
                     "exit_code": r.and_then(|r| r.life.exit_code),
-                    "text": text,
-                    "more_above": more,
                     "error_lines": r.map(|r| r.errors).unwrap_or(0),
                     "note": note,
                 });
+                if let Some(o) = read.as_object() {
+                    for (k, x) in o {
+                        v[k.as_str()] = x.clone();
+                    }
+                }
                 if let Some(m) = r.and_then(|r| r.life.message.clone()) {
                     v["message"] = json!(m);
                 }
@@ -1418,6 +1465,43 @@ fn section_title(lang: Lang, running: usize, total: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Die Pseudokonsole zeichnet eine Zeile erst, nachdem der Cursor schon darunter steht: die Zeile wird nicht in
+    /// dem Durchgang ausgewertet, in dem der Cursor vorbeikommt, sondern erst nach der Ruhepause (Fehlerzeilen zählten
+    /// sonst je nach Zeitpunkt 0).
+    #[test]
+    fn rows_just_above_the_cursor_wait_for_a_quiet_moment() {
+        // Während die Ausgabe läuft: die letzten Zeilen über dem Cursor bleiben offen, die Cursor-Zeile sowieso.
+        assert_eq!(scan_end(5, false, false), 3);
+        assert_eq!(scan_end(1, false, false), 0);
+        assert_eq!(scan_end(0, false, false), 0);
+        // Nach der Ruhepause: alles vor dem Cursor.
+        assert_eq!(scan_end(5, true, false), 5);
+        // Prozessende: auch die Cursor-Zeile.
+        assert_eq!(scan_end(5, false, true), 6);
+        assert_eq!(scan_end(5, true, true), 6);
+
+        // Ablauf: Zeile 3 ist beim ersten Durchgang noch leer (der Cursor steht schon in Zeile 5), erst danach kommt der
+        // Text. Mit dem alten Verhalten (Auswertung bis zum Cursor) wäre sie verloren.
+        let mut rows = vec!["Serving".to_string(), "".into(), "".into(), "".into(), "".into(), "".into()];
+        let mut scanned = 0;
+        let mut errors = 0;
+        let pass = |rows: &Vec<String>, cur: u64, quiet: bool, scanned: &mut u64, errors: &mut usize| {
+            let end = scan_end(cur, quiet, false);
+            for r in rows.iter().take(end as usize).skip(*scanned as usize) {
+                if procs::is_error_line(r) {
+                    *errors += 1;
+                }
+            }
+            *scanned = (*scanned).max(end);
+        };
+        pass(&rows, 5, false, &mut scanned, &mut errors);
+        rows[3] = "ERROR: boom".into();
+        pass(&rows, 5, true, &mut scanned, &mut errors);
+        assert_eq!(errors, 1, "late drawn row counted once");
+        pass(&rows, 5, true, &mut scanned, &mut errors);
+        assert_eq!(errors, 1, "never counted twice");
+    }
 
     /// Klicktest 3.4.0: „PROZESSE 0“ über einem laufenden llama.cpp-Server – die Zahl zählt sie jetzt mit (die App
     /// übergibt Prozesse + Server).

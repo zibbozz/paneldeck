@@ -61,6 +61,9 @@ impl App {
                 self.procs_section(ui);
             }
 
+            // Limits des Kontos (5 Stunden, 7 Tage) aus den Statuszeilen von Claude Code (#457)
+            self.limits_header(ui);
+
             // Werkzeugleiste
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
@@ -73,6 +76,7 @@ impl App {
                 if style::icon_btn(ui, SIcon::Chat, lang.t("Neuer Chat (lokales Modell)", "New chat (local model)"), false).spot(Spot::SidebarChat).clicked() {
                     actions.push(Action::NewChat);
                 }
+                // Die Wissensdatenbank (#458) steht seit 3.9.0 im Reiter „Local AI“ → Wissen (#482 Entscheidung 15).
                 if style::icon_btn(ui, SIcon::Queue, &format!("{} ({})", lang.t("Prompt-Composer", "Prompt composer"), self.binding_text("composer")), self.composer_open).spot(Spot::SidebarComposer).clicked() {
                     actions.push(Action::ToggleComposer);
                 }
@@ -305,6 +309,7 @@ impl App {
         let mut job = egui::text::LayoutJob::simple_singleline(state::folder_leaf(&f.path).to_string(), FontId::proportional(13.0), if resp.hovered() { strong_c } else { text_c });
         job.wrap = egui::text::TextWrapping { max_width: (right - rect.min.x - 48.0).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         let g = p.layout_job(job);
+        let name_cut = g.elided;
         p.galley(Pos2::new(rect.min.x + 42.0, cy - g.size().y / 2.0), g, text_c);
         if let Some(b) = trash {
             // Leer = keine Sitzungen in irgendeinem Fenster und keine Unterordner: nur dann ohne Rückfrage (#276).
@@ -329,7 +334,8 @@ impl App {
             actions.push(Action::FolderToggle(f.path.clone()));
         }
         let path = f.path.clone();
-        let resp = resp.on_hover_text(format!("{}\n{}", f.path, if f.cwd.is_empty() { String::new() } else { format!("{}: {}", lang.t("Arbeitsordner", "Working folder"), f.cwd) }).trim().to_string());
+        let folder_tip = format!("{}\n{}", f.path, if f.cwd.is_empty() { String::new() } else { format!("{}: {}", lang.t("Arbeitsordner", "Working folder"), f.cwd) });
+        let resp = resp.full_tip(name_cut, state::folder_leaf(&f.path), &folder_tip); // gekürzter Name: voll oben (#423)
         resp.context_menu(|ui| {
             if ui.button(lang.t("Neue Sitzung hier …", "New session here …")).clicked() {
                 actions.push(Action::FolderNewSession(path.clone(), false));
@@ -455,14 +461,21 @@ impl App {
 
     pub(super) fn session_row(&mut self, ui: &mut Ui, id: u64, actions: &mut Vec<Action>) {
         let lang = self.settings.language;
-        let visible = self.layout.as_ref().is_some_and(|l| l.contains(id)) || self.detached.contains(&id);
+        // Local AI (#482): Chats haben kein Layout – gewählt ist der Chat dieses Fensters, keiner wird abgeblendet.
+        let ai = self.mode == titlebar::Mode::LocalAi;
+        let visible = ai || self.layout.as_ref().is_some_and(|l| l.contains(id)) || self.detached.contains(&id);
         let Some(e) = self.entries.get(&id) else { return };
         let name = e.display_name();
         let color = e.color();
         let exited = e.exited();
         let is_chat = e.is_chat();
+        // Agenten-Chats tragen die Marke „Agent“ (#482, wie im Entwurf: 18 hoch, Akzent 18 %).
+        let agent_tag = ai && e.chat.as_ref().is_some_and(|c| c.agent_on());
+        // Administrator (#533): Abzeichen „Admin“ und Eintrag im Kontextmenü.
+        let admin = e.meta.runs_as_admin(self.profile(e.meta.profile));
+        let admin_menu = super::admin_menu_item(&e.meta, &self.settings.profiles, crate::platform::process::ELEVATED);
         let claude = e.is_claude() && self.settings.claude_mode;
-        let focused = self.focused == id;
+        let focused = if ai { self.local_ai.chat == Some(id) } else { self.focused == id };
         let attention = e.attention || e.needs_you();
         // Nicht im Layout (minimiert oder weggewechselt): abgeblendet; minimiert zusätzlich mit Strich-Marke.
         let minimized = e.meta.minimized && !visible;
@@ -470,10 +483,12 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), Sense::click_and_drag());
         self.tree_geo.sess.insert(id, rect);
         if focused {
-            tutorial::spot_rect(ui, Spot::SessionRow, rect);
+            if !ai {
+                tutorial::spot_rect(ui, Spot::SessionRow, rect);
+            }
         }
         // Nur mit der linken Taste ziehen: ein Mittelklick (schließt) mit etwas Bewegung startet kein Ziehen.
-        if resp.drag_started_by(egui::PointerButton::Primary) {
+        if !ai && resp.drag_started_by(egui::PointerButton::Primary) {
             self.dragging = Some(id);
         }
         if resp.hovered() {
@@ -539,6 +554,19 @@ impl App {
                 segs.push((format!("Queue {}{}", e.meta.queue.len(), if e.meta.queue_paused { " ⏸" } else { "" }), style::brand()));
             }
         }
+        // Kontext und Modell laut Statuszeile (#457); der Kontext lässt sich per Klick zwischen Prozent und Token umschalten.
+        let live = if claude { self.statusboard.sessions.get(&id).cloned() } else { None };
+        let mut ctx_idx: Option<usize> = None;
+        if let Some(st) = &live {
+            if let Some(c) = statusline::context_label(&st.info, self.settings.claude_context_tokens) {
+                ctx_idx = Some(segs.len());
+                let col = st.info.ctx_percent.map(statusline::level_color).filter(|_| st.info.ctx_percent.is_some_and(|p| p >= 70.0)).unwrap_or(weak_c);
+                segs.push((format!("ctx {c}"), col));
+            }
+            if let Some(m) = &st.info.model {
+                segs.push((m.clone(), weak_c));
+            }
+        }
         if status_label.is_empty() {
             if let Some(code) = e.live.as_ref().and_then(|s| s.shell_state.lock().unwrap_or_else(|x| x.into_inner()).last_exit) {
                 if code != 0 {
@@ -555,6 +583,33 @@ impl App {
         }
         let has_notes = !e.meta.notes.trim().is_empty();
         let mut status_tip = String::new();
+        if let Some(st) = &live {
+            status_tip += &live_tip(&st.info, st.updated, lang);
+            status_tip.push('\n');
+        } else if claude && self.statusline_on {
+            // Z. B. ein Projekt mit eigener `statusLine` in `.claude/settings.json`: Paneldeck fasst Projektdateien nie an (#457).
+            status_tip += lang.t(
+                "Statuszeile: keine Daten (Claude meldet nichts, z. B. bei eigener statusLine im Projekt).",
+                "Status line: no data (Claude reports nothing, e.g. a project with its own statusLine).",
+            );
+            status_tip.push('\n');
+            if e.eff_shell().starts_with("wsl") {
+                status_tip += lang.t(
+                    "WSL: Nach dem Einschalten der Nutzungsanzeige muss die Sitzung neu gestartet werden (Neu laden).",
+                    "WSL: after switching the usage display on, the session has to be restarted (Reload).",
+                );
+                status_tip.push('\n');
+            }
+        }
+        // Die Sicherung gehört zur Windows-`settings.json`; WSL-Sitzungen führen sie nie aus.
+        if claude && self.statusline_blocked && !e.eff_shell().starts_with("wsl") {
+            // Die Sicherung des früheren Statuszeilen-Befehls wurde außerhalb von Paneldeck geändert (#457 Review L4).
+            status_tip += lang.t(
+                "Statuszeile: Die Sicherung des früheren Befehls (paneldeck-statusline-backup.json) wurde außerhalb von Paneldeck geändert und wird nicht ausgeführt – Claude zeigt Paneldecks eigene Zeile. Prüfe die Datei; Ausschalten stellt ihren Eintrag in der settings.json wieder her.",
+                "Status line: the backup of the previous command (paneldeck-statusline-backup.json) was changed outside Paneldeck and is not run – Claude shows Paneldeck's own line. Check the file; switching the status line off restores its entry in settings.json.",
+            );
+            status_tip.push('\n');
+        }
         for part in [e.meta.notes.trim().to_string(), e.status_msg.clone()] {
             if !part.is_empty() {
                 status_tip += &part;
@@ -603,6 +658,11 @@ impl App {
                 lang.t("Nicht im Layout – klicken zeigt die Sitzung im fokussierten Bereich.", "Not in the layout – click to show it in the focused pane.")
             };
         }
+        if admin {
+            status_tip.push('\n');
+            status_tip += lang.t("Administrator: ", "Administrator: ");
+            status_tip += super::session_settings::admin_restart_hint(lang);
+        }
         // Markierte Sitzung (#152): woher sie stammt; zurücksetzen über das Kontextmenü.
         if let Some(h) = super::taint::hint(&self.entries, id) {
             status_tip.push('\n');
@@ -612,6 +672,9 @@ impl App {
             status_tip.push('\n');
             status_tip += &progress_label(pg, lang);
         }
+        // Sitzungs-ID (#454): dieselbe wie bei den MCP-Werkzeugen, damit sich die Nennung eines Agenten zuordnen lässt.
+        status_tip.push('\n');
+        status_tip += &format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"));
         let status_tip = status_tip.trim().to_string();
 
         // Rechts oben: Markierungen
@@ -628,6 +691,18 @@ impl App {
             p.line_segment([Pos2::new(mark_x - 8.5, name_y + 3.0), Pos2::new(mark_x + 0.5, name_y + 3.0)], Stroke::new(1.6_f32, weak_c));
             mark_x -= 18.0;
         }
+        if admin {
+            // Abzeichen „Admin“ (#533) rechts bei den Markierungen.
+            let r = style::admin_badge(&p, Pos2::new(mark_x - style::admin_badge_width(&p, lang), name_y), lang);
+            mark_x = r.min.x - 6.0;
+        }
+        if agent_tag {
+            let g = p.layout_no_wrap("Agent".to_string(), FontId::proportional(11.5), style::accent());
+            let r = Rect::from_min_max(Pos2::new(mark_x - g.size().x - 12.0, name_y - 9.0), Pos2::new(mark_x, name_y + 9.0));
+            p.rect_filled(r, 9.0, style::accent().gamma_multiply(0.18));
+            p.galley(Pos2::new(r.min.x + 6.0, name_y - g.size().y / 2.0), g, style::accent());
+            mark_x = r.min.x - 6.0;
+        }
         // Chip der verknüpften Tickets (links neben den Markierungen)
         if !self.rename.as_ref().is_some_and(|(rid, _)| *rid == id) {
             let chip_w = terminal_links::chip_row(ui, resp.id.with("tlchip"), id, self.tlinks.chips_of(id), Pos2::new(mark_x, name_y), (mark_x - text_x - 70.0).max(0.0), lang, actions);
@@ -637,6 +712,8 @@ impl App {
         }
         let text_clip = Rect::from_min_max(Pos2::new(text_x, rect.min.y), Pos2::new(mark_x.max(text_x + 20.0), rect.max.y));
 
+        // Abgeschnittener Name bzw. Statuszeile: voller Text im Tooltip (#423)
+        let mut clipped_full: Vec<String> = Vec::new();
         if let Some((_, buf)) = self.rename.as_mut().filter(|(rid, _)| *rid == id) {
             let edit_rect = Rect::from_min_max(Pos2::new(text_x - 4.0, rect.min.y + 5.0), Pos2::new(right_x, rect.min.y + 29.0));
             let te = ui.put(edit_rect, egui::TextEdit::singleline(buf));
@@ -672,8 +749,12 @@ impl App {
                 style::paint_icon(&p, SIcon::Chat, Pos2::new(nx + 6.0, name_y), weak_c);
                 nx += 18.0;
             }
+            if afford::is_clipped(nx + g.size().x, text_clip.right()) {
+                clipped_full.push(g.text().to_string());
+            }
             p.with_clip_rect(text_clip).galley(Pos2::new(nx, name_y - g.size().y / 2.0), g, name_col);
             let mut sx = text_x;
+            let mut ctx_span: Option<(f32, f32)> = None;
             for (i, (txt, col)) in segs.iter().enumerate() {
                 if i > 0 {
                     let sep = p.layout_no_wrap("·".to_string(), FontId::proportional(11.5), weak_c);
@@ -683,19 +764,40 @@ impl App {
                 let g = p.layout_no_wrap(txt.clone(), FontId::proportional(11.5), *col);
                 let w = g.size().x;
                 p.with_clip_rect(text_clip).galley(Pos2::new(sx, sub_y - g.size().y / 2.0), g, *col);
+                if ctx_idx == Some(i) {
+                    ctx_span = Some((sx, (sx + w).min(text_clip.right())));
+                }
                 sx += w + 5.0;
             }
+            // Klick auf den Kontextwert: Prozent <-> Token (#457). Eigene Fläche über der Zeile, damit der Klick nicht die Sitzung wählt.
+            if let (Some((x0, x1)), Some(st)) = (ctx_span.filter(|(a, b)| b > a), &live) {
+                let hit = Rect::from_min_max(Pos2::new(x0, sub_y - 8.0), Pos2::new(x1, sub_y + 8.0));
+                let r = ui.interact(hit, resp.id.with("ctx_toggle"), Sense::click());
+                if r.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let tip = format!("{}\n{}", live_tip(&st.info, st.updated, lang), lang.t("Klick: zwischen Prozent und Token umschalten.", "Click: switch between percent and tokens."));
+                if r.on_hover_text(tip).clicked() {
+                    self.settings.claude_context_tokens = !self.settings.claude_context_tokens;
+                }
+            }
+            if afford::is_clipped(sx - 5.0, text_clip.right()) {
+                clipped_full.push(segs.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" · "));
+            }
             if let Some(a) = closing::session_row_click(&resp, id) {
-                actions.push(a);
+                // Local AI (#482): Klick wählt den Chat in diesem Fenster (nicht im Fenster, in dem er angelegt wurde);
+                // Strg+Klick öffnet ihn in einem eigenen Fenster (Entscheidung 5).
+                actions.push(match a {
+                    Action::Activate(id) if ai && resp.ctx.input(|i| super::multiwin::opens_window(i.modifiers)) => Action::LocalAiWindow(id),
+                    Action::Activate(id) if ai => Action::LocalAiSelect(id),
+                    a => a,
+                });
             }
         }
 
         // Den Hinweis auf den Mittelklick nur an einen vorhandenen Tooltip hängen (Zeilen ohne Tooltip bleiben ohne).
-        let resp = if status_tip.is_empty() {
-            resp
-        } else {
-            resp.on_hover_text(format!("{status_tip}\n{}", lang.t("Mittelklick schließt die Sitzung.", "Middle-click closes the session.")))
-        };
+        let existing_tip = if status_tip.is_empty() { String::new() } else { format!("{status_tip}\n{}", lang.t("Mittelklick schließt die Sitzung.", "Middle-click closes the session.")) };
+        let resp = resp.full_tip(!clipped_full.is_empty(), &clipped_full.join("\n"), &existing_tip);
         // Nur Ordner des Projekts dieser Sitzung (und Gruppen dieses Fensters) – ein Ordner eines anderen Projekts würde
         // still im Projekt der Sitzung angelegt (#258).
         let own_project = self.entries.get(&id).map(|e| e.meta.project).unwrap_or(self.active_project);
@@ -709,7 +811,8 @@ impl App {
             g
         };
         let cur_color = self.entries.get(&id).map(|e| crate::palette::hex_of(e.meta.color));
-        let tainted = self.entries.get(&id).is_some_and(|e| !e.meta.agent_chain.is_empty());
+        // Auch „von einem Chat abgeleitet“ (#527, höchstens Steuern) hebt „Agenten-Kette zurücksetzen“ auf.
+        let tainted = self.entries.get(&id).is_some_and(|e| !e.meta.agent_chain.is_empty() || e.meta.chat_rooted);
         resp.context_menu(|ui| {
             if ui.button(lang.t("Einstellungen …", "Settings …")).clicked() {
                 actions.push(Action::OpenSessionSettings(id));
@@ -717,6 +820,10 @@ impl App {
             }
             if ui.button(lang.t("Umbenennen (F2)", "Rename (F2)")).clicked() {
                 actions.push(Action::StartRename(id));
+                ui.close();
+            }
+            if ui.button(format!("{} ({id})", lang.t("ID kopieren", "Copy ID"))).clicked() {
+                actions.push(Action::CopyId(id));
                 ui.close();
             }
             palette_ui::color_menu(ui, lang.t("Farbe", "Color"), |ui| {
@@ -741,18 +848,26 @@ impl App {
                     ui.close();
                 }
             });
-            if visible {
-                if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
-                    actions.push(Action::MinimizePane(id));
+            if ai {
+                // Local AI (#482): ein neues Fenster mit diesem Chat (Entscheidung 5).
+                if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
+                    actions.push(Action::LocalAiWindow(id));
                     ui.close();
                 }
-            } else if ui.button(lang.t("Im Layout zeigen", "Show in layout")).clicked() {
-                actions.push(Action::Activate(id));
-                ui.close();
-            }
-            if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
-                actions.push(Action::Detach(id));
-                ui.close();
+            } else {
+                if visible {
+                    if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
+                        actions.push(Action::MinimizePane(id));
+                        ui.close();
+                    }
+                } else if ui.button(lang.t("Im Layout zeigen", "Show in layout")).clicked() {
+                    actions.push(Action::Activate(id));
+                    ui.close();
+                }
+                if ui.button(lang.t("In eigenem Fenster öffnen", "Open in own window")).clicked() {
+                    actions.push(Action::Detach(id));
+                    ui.close();
+                }
             }
             if ui.button(lang.t("Tags …", "Tags …")).clicked() {
                 actions.push(Action::TagsPrompt(id));
@@ -795,12 +910,25 @@ impl App {
                 && ui
                     .button(lang.t("Agenten-Kette zurücksetzen", "Reset agent chain"))
                     .on_hover_text(lang.t(
-                        "Diese Sitzung stammt aus einer Agenten-Kette: Agenten darin dürfen nicht in die Sitzungen der Kette schreiben. Zurücksetzen hebt das auf.",
-                        "This session comes from an agent chain: agents in it must not write into the sessions of that chain. Resetting lifts this.",
+                        "Diese Sitzung stammt aus einer Agenten-Kette: Agenten darin dürfen nicht in die Sitzungen der Kette schreiben; stammt sie von einem Chat, haben sie höchstens die Stufe „Steuern“. Zurücksetzen hebt das auf.",
+                        "This session comes from an agent chain: agents in it must not write into the sessions of that chain; if it comes from a chat, they have at most the level “Control”. Resetting lifts this.",
                     ))
                     .clicked()
             {
                 actions.push(Action::ResetAgentChain(id));
+                ui.close();
+            }
+            // Besitz (#460): nur der Nutzer nimmt ihn zurück (nie über MCP); danach darf kein Agent die Sitzung schließen.
+            if self.session_agent_owned(id)
+                && ui
+                    .button(lang.t("Besitz zurücknehmen", "Take back ownership"))
+                    .on_hover_text(lang.t(
+                        "Die Sitzung gehört gerade einem Agenten (er darf sie schließen und verknüpfen). Zurücknehmen: sie gehört wieder dir.",
+                        "An agent owns this session (it may close and link it). Take back: it belongs to you again.",
+                    ))
+                    .clicked()
+            {
+                actions.push(Action::TakeBackOwnership(id));
                 ui.close();
             }
             if self.tlinks.enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {
@@ -815,6 +943,15 @@ impl App {
             if !is_chat && ui.button(lang.t("Neu laden …", "Reload …")).clicked() {
                 actions.push(Action::RequestReload(id));
                 ui.close();
+            }
+            // Administrator (#533): nur der Nutzer startet erhöhte Terminals (nie über MCP).
+            if let Some(on) = admin_menu {
+                let b = ui.button(super::admin_menu_label(on, lang));
+                let b = if on { b.on_hover_text(super::session_settings::admin_restart_hint(lang)) } else { b };
+                if b.clicked() {
+                    actions.push(Action::RestartAdmin(id, on));
+                    ui.close();
+                }
             }
             if ui.button(lang.t("Duplizieren", "Duplicate")).clicked() {
                 actions.push(Action::Duplicate(id));
@@ -834,7 +971,7 @@ impl App {
 }
 
 /// Breitenbereich der Seitenleiste (Punkte).
-const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 210.0..=460.0;
+pub(super) const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 210.0..=460.0;
 
 /// Seitenleiste als `SidePanel` zeigen, ohne dass ihr Inhalt sie verbreitern kann (#160).
 ///
@@ -1016,4 +1153,64 @@ fn paint_progress(p: &egui::Painter, bar: Rect, pg: crate::vtnotify::Progress, t
         p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(w, bar.height())), 1.0, col);
     }
     false
+}
+
+/// Tooltip einer Claude-Sitzung mit den Angaben der Statuszeile (#457): Modell, Kontext (beide Darstellungen), Ordner, Alter.
+fn live_tip(i: &statusline::Info, updated: u64, lang: Lang) -> String {
+    let sep = if lang == Lang::De { '.' } else { ',' };
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(m) = &i.model {
+        lines.push(format!("{}: {m}", lang.t("Modell", "Model")));
+    }
+    let tokens = statusline::context_text(i, true, sep);
+    let pct = statusline::context_text(i, false, sep);
+    match (tokens, pct) {
+        (Some(t), Some(p)) => lines.push(format!("{}: {t} ({p})", lang.t("Kontext", "Context"))),
+        (Some(t), None) => lines.push(format!("{}: {t}", lang.t("Kontext", "Context"))),
+        (None, Some(p)) => lines.push(format!("{}: {p}", lang.t("Kontext", "Context"))),
+        (None, None) => {}
+    }
+    if let Some(c) = &i.cwd {
+        lines.push(format!("{}: {c}", lang.t("Ordner", "Folder")));
+    }
+    lines.push(format!("{} {}", lang.t("Statuszeile, Stand vor", "Status line, updated"), statusline::age_text(statusline::now_secs().saturating_sub(updated), lang)));
+    lines.join("\n")
+}
+
+impl App {
+    /// Zwei Balken oben in der Seitenleiste: 5-Stunden- und 7-Tage-Limit des Kontos (#457). Der neueste Wert irgendeiner
+    /// Instanz gilt für alle; ist die Reset-Zeit vorbei, ist der Wert abgeblendet und als veraltet gekennzeichnet.
+    pub(super) fn limits_header(&mut self, ui: &mut Ui) {
+        if !self.settings.claude_mode || !self.statusboard.has_limits() {
+            return;
+        }
+        let lang = self.settings.language;
+        let now = statusline::now_secs();
+        let rows = [("5 h", lang.t("5-Stunden-Limit", "5-hour limit"), self.statusboard.five_hour), ("7 d", lang.t("7-Tage-Limit", "7-day limit"), self.statusboard.seven_day)];
+        let (text_c, weak_c, track) = {
+            let v = ui.visuals();
+            (v.text_color(), v.weak_text_color(), v.extreme_bg_color)
+        };
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (short, name, lim) in rows {
+            let Some(l) = lim else { continue };
+            let stale = l.stale(now);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(rect, 4.0, track);
+            let frac = (l.win.percent / 100.0).clamp(0.0, 1.0) as f32;
+            if frac > 0.0 {
+                let fill = if stale { weak_c.gamma_multiply(0.35) } else { statusline::level_color(l.win.percent).gamma_multiply(0.55) };
+                p.rect_filled(Rect::from_min_size(rect.min, Vec2::new((rect.width() * frac).max(4.0), rect.height())), 4.0, fill);
+            }
+            let col = if stale { weak_c } else { text_c };
+            let clip = p.with_clip_rect(rect);
+            clip.text(Pos2::new(rect.min.x + 6.0, rect.center().y), egui::Align2::LEFT_CENTER, short, FontId::proportional(11.0), weak_c);
+            clip.text(Pos2::new(rect.max.x - 6.0, rect.center().y), egui::Align2::RIGHT_CENTER, statusline::limit_text(&l, now, lang), FontId::proportional(11.0), col);
+            resp.on_hover_text(statusline::limit_tip(name, &l, now, lang));
+        }
+        ui.add_space(S1);
+        // Der Zustand „veraltet“ hängt an der Uhr: ab und zu neu zeichnen, auch ohne Eingaben.
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+    }
 }

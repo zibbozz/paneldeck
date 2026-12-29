@@ -76,7 +76,7 @@ If the shell ends but programs it started keep running (e.g. a server started in
 | crashed (code X) | Ended by itself with another exit code. You get a notification (like for Claude), the entry turns red and the output shows *Restart*. |
 | failed to start | The command or shell was not found or the folder is missing; the message is in the output, without an exit code. |
 
-**After a restart of Paneldeck** the list is still there and every process is stopped – only entries with *With Paneldeck* (and *When the project is opened* for the open project) start by themselves.
+**After a restart of Paneldeck** the list is still there – also with *Remember sessions* off (the entries are configuration, not sessions) – and every process is stopped. An entry whose project no longer exists (a fresh start gives the default project a new id) moves into the first project, and the counter next to *PROCESSES* counts exactly the entries the list shows. Only entries with *With Paneldeck* (and *When the project is opened* for the open project) start by themselves.
 
 **Quitting Paneldeck** while processes run asks first: *Stop all* or *Cancel* (there is no *keep running* – the processes end with Paneldeck anyway). Hiding Paneldeck in the tray doesn't ask and doesn't stop anything.
 
@@ -84,7 +84,7 @@ If the shell ends but programs it started keep running (e.g. a server started in
 Paneldeck looks for addresses in the output (e.g. `http://localhost:4200/`). Only **local** addresses are offered – `localhost`, `127.0.0.1`, `0.0.0.0`, `[::1]` and this computer's own network address – and they open **only when you click** them (↗ in the list, or the address buttons in the output's header). `0.0.0.0` opens as `localhost`.
 
 ## Agents (MCP)
-Since 3.4.0 the list also shows the llama.cpp servers Paneldeck starts itself for chats (`llama.cpp: <model>`, see [Chats with local models](chat.md#llamacpp-started-by-paneldeck-since-340)): status, output, stop, restart and *Start with CPU*; they are not stored in `processes.json` and end with Paneldeck.
+Since 3.4.0 the list also shows the llama.cpp servers Paneldeck starts itself for chats (`llama.cpp: <model>`, see [Chats with local models](chat.md#llamacpp-started-by-paneldeck-since-340)): status, output, stop, restart and *Start with CPU*; they are not stored in `processes.json` and end with Paneldeck. Since 3.5.1 a server that ended normally (stopped, unloaded when idle, swapped out for another model) disappears from the list by itself; a crashed one or one that could not start stays with its message until you remove it with *Remove* in the context menu or load the model again. A running server cannot be removed.
 
 Agents can read the process list from level *Read* (`list_processes`, `read_process_output`; output and commands are marked as untrusted) and start, stop and restart entries or groups from level *Control* (`start_process`, `stop_process`, `restart_process`). Only you can add, change or delete entries. See [Agent interface](agent-interface.md#process-list).
 

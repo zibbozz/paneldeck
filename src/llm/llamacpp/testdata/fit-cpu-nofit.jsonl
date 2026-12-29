@@ -1,0 +1,10 @@
+{"type":"log","time":36688,"level":"info","msg":"common_params_fit_impl: getting device memory data for initial parameters:\n"}
+{"type":"log","time":64529,"level":"info","msg":"common_memory_breakdown_print: | memory breakdown [MiB] | total   free    self   model   context   compute    unaccounted |\n"}
+{"type":"log","time":64539,"level":"info","msg":"common_memory_breakdown_print: |   - Host               |                   31 =     5 +      20 +       5                |\n"}
+{"type":"fit_memory_breakdown","data":{"unit":"MiB","rows":[{"kind":"host","name":"Host","self":31,"model":5,"context":20,"compute":5}]}}
+{"type":"log","time":65130,"level":"info","msg":"common_params_fit_impl: projected to use 31 MiB of host memory vs. 130992 MiB of total host memory\n"}
+{"type":"log","time":65141,"level":"info","msg":"common_params_fit_impl: cannot meet free memory target of 130990 MiB, need to reduce device memory by 28 MiB\n"}
+{"type":"log","time":65142,"level":"info","msg":"common_params_fit_impl: default model context size is 4096 which is <= the min. context size of 4096 -> no change\n"}
+{"type":"log","time":65215,"level":"warn","msg":"common_fit_params: failed to fit params to free device memory: was unable to fit model into system memory by reducing context, abort\n"}
+{"type":"log","time":65225,"level":"info","msg":"common_fit_params: fitting params to free memory took 0.03 seconds\n"}
+{"type":"log","time":65227,"level":"error","msg":"llama_fit_params: failed to fit CLI arguments to free memory, exiting...\n"}

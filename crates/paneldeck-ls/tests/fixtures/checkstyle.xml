@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<checkstyle version="4.3">
+ <file name="C:\proj\a.php">
+  <error line="1" column="1" severity="error" message="Expected &quot;&lt;?php&quot; &amp; something" source="mago.syntax"/>
+  <error line="7" column="3" severity="warning" message='Unused variable' source="unused"/>
+ </file>
+ <file name="C:\proj\b.php">
+  <error line="2" severity="info" message="other file"/>
+ </file>
+</checkstyle>

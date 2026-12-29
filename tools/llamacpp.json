@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "comment": "Bundled llama.cpp (#404): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/ggml-org/llama.cpp/releases (nothing else: no CUDA, no models). sha256 = the GitHub asset digest, verified by tools/llamacpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. keep = files that go into the component (llama-server and the libraries it loads; no other tools such as llama-connect).",
+  "comment": "Bundled llama.cpp (#404): the official Windows release assets win-cpu-x64 and win-vulkan-x64 of one pinned build from github.com/ggml-org/llama.cpp/releases (nothing else: no CUDA, no models; llama-fit-params for the exact memory preview #409 sits next to llama-server). sha256 = the GitHub asset digest, verified by tools/llamacpp.py fetch. Downloaded only on the build machine; Paneldeck itself never downloads anything. keep = files that go into the component (llama-server and the libraries it loads; no other tools such as llama-connect).",
   "build": "b12835",
   "release": "nightly b12835 (after v1.1.0)",
   "commit": "dc8e7ebf5b42dc2bd82c8614a9e63d5541332f46",
@@ -10,7 +10,7 @@
     {"name": "cpu", "asset": "llama-b12835-bin-win-cpu-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/llama-b12835-bin-win-cpu-x64.zip", "size": 25372411, "sha256": "be1493ce6ea53672105edf5a821ea2dc7c812a8e596e1aa31347313699afb3e7", "upstream_sha256": "be1493ce6ea53672105edf5a821ea2dc7c812a8e596e1aa31347313699afb3e7"},
     {"name": "vulkan", "asset": "llama-b12835-bin-win-vulkan-x64.zip", "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12835/llama-b12835-bin-win-vulkan-x64.zip", "size": 39357347, "sha256": "f6ed9c1f7ad2595047291fd71b895ce0a23103a0f24c4780ddfb2a31269139ec", "upstream_sha256": "f6ed9c1f7ad2595047291fd71b895ce0a23103a0f24c4780ddfb2a31269139ec"}
   ],
-  "keep": ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-*.dll", "ggml-vulkan.dll", "libomp.dll", "LICENSE*"],
+  "keep": ["llama-server.exe", "llama-server-impl.dll", "llama-fit-params.exe", "llama-fit-params-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-*.dll", "ggml-vulkan.dll", "libomp.dll", "LICENSE*"],
   "cuda_dirs": ["cuda12", "cuda13"],
   "licenses": [
     {"name": "llama.cpp and ggml", "version": "b12835", "license": "MIT", "source_url": "https://github.com/ggml-org/llama.cpp", "files": ["llama.cpp-LICENSE.txt"]},

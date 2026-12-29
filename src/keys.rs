@@ -41,7 +41,7 @@ pub fn weight(m: &Modifiers) -> u8 {
 
 /// Defaults that differ on macOS, because the system or the app menu owns the key there: Cmd+Shift+Q logs out, Cmd+1/2
 /// switch projects (as in Ame; Cmd+Shift+3/4/5 are screenshots).
-pub const MAC_DEFAULTS: &[(&str, &str)] = &[("queue", "Mod+Shift+U"), ("mode_terminals_alt", ""), ("mode_tasks_alt", "")];
+pub const MAC_DEFAULTS: &[(&str, &str)] = &[("queue", "Mod+Shift+U"), ("mode_terminals_alt", ""), ("mode_local_ai_alt", "")];
 
 /// Default shortcut of `id` on this platform (empty = none or unknown id).
 pub fn default(id: &str) -> &'static str {
@@ -165,17 +165,19 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("next_cmd", "Mod+Shift+Down"),
     ("next", "Ctrl+Tab"),
     ("prev", "Ctrl+Shift+Tab"),
-    // Reiterwechsel der Fensterleiste (nicht Strg+Alt+Zahl: das ist AltGr auf deutschen Tastaturen)
+    // Reiterwechsel der Fensterleiste (nicht Strg+Alt+Zahl: das ist AltGr auf deutschen Tastaturen). Die Zahlen folgen der
+    // Reihenfolge der Reiter oben (#555): Terminals, Local AI, Todo, Editor, Zeit.
     ("mode_terminals", "Alt+Shift+1"),
-    ("mode_tasks", "Alt+Shift+2"),
-    ("mode_editor", "Alt+Shift+3"),
-    // Zweite Belegung ohne Alt+Shift (Windows schaltet damit die Eingabesprache um); Strg+1/2 verbraucht der Hub; Strg+3…0 gehen ans Terminal (win32-input-mode, #183)
+    ("mode_local_ai", "Alt+Shift+2"),
+    ("mode_tasks", "Alt+Shift+3"),
+    ("mode_editor", "Alt+Shift+4"),
+    ("mode_time", "Alt+Shift+5"),
+    // Zweite Belegung ohne Alt+Shift (Windows schaltet damit die Eingabesprache um); Strg+1/2 verbraucht der Hub; Strg+3…0 gehen ans Terminal (win32-input-mode, #183).
+    // Strg+2 öffnet seit #555 Local AI (vorher Todo); Todo, Editor und Zeit haben keine zweite Belegung.
     ("mode_terminals_alt", "Mod+1"),
-    ("mode_tasks_alt", "Mod+2"),
-    // Editor (#54): zweite Belegung standardmäßig leer – Strg+3 gehört dem Terminal (#183).
+    ("mode_local_ai_alt", "Mod+2"),
+    ("mode_tasks_alt", ""),
     ("mode_editor_alt", ""),
-    // Reiter „Zeit“ (#164): Alt+Shift+4; zweite Belegung leer (Strg+4 gehört dem Terminal, #183).
-    ("mode_time", "Alt+Shift+4"),
     ("mode_time_alt", ""),
     // Alle Sitzungen schließen (#156): standardmäßig ohne Kürzel (leer = keins)
     ("close_all", ""),
@@ -212,6 +214,42 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ed_problems", "Mod+Shift+M"),
     ("ed_next_problem", "F8"),
     ("ed_prev_problem", "Shift+F8"),
+    // Smart-Modus, Navigation (#397): Gehe zu Definition, Vorschau, Verweise, zurück/vor – je mit leerer zweiter
+    // Belegung (Strg+Klick und die Maus-Seitentasten sind fest).
+    ("ed_goto_definition", "F12"),
+    ("ed_goto_definition_alt", ""),
+    ("ed_peek", "Alt+F12"),
+    ("ed_peek_alt", ""),
+    ("ed_references", "Shift+F12"),
+    ("ed_references_alt", ""),
+    ("ed_back", "Alt+Left"),
+    ("ed_back_alt", ""),
+    ("ed_forward", "Alt+Right"),
+    ("ed_forward_alt", ""),
+    // Hover am Cursor und Signaturhilfe (#397), je mit leerer zweiter Belegung.
+    ("ed_hover", "Ctrl+Q"),
+    ("ed_hover_alt", ""),
+    ("ed_signature", "Ctrl+Shift+Space"),
+    ("ed_signature_alt", ""),
+    // Umbenennen und Quick-Fixes (#397), je mit leerer zweiter Belegung.
+    ("ed_rename", "F2"),
+    ("ed_rename_alt", ""),
+    ("ed_quick_fix", "Ctrl+Period"),
+    ("ed_quick_fix_alt", ""),
+    // Sprungliste der Gliederung mit Suche (#397), mit leerer zweiter Belegung.
+    ("ed_outline", "Ctrl+R"),
+    ("ed_outline_alt", ""),
+    // Symbol im Projekt suchen (#433, wie „Gehe zu Symbol im Arbeitsbereich“ in VS Code; Strg+Alt+Umschalt+N aus JetBrains
+    // ist auf deutschen Tastaturen AltGr). Auswahl erweitern/verkleinern (#435): Strg+W ist „Reiter schließen“, daher
+    // Alt+Umschalt+→/← wie in VS Code (Alt+Umschalt+↑/↓ bleibt frei, #394). Je mit leerer zweiter Belegung.
+    ("ed_symbol_search", "Ctrl+T"),
+    ("ed_symbol_search_alt", ""),
+    ("ed_extend_selection", "Alt+Shift+Right"),
+    ("ed_extend_selection_alt", ""),
+    ("ed_shrink_selection", "Alt+Shift+Left"),
+    ("ed_shrink_selection_alt", ""),
+    // KI-Vervollständigung von Hand anfragen (#397, standardmäßig ohne Belegung).
+    ("ed_ai_complete", ""),
 ];
 
 /// Fest eingebautes Kürzel „Einstellungen öffnen“ (#413): Strg+Alt+S, nicht umbelegbar und nicht belegbar.
@@ -345,6 +383,8 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "mode_editor_alt" => ("Reiter „Editor“ (zweite Belegung)", "“Editor” tab (alternative)"),
         "mode_time" => ("Reiter „Zeit“", "“Time” tab"),
         "mode_time_alt" => ("Reiter „Zeit“ (zweite Belegung)", "“Time” tab (alternative)"),
+        "mode_local_ai" => ("Reiter „Local AI“", "“Local AI” tab"),
+        "mode_local_ai_alt" => ("Reiter „Local AI“ (zweite Belegung)", "“Local AI” tab (alternative)"),
         "close_all" => ("Alle Sitzungen schließen", "Close all sessions"),
         "reload" => ("Sitzung neu laden", "Reload session"),
         "ed_format" => ("Editor: JSON/XML formatieren", "Editor: format JSON/XML"),
@@ -366,6 +406,33 @@ pub fn label(id: &str, de: bool) -> &'static str {
         "ed_problems" => ("Editor: Problemliste ein/aus", "Editor: toggle problem list"),
         "ed_next_problem" => ("Editor: nächstes Problem", "Editor: next problem"),
         "ed_prev_problem" => ("Editor: voriges Problem", "Editor: previous problem"),
+        "ed_goto_definition" => ("Editor: Gehe zu Definition (Smart-Modus)", "Editor: go to definition (smart mode)"),
+        "ed_goto_definition_alt" => ("Editor: Gehe zu Definition (zweite Belegung)", "Editor: go to definition (alternative)"),
+        "ed_peek" => ("Editor: Definition als Vorschau (Smart-Modus)", "Editor: peek definition (smart mode)"),
+        "ed_peek_alt" => ("Editor: Definition als Vorschau (zweite Belegung)", "Editor: peek definition (alternative)"),
+        "ed_references" => ("Editor: alle Verweise (Smart-Modus)", "Editor: find all references (smart mode)"),
+        "ed_references_alt" => ("Editor: alle Verweise (zweite Belegung)", "Editor: find all references (alternative)"),
+        "ed_back" => ("Editor: zurück (Navigation)", "Editor: go back (navigation)"),
+        "ed_back_alt" => ("Editor: zurück (zweite Belegung)", "Editor: go back (alternative)"),
+        "ed_forward" => ("Editor: vor (Navigation)", "Editor: go forward (navigation)"),
+        "ed_forward_alt" => ("Editor: vor (zweite Belegung)", "Editor: go forward (alternative)"),
+        "ed_hover" => ("Editor: Information am Cursor (Hover, Smart-Modus)", "Editor: information at the cursor (hover, smart mode)"),
+        "ed_hover_alt" => ("Editor: Information am Cursor (zweite Belegung)", "Editor: information at the cursor (alternative)"),
+        "ed_signature" => ("Editor: Signaturhilfe (Smart-Modus)", "Editor: signature help (smart mode)"),
+        "ed_signature_alt" => ("Editor: Signaturhilfe (zweite Belegung)", "Editor: signature help (alternative)"),
+        "ed_rename" => ("Editor: Symbol umbenennen (Smart-Modus)", "Editor: rename symbol (smart mode)"),
+        "ed_rename_alt" => ("Editor: Symbol umbenennen (zweite Belegung)", "Editor: rename symbol (alternative)"),
+        "ed_quick_fix" => ("Editor: Quick-Fix (Smart-Modus)", "Editor: quick fix (smart mode)"),
+        "ed_quick_fix_alt" => ("Editor: Quick-Fix (zweite Belegung)", "Editor: quick fix (alternative)"),
+        "ed_outline" => ("Editor: Gehe zu Symbol (Gliederung, Smart-Modus)", "Editor: go to symbol (outline, smart mode)"),
+        "ed_outline_alt" => ("Editor: Gehe zu Symbol (zweite Belegung)", "Editor: go to symbol (alternative)"),
+        "ed_symbol_search" => ("Editor: Symbol im Projekt suchen (Smart-Modus)", "Editor: go to symbol in project (smart mode)"),
+        "ed_symbol_search_alt" => ("Editor: Symbol im Projekt suchen (zweite Belegung)", "Editor: go to symbol in project (alternative)"),
+        "ed_extend_selection" => ("Editor: Auswahl erweitern (Smart-Modus)", "Editor: extend selection (smart mode)"),
+        "ed_extend_selection_alt" => ("Editor: Auswahl erweitern (zweite Belegung)", "Editor: extend selection (alternative)"),
+        "ed_shrink_selection" => ("Editor: Auswahl verkleinern (Smart-Modus)", "Editor: shrink selection (smart mode)"),
+        "ed_shrink_selection_alt" => ("Editor: Auswahl verkleinern (zweite Belegung)", "Editor: shrink selection (alternative)"),
+        "ed_ai_complete" => ("Editor: KI-Vorschlag anfragen", "Editor: request AI suggestion"),
         _ => ("?", "?"),
     };
     if de { d } else { e }
@@ -567,6 +634,47 @@ mod tests {
         let alt = DEFAULTS.iter().find(|(id, _)| *id == "ed_format_alt").map(|(_, d)| *d).unwrap();
         let (m, _) = parse(alt).unwrap();
         assert!(!(m.alt && m.shift) && is_editor("ed_format_alt"));
+    }
+
+    /// #555: Die Kürzel folgen der Reihenfolge der Reiter (Terminals, Local AI, Todo, Editor, Zeit); Strg+2 = Local AI.
+    #[test]
+    fn mode_shortcuts_follow_the_tab_order() {
+        let get = |id: &str| DEFAULTS.iter().find(|(i, _)| *i == id).map(|(_, d)| *d).unwrap();
+        let order = ["mode_terminals", "mode_local_ai", "mode_tasks", "mode_editor", "mode_time"];
+        for (n, id) in order.iter().enumerate() {
+            assert_eq!(get(id), format!("Alt+Shift+{}", n + 1), "{id}");
+        }
+        assert_eq!(get("mode_terminals_alt"), "Ctrl+1");
+        assert_eq!(get("mode_local_ai_alt"), "Ctrl+2");
+        for id in ["mode_tasks_alt", "mode_editor_alt", "mode_time_alt"] {
+            assert_eq!(get(id), "", "{id}: Strg+3… gehört dem Terminal (#183)");
+        }
+        // Keine Doppelbelegung unter den Reiterkürzeln.
+        let mut seen = std::collections::HashSet::new();
+        for id in order.iter().copied().chain(["mode_terminals_alt", "mode_local_ai_alt"]) {
+            assert!(seen.insert(get(id)), "{id} doppelt");
+        }
+    }
+
+    /// #555: Nur die Standards ändern sich. Wer ein Kürzel selbst belegt hat, behält es; alle anderen bekommen den neuen
+    /// Standard. Steht noch die alte Belegung gespeichert (z. B. Todo = Alt+Shift+2), kollidiert sie mit dem neuen
+    /// Standard von Local AI – die Einstellungen melden das als „Doppelt belegt“, beide Belegungen bleiben aber erhalten.
+    #[test]
+    fn mode_shortcut_defaults_change_but_saved_bindings_stay() {
+        // Nichts gespeichert: neue Standards.
+        assert_eq!(effective(None, "mode_local_ai"), parse("Alt+Shift+2"));
+        assert_eq!(effective(None, "mode_tasks"), parse("Alt+Shift+3"));
+        assert_eq!(effective(None, "mode_local_ai_alt"), parse("Ctrl+2"));
+        assert_eq!(effective(None, "mode_tasks_alt"), None);
+        // Gespeichert: bleibt, auch wenn es dem alten Standard entspricht.
+        assert_eq!(effective(Some("Alt+Shift+2"), "mode_tasks"), parse("Alt+Shift+2"));
+        assert_eq!(effective(Some("Ctrl+2"), "mode_tasks_alt"), parse("Ctrl+2"));
+        assert_eq!(effective(Some("Alt+Shift+5"), "mode_local_ai"), parse("Alt+Shift+5"));
+        // Teilweise gespeichert (nur Todo auf dem alten Alt+Shift+2): beide wirksamen Belegungen gleich = Kollision, die
+        // die Einstellungen anzeigen; nichts wird still umgeschrieben.
+        let todo = effective(Some("Alt+Shift+2"), "mode_tasks");
+        let ai = effective(None, "mode_local_ai");
+        assert_eq!(todo, ai);
     }
 
     #[test]

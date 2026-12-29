@@ -20,7 +20,7 @@ use crate::state::Lang;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -74,6 +74,18 @@ impl Phase {
     /// Läuft ein Prozess bzw. ist einer unterwegs?
     pub fn active(&self) -> bool {
         matches!(self, Phase::Queued | Phase::Starting | Phase::Loading | Phase::Ready | Phase::Stopping)
+    }
+
+    /// Steht der Eintrag in der Prozessliste (Seitenleiste, MCP `list_processes`)? Ein normal beendeter Server
+    /// (gestoppt, Leerlauf, Modellwechsel) verschwindet von selbst (#431); abgestürzte, nicht gestartete und
+    /// Speicher-Warnungen bleiben, bis sie entfernt oder neu gestartet werden.
+    pub fn listed(&self) -> bool {
+        !matches!(self, Phase::Stopped(_))
+    }
+
+    /// Lässt sich der Eintrag aus der Liste entfernen (Kontextmenü „Entfernen“)? Nur wenn kein Prozess läuft.
+    pub fn removable(&self) -> bool {
+        matches!(self, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_) | Phase::Stopped(_))
     }
 
     /// Wert von `state` in `list_models` (öffentliche API): `loaded`, `loading`, `off`, `error`.
@@ -145,15 +157,19 @@ pub struct MemoryNote {
     pub free: memory::Free,
     /// Größter Kontext, der laut Schätzung passt (`None` = nicht einmal 4K).
     pub smaller_ctx: Option<u32>,
+    /// Aus der genauen Berechnung mit `llama-fit-params` (sonst die grobe Schätzung, ≈; #409).
+    pub exact: bool,
 }
 
 impl MemoryNote {
     pub fn text(&self, lang: Lang) -> String {
         let need = memory::gb(self.need.total(), lang);
         let free = memory::gb(self.free.ram.unwrap_or(0) + self.free.vram.unwrap_or(0), lang);
-        match lang {
-            Lang::De => format!("Das Modell passt laut Schätzung nicht in den freien Speicher (braucht etwa {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
-            Lang::En => format!("By estimate the model does not fit into free memory (needs about {need}, {free} are free). Loading it can slow the computer down a lot."),
+        match (lang, self.exact) {
+            (Lang::De, false) => format!("Das Modell passt laut Schätzung (≈) nicht in den freien Speicher (braucht etwa {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
+            (Lang::En, false) => format!("By estimate (≈) the model does not fit into free memory (needs about {need}, {free} are free). Loading it can slow the computer down a lot."),
+            (Lang::De, true) => format!("Das Modell passt laut genauer Berechnung (exakt) nicht in den freien Speicher (braucht {need}, frei sind {free}). Laden kann den Rechner stark verlangsamen."),
+            (Lang::En, true) => format!("By exact calculation (exact) the model does not fit into free memory (needs {need}, {free} are free). Loading it can slow the computer down a lot."),
         }
     }
 }
@@ -167,6 +183,10 @@ pub enum Why {
     User,
     /// Ein Agent (Name für den Hinweis an den Nutzer).
     Agent(String),
+    /// KI-Inline-Vervollständigung von selbst (Tipp-Pause, #397): wie `Preload`, startet außerdem nie ein vom Nutzer
+    /// gestopptes Modell neu und verdrängt nie ein anderes – lädt nur, wenn neben den geladenen Modellen desselben
+    /// Servers Platz ist (Review 3.5.0).
+    Inline,
 }
 
 /// Alles für den Start eines Modells (von der App aus den Einstellungen gebaut).
@@ -183,6 +203,10 @@ pub struct LaunchSpec {
     pub max_loaded: u32,
     /// Leerlauf (`None` = nie).
     pub idle: Option<Duration>,
+    /// Sicherheitsabstand je Gerät für die genaue Speicher-Prüfung in MiB (`-fitt`, #409).
+    pub fit_margin_mib: u32,
+    /// Genaue Speicher-Prüfung mit `llama-fit-params` (Einstellung des Servers, Standard an).
+    pub fit_preview: bool,
 }
 
 /// `Debug` zeigt den Schlüssel nicht.
@@ -282,6 +306,17 @@ impl Log {
     pub fn clear(&mut self) {
         self.lines.clear();
     }
+
+    /// Zeilen für Agenten ab der laufenden Nummer `from` (#460, Lese-Cursor; Nummern zählen ab dem Start, `total`):
+    /// (höchstens `n` Zeilen, nächste Nummer, schon verworfene Zeilen ab `from`, es gibt weitere).
+    pub fn since_agent(&self, from: u64, n: usize) -> (Vec<String>, u64, u64, bool) {
+        let first = self.total - self.lines.len() as u64;
+        let start = from.clamp(first, self.total);
+        let lost = first.saturating_sub(from);
+        let lines: Vec<String> = self.lines.iter().skip((start - first) as usize).take(n).map(|l| l.agent.clone().unwrap_or_else(|| l.text.clone())).collect();
+        let next = start + lines.len() as u64;
+        (lines, next, lost, next < self.total)
+    }
 }
 
 /// Ein Server (laufend oder zuletzt gelaufen).
@@ -322,6 +357,10 @@ pub struct Entry {
     ignore_memory: bool,
     /// Zuletzt per Agent geladen (für den Hinweis).
     pub by_agent: Option<String>,
+    /// Vom Nutzer gestoppt (seit dem letzten Start): [`Why::Inline`] lädt es dann nicht von selbst neu.
+    user_stopped: bool,
+    /// Bedarf laut genauer Berechnung beim Start (`llama-fit-params`, #409): sein eigener Anteil am belegten Speicher.
+    pub fit_need: Option<memory::Need>,
 }
 
 impl Entry {
@@ -353,6 +392,8 @@ impl Entry {
             force_cpu: false,
             ignore_memory: false,
             by_agent: None,
+            user_stopped: false,
+            fit_need: None,
         }
     }
 
@@ -409,6 +450,9 @@ struct Inner {
 pub struct Manager {
     inner: Mutex<Inner>,
     cv: Condvar,
+    /// Keine neuen Prozesse starten, solange > 0 (die Komponente wird ersetzt, [`Manager::hold_starts`]; ein Zähler, weil sich
+    /// Sperren überlappen können – Update und Knopf „llama.cpp installieren“, G12).
+    hold: AtomicUsize,
     /// Arbeitsordner der Prozesse (Datenordner).
     work_dir: Mutex<Option<PathBuf>>,
     /// Programmsuche (Tests ersetzen sie).
@@ -430,7 +474,7 @@ fn now_secs() -> u64 {
 }
 
 fn system_free(p: &program::Program) -> memory::Free {
-    let vram = if p.cpu_only { None } else { program::devices(&p.path).and_then(|d| d.iter().filter_map(|x| x.free_mib).max()).map(|m| m * (1 << 20)) };
+    let vram = if p.cpu_only { None } else { program::devices_fresh(&p.path, program::FREE_MAX_AGE).and_then(|d| d.iter().filter_map(|x| x.free_mib).max()).map(|m| m * (1 << 20)) };
     memory::Free { ram: memory::free_ram(), vram }
 }
 
@@ -439,6 +483,7 @@ impl Manager {
         Manager {
             inner: Mutex::new(Inner { next_no: 1, ..Default::default() }),
             cv: Condvar::new(),
+            hold: AtomicUsize::new(0),
             work_dir: Mutex::new(None),
             resolver: Mutex::new(Arc::new(program::resolve_system)),
             free_mem: Mutex::new(Arc::new(system_free)),
@@ -501,11 +546,21 @@ impl Manager {
             }
         };
         let key = spec.key.clone();
+        // KI-Inline von selbst: Belegen die anderen Modelle dieses Servers schon alle Plätze?
+        let full = why == Why::Inline && {
+            let max = spec.max_loaded.clamp(1, opts::MAX_LOADED) as usize;
+            g.entries.iter().enumerate().filter(|(j, x)| *j != i && x.spec.key.server == key.server && x.phase.active()).count() >= max
+        };
         let e = &mut g.entries[i];
         // Läuft schon: nur „benutzt“ merken. Andere Einstellungen gelten erst nach einem Neustart (Hinweis in den
         // Einstellungen; ein laufender Server wird nie still ersetzt).
         if e.phase.active() && e.phase != Phase::Stopping {
             e.last_used = Instant::now();
+            return e.phase.clone();
+        }
+        // KI-Inline von selbst (Review 3.5.0): kein Neustart eines vom Nutzer gestoppten Modells (auch nicht nach dem
+        // Beenden), kein Verdrängen eines anderen.
+        if why == Why::Inline && (e.user_stopped || full) {
             return e.phase.clone();
         }
         // Wird gerade beendet: danach mit diesen Angaben neu starten (der alte Prozess gibt erst Port und Speicher frei).
@@ -518,7 +573,7 @@ impl Manager {
             }
             return Phase::Stopping;
         }
-        if why == Why::Preload && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
+        if matches!(why, Why::Preload | Why::Inline) && matches!(e.phase, Phase::Failed | Phase::Crashed | Phase::MemoryWarning(_)) {
             return e.phase.clone();
         }
         // Speicher-Warnung bleibt, bis jemand ausdrücklich „trotzdem“ lädt.
@@ -527,6 +582,7 @@ impl Manager {
         }
         e.spec = spec;
         e.ignore_memory = ignore_memory;
+        e.user_stopped = false;
         e.phase = Phase::Queued;
         e.queued_at = Instant::now();
         e.message = None;
@@ -544,6 +600,10 @@ impl Manager {
 
     /// Wartende starten, soweit die Grenze es erlaubt (entlädt dafür unbenutzte Modelle desselben Servers).
     fn pump(&'static self) {
+        // Die Komponente wird gerade ersetzt (#404): Wartende bleiben in der Warteschlange, bis `hold_starts(false)`.
+        if self.hold.load(Ordering::SeqCst) > 0 {
+            return;
+        }
         let mut g = self.lock();
         let mut order: Vec<usize> = (0..g.entries.len()).filter(|&i| g.entries[i].phase == Phase::Queued).collect();
         order.sort_by_key(|&i| g.entries[i].queued_at);
@@ -606,6 +666,9 @@ impl Manager {
         let Some(e) = g.entries.iter_mut().find(|e| &e.spec.key == key) else { return false };
         // Ausdrücklich gestoppt: auch ein anstehender Neustart entfällt.
         e.restart_spec = None;
+        if why == StopReason::User {
+            e.user_stopped = true;
+        }
         if e.phase == Phase::Stopping {
             e.stop_reason = Some(why);
         }
@@ -696,12 +759,73 @@ impl Manager {
         self.cv.notify_all();
     }
 
+    /// Starts zurückhalten (`true`, eine Sperre mehr) bzw. eine Sperre aufheben (`false`), während die Komponente `llamacpp\`
+    /// ersetzt wird (#404). Angefragte Modelle warten in der Warteschlange und starten erst, wenn die letzte Sperre endet (G12).
+    /// Aufrufe kommen paarweise (`llama::Hold`).
+    pub fn hold_starts(&'static self, on: bool) {
+        let left = if on {
+            self.hold.fetch_add(1, Ordering::SeqCst) + 1
+        } else {
+            // nie unter 0 (ein überzähliges Aufheben gibt nur frei)
+            let mut cur = self.hold.load(Ordering::SeqCst);
+            loop {
+                match self.hold.compare_exchange(cur, cur.saturating_sub(1), Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break cur.saturating_sub(1),
+                    Err(now) => cur = now,
+                }
+            }
+        };
+        if left == 0 {
+            self.pump();
+            self.cv.notify_all();
+        }
+    }
+
+    /// Server beenden, die (womöglich) ein Programm der mitgelieferten Komponente nutzen – auch solche, deren Programm noch
+    /// gesucht wird. Server aus einem CUDA-Ordner, einem eigenen Pfad oder dem PATH laufen weiter. Liefert die Zahl.
+    pub fn stop_bundled(&self) -> usize {
+        self.stop_where(|o| matches!(o, None | Some(Origin::Bundled)))
+    }
+
+    /// Wie [`Manager::stop_bundled`] für Server aus dem CUDA-Paket (#482: „CUDA-Paket installieren“ ersetzt `cuda\` und
+    /// `llamacpp\cuda\`; auch selbst gefüllte CUDA-Ordner nutzen `cuda\`).
+    pub fn stop_cuda(&self) -> usize {
+        self.stop_where(|o| matches!(o, None | Some(Origin::CudaPack) | Some(Origin::Cuda)))
+    }
+
+    fn stop_where(&self, pred: impl Fn(Option<Origin>) -> bool) -> usize {
+        let mut g = self.lock();
+        let mut n = 0;
+        for e in g.entries.iter_mut().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading | Phase::Ready) && pred(e.origin)) {
+            e.restart_spec = None;
+            Self::stop_locked(e, StopReason::Settings);
+            n += 1;
+        }
+        drop(g);
+        self.cv.notify_all();
+        n
+    }
+
     /// Warten, bis alle Prozesse beendet sind (höchstens `max`).
     pub fn wait_all_stopped(&self, max: Duration) {
         let end = Instant::now() + max;
         while Instant::now() < end && self.lock().entries.iter().any(|e| e.phase == Phase::Stopping) {
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Einen Eintrag der Prozessliste entfernen (#431): nur wenn kein Prozess läuft (abgestürzt, nicht gestartet,
+    /// Speicher-Warnung). `false`, wenn es ihn nicht gibt oder er noch läuft. Erneutes Laden legt ihn mit neuer Nummer an.
+    pub fn remove(&self, no: u64) -> bool {
+        let mut g = self.lock();
+        let Some(i) = g.entries.iter().position(|e| e.no == no && e.phase.listed()) else { return false };
+        if !g.entries[i].phase.removable() {
+            return false;
+        }
+        g.entries.remove(i);
+        drop(g);
+        self.cv.notify_all();
+        true
     }
 
     /// Server von Modellen, die es nicht mehr gibt (Modell bzw. Server entfernt), beenden und vergessen.
@@ -784,27 +908,37 @@ impl Manager {
             if cancel.load(Ordering::SeqCst) {
                 return Err(WaitError::Cancelled);
             }
-            let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into())) };
-            match &e.phase {
-                Phase::Ready => return Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
-                Phase::Failed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::Crashed => return Err(WaitError::Failed(failure_text(e, lang))),
-                Phase::MemoryWarning(m) => return Err(WaitError::Memory(m.clone())),
-                Phase::Stopped(r) => {
-                    return Err(WaitError::Failed(match lang {
-                        Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
-                        Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
-                    }))
-                }
-                _ => {}
+            if let Some(r) = Self::outcome(&g, key, lang) {
+                return r;
             }
             g = self.cv.wait_timeout(g, Duration::from_millis(200)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         }
     }
 
+    /// Wie [`Manager::wait_ready`], ohne zu warten (UI-Thread, KI-Inline-Vervollständigung #397): `None`, solange der
+    /// Server noch unterwegs ist (wartet, startet, lädt, wird für einen Neustart beendet).
+    pub fn try_ready(&self, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        Self::outcome(&self.lock(), key, lang)
+    }
+
+    /// Ergebnis für einen Wartenden (`None` = noch unterwegs).
+    fn outcome(g: &Inner, key: &Key, lang: Lang) -> Option<Result<Ready, WaitError>> {
+        let Some(e) = g.entries.iter().find(|e| &e.spec.key == key) else { return Some(Err(WaitError::Failed(lang.t("Das Modell ist nicht mehr eingerichtet.", "The model is no longer set up.").into()))) };
+        Some(match &e.phase {
+            Phase::Ready => Ok(Ready { port: e.port.unwrap_or(0), api_key: e.spec.api_key.clone(), n_ctx: e.n_ctx }),
+            Phase::Failed | Phase::Crashed => Err(WaitError::Failed(failure_text(e, lang))),
+            Phase::MemoryWarning(m) => Err(WaitError::Memory(m.clone())),
+            Phase::Stopped(r) => Err(WaitError::Failed(match lang {
+                Lang::De => format!("Der llama.cpp-Server wurde beendet ({}).", r.label(lang)),
+                Lang::En => format!("The llama.cpp server was ended ({}).", r.label(lang)),
+            })),
+            Phase::Queued | Phase::Starting | Phase::Loading | Phase::Stopping => return None,
+        })
+    }
+
     /// Momentaufnahme aller Server (Reiter „Prozesse“, MCP).
     pub fn snapshot(&self) -> Vec<Status> {
-        self.lock().entries.iter().map(Status::of).collect()
+        self.lock().entries.iter().filter(|e| e.phase.listed()).map(Status::of).collect()
     }
 
     pub fn status(&self, key: &Key) -> Option<Status> {
@@ -812,7 +946,7 @@ impl Manager {
     }
 
     pub fn status_no(&self, no: u64) -> Option<Status> {
-        self.lock().entries.iter().find(|e| e.no == no).map(Status::of)
+        self.lock().entries.iter().find(|e| e.no == no && e.phase.listed()).map(Status::of)
     }
 
     /// Letzte `n` Zeilen der Ausgabe.
@@ -829,6 +963,13 @@ impl Manager {
         Some(r)
     }
 
+    /// [`Log::since_agent`] des Servers `no`.
+    pub fn log_since_agent(&self, no: u64, from: u64, n: usize) -> Option<(Vec<String>, u64, u64, bool)> {
+        let log = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone())?;
+        let r = log.lock().unwrap_or_else(|e| e.into_inner()).since_agent(from, n);
+        Some(r)
+    }
+
     pub fn clear_log(&self, no: u64) {
         if let Some(l) = self.lock().entries.iter().find(|e| e.no == no).map(|e| e.log.clone()) {
             l.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -837,16 +978,33 @@ impl Manager {
 
     fn update(&self, key: &Key, run_no: u64, f: impl FnOnce(&mut Entry)) -> bool {
         let mut g = self.lock();
+        let mut moved = false;
         let ok = match g.entries.iter_mut().find(|e| &e.spec.key == key && e.run_no == run_no) {
             Some(e) => {
+                let (was_active, was_ready) = (e.phase.active(), e.phase == Phase::Ready);
                 f(e);
+                // Ein Server belegt Speicher bzw. gibt ihn frei: Ergebnisse mit Grafikkarte sind überholt (#409).
+                moved = was_active != e.phase.active() || was_ready != (e.phase == Phase::Ready);
                 true
             }
             None => false,
         };
         drop(g);
+        if moved {
+            super::fit_service::bump_gpu_epoch();
+        }
         self.cv.notify_all();
         ok
+    }
+
+    /// Wie viele Server starten oder laden gerade (Wartende zählen nicht)? Solange > 0, rechnet `llama-fit-params` nicht.
+    pub fn loading_count(&self) -> usize {
+        self.lock().entries.iter().filter(|e| matches!(e.phase, Phase::Starting | Phase::Loading)).count()
+    }
+
+    /// Arbeitsordner der Prozesse (auch für `llama-fit-params`).
+    pub fn work_dir(&self) -> Option<PathBuf> {
+        self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Ein Lauf: Programm suchen und prüfen, Speicher schätzen, Port wählen, starten, auf `/health` warten, überwachen.
@@ -896,6 +1054,11 @@ impl Manager {
             Lang::De => say2(&format!("Programm: {prog_s} ({})", prog.origin.label(lang)), &format!("Programm: llama-server ({})", prog.origin.label(lang))),
             Lang::En => say2(&format!("program: {prog_s} ({})", prog.origin.label(lang)), &format!("program: llama-server ({})", prog.origin.label(lang))),
         }
+        // #482: gewählter Build fehlt bzw. NVIDIA-Treiber passt nicht (dann läuft der CPU-Build) – als Hinweis ins Protokoll
+        if let Some(n) = &prog.note {
+            let t = n.text(lang);
+            say2(&t, &t);
+        }
         let Some(feat) = program::features(&prog.path) else { return fail(lang.t("llama-server antwortet nicht auf --help (kein llama-server oder beschädigt).", "llama-server does not answer --help (not llama-server or damaged).").into()) };
         if stop.load(Ordering::SeqCst) {
             return early_stop();
@@ -917,14 +1080,19 @@ impl Manager {
         let Some(wd) = self.work_dir.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return fail(lang.t("Interner Fehler: Paneldeck hat noch keinen Arbeitsordner für llama-server – bitte erneut versuchen.", "Internal error: Paneldeck has no working folder for llama-server yet – please try again.").into());
         };
-        // Speicher schätzen (warnen, nie verhindern: „Trotzdem laden“ übergeht die Warnung).
+        // Speicher prüfen (warnen, nie verhindern: „Trotzdem laden“ übergeht die Warnung): mit der genauen Berechnung von
+        // `llama-fit-params`, wenn es für genau diese Startargumente eine gültige gibt (ohne zu warten), sonst grob (≈).
+        let exact = fit_for_spec(&spec, &prog);
+        let fit_need = exact.as_ref().map(super::fit_service::need_of);
         if !ignore_memory {
             let free = (self.free_mem.lock().unwrap_or_else(|e| e.into_inner()).clone())(&prog);
-            if let Some(note) = memory_check(&spec, &prog, &free) {
+            if let Some(note) = memory_check(&spec, &prog, &free, exact.as_ref()) {
                 let (need, have) = (note.need.total() >> 20, (free.ram.unwrap_or(0) + free.vram.unwrap_or(0)) >> 20);
-                let t = match lang {
-                    Lang::De => format!("Speicher-Warnung: braucht etwa {need} MB, frei sind {have} MB"),
-                    Lang::En => format!("memory warning: needs about {need} MB, {have} MB free"),
+                let t = match (lang, note.exact) {
+                    (Lang::De, false) => format!("Speicher-Warnung (≈): braucht etwa {need} MB, frei sind {have} MB"),
+                    (Lang::En, false) => format!("memory warning (≈): needs about {need} MB, {have} MB free"),
+                    (Lang::De, true) => format!("Speicher-Warnung (exakt): braucht {need} MB, frei sind {have} MB"),
+                    (Lang::En, true) => format!("memory warning (exact): needs {need} MB, {have} MB free"),
                 };
                 say2(&t, &t);
                 self.update(&key, run_no, |e| {
@@ -998,6 +1166,10 @@ impl Manager {
             cmd.env("LLAMA_API_KEY", k);
         }
         cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
+        // CUDA-Build des Pakets (#482): die Laufzeit-DLLs (cudart, cublas, cublasLt) liegen im gemeinsamen Ordner `cuda\`
+        if let Some(p) = program::path_with(program::runtime_path(&prog.path).as_deref()) {
+            cmd.env("PATH", p);
+        }
         crate::platform::process::hide_window(&mut cmd);
         // Linux: endet mit Paneldeck, auch wenn Paneldeck abstürzt (macOS: beim normalen Beenden, `stop_all`).
         crate::platform::process::die_with_parent(&mut cmd);
@@ -1043,6 +1215,7 @@ impl Manager {
             e.port = Some(port);
             e.origin = Some(origin);
             e.variant = variant;
+            e.fit_need = fit_need;
         }) {
             stop.store(true, Ordering::SeqCst);
         }
@@ -1200,18 +1373,44 @@ pub fn failure_text(e: &Entry, lang: Lang) -> String {
     }
 }
 
-/// Speicher prüfen: `Some`, wenn es laut Schätzung nicht passt.
-pub fn memory_check(spec: &LaunchSpec, prog: &program::Program, free: &memory::Free) -> Option<MemoryNote> {
+/// Genaue Berechnung für genau diese Startargumente (`None`: keine gültige da, ausgeschaltet oder nur Fallback).
+pub fn fit_for_spec(spec: &LaunchSpec, prog: &program::Program) -> Option<super::fit::FitResult> {
+    if !spec.fit_preview {
+        return None;
+    }
+    let req = super::fit_service::Request {
+        key: spec.key.clone(),
+        program: spec.program.clone(),
+        backend: spec.opts.backend,
+        force_cpu: prog.cpu_only,
+        input: super::fit::FitInput::from_opts(&spec.opts, spec.ctx, spec.fit_margin_mib, prog.cpu_only),
+        gpu_suggestion: false,
+    };
+    super::fit_service::service().exact_now(&req, prog)
+}
+
+/// Speicher prüfen: `Some`, wenn es nicht passt – laut genauer Berechnung (`exact`, wenn eine gültige für genau diese
+/// Startargumente vorliegt) oder sonst laut grober Schätzung (≈). Warnt nur, verhindert nie.
+pub fn memory_check(spec: &LaunchSpec, prog: &program::Program, free: &memory::Free, exact: Option<&super::fit::FitResult>) -> Option<MemoryNote> {
     let info = super::scan::header(std::path::Path::new(&spec.opts.file)).ok().unwrap_or_default();
     let weights = model_bytes(&spec.opts);
     let (offload, kv_gpu) = offload_of(&spec.opts, &info, prog.cpu_only);
     let kv = memory::kv_bytes(&info, spec.ctx, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref());
+    let smaller = || memory::largest_fitting_ctx(weights, &info, spec.ctx.saturating_sub(1).max(4096), offload, kv_gpu, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref(), free).filter(|c| *c < spec.ctx);
+    if let Some(res) = exact {
+        let need = super::fit_service::need_of(res);
+        let now = super::fit::FreeNow { ram_free_mib: free.ram.map(|r| r >> 20), ram_total_mib: memory::total_ram().map(|r| r >> 20), ..Default::default() };
+        let no = super::fit::verdict(res, &now, u64::from(spec.fit_margin_mib)) == Some(super::fit::Verdict::No);
+        if !no && memory::fits(&need, free) != Some(false) {
+            return None;
+        }
+        return Some(MemoryNote { need, free: *free, smaller_ctx: smaller(), exact: true });
+    }
     let need = memory::estimate(weights, kv, offload, kv_gpu);
     if memory::fits(&need, free) != Some(false) {
         return None;
     }
-    let smaller = memory::largest_fitting_ctx(weights, &info, spec.ctx.saturating_sub(1).max(4096), offload, kv_gpu, spec.opts.cache_type_k.as_deref(), spec.opts.cache_type_v.as_deref(), free).filter(|c| *c < spec.ctx);
-    Some(MemoryNote { need, free: *free, smaller_ctx: smaller })
+    Some(MemoryNote { need, free: *free, smaller_ctx: smaller(), exact: false })
 }
 
 /// Wie viel auf die GPU kommt (für die Schätzung).
@@ -1324,6 +1523,8 @@ pub struct Status {
     pub host_all: bool,
     pub force_cpu: bool,
     pub idle_left: Option<Duration>,
+    /// Bedarf laut genauer Berechnung beim Start (`llama-fit-params`), sein eigener Anteil am belegten Speicher.
+    pub fit_need: Option<memory::Need>,
 }
 
 impl Status {
@@ -1350,6 +1551,7 @@ impl Status {
             host_all: e.spec.opts.host_all,
             force_cpu: e.force_cpu,
             idle_left,
+            fit_need: e.fit_need,
         }
     }
 
@@ -1390,6 +1592,51 @@ pub fn banner(st: &Status, lang: Lang, log: &[String]) -> Option<(String, bool)>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// G12: Zwei Sperren überlappen (Update-Setup und Knopf „llama.cpp installieren“): endet die erste, bleibt ein wartendes
+    /// Modell in der Warteschlange; erst nach der letzten startet es.
+    #[test]
+    fn overlapping_holds_keep_starts_back_until_the_last_ends() {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NotFound)));
+        let spec = LaunchSpec { key: Key::new("srv-hold", "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
+        m.hold_starts(true);
+        m.hold_starts(true);
+        let mut e = Entry::new(1, spec.clone());
+        e.phase = Phase::Queued;
+        m.lock().entries.push(e);
+        m.pump();
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued));
+        m.hold_starts(false);
+        assert_eq!(m.phase(&spec.key), Some(Phase::Queued), "eine Sperre besteht noch");
+        m.hold_starts(false);
+        assert_ne!(m.phase(&spec.key), Some(Phase::Queued), "letzte Sperre weg: Start versucht");
+        // überzähliges Aufheben bleibt bei 0 (keine Sperre „auf Vorrat“)
+        m.hold_starts(false);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 0);
+        m.hold_starts(true);
+        assert_eq!(m.hold.load(Ordering::SeqCst), 1);
+        m.hold_starts(false);
+    }
+
+    /// #460: Lesen ab einer laufenden Nummer – nichts doppelt, verworfene Zeilen gezählt.
+    #[test]
+    fn log_reads_since_a_cursor() {
+        let mut l = Log::default();
+        for i in 0..5 {
+            l.push(&format!("l{i}"));
+        }
+        let (a, next, lost, more) = l.since_agent(0, 3);
+        assert_eq!((a, next, lost, more), (vec!["l0".to_string(), "l1".into(), "l2".into()], 3, 0, true));
+        let (b, next, _, more) = l.since_agent(next, 10);
+        assert_eq!((b.len(), next, more), (2, 5, false));
+        assert_eq!(l.since_agent(next, 10).0.len(), 0, "nichts Neues");
+        for i in 5..(LOG_LINES as u64 + 10) {
+            l.push(&format!("l{i}"));
+        }
+        let (c, _, lost, _) = l.since_agent(5, 1);
+        assert_eq!((c[0].clone(), lost), ("l10".to_string(), 5), "die ersten Zeilen sind aus dem Ring gefallen");
+    }
 
     #[test]
     fn log_ring_ports_and_chunked_bodies() {
@@ -1451,7 +1698,7 @@ pub(crate) mod tests {
     fn idle_changes_apply_to_a_running_server() {
         let m: &'static Manager = Box::leak(Box::new(Manager::new()));
         let key = Key::new("srv-idle-live", "m");
-        let spec = LaunchSpec { key: key.clone(), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: Some(Duration::from_secs(600)) };
+        let spec = LaunchSpec { key: key.clone(), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: Some(Duration::from_secs(600)), fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
         let mut e = Entry::new(1, spec.clone());
         e.phase = Phase::Ready;
         e.last_used = Instant::now() - Duration::from_secs(120);
@@ -1496,5 +1743,101 @@ pub(crate) mod tests {
         assert_eq!(exit_code_text(Some(-1)), "-1", "kein NTSTATUS");
         assert_eq!(exit_code_text(Some(i64::from(u32::MAX) + 1)), "4294967296");
         assert_eq!(exit_code_text(None), "?");
+    }
+
+    fn listed_manager(tag: &str) -> (&'static Manager, LaunchSpec) {
+        let m: &'static Manager = Box::leak(Box::new(Manager::new()));
+        m.set_resolver(Arc::new(|_, _, _| Err(program::ResolveError::NotFound)));
+        let spec = LaunchSpec { key: Key::new(tag, "m"), program: String::new(), opts: LlamaOpts::with_file("m.gguf"), ctx: 4096, api_key: None, max_loaded: 1, idle: None, fit_margin_mib: opts::DEFAULT_FIT_MARGIN_MIB, fit_preview: true };
+        (m, spec)
+    }
+
+    fn mem_note() -> MemoryNote {
+        MemoryNote { need: Default::default(), free: Default::default(), smaller_ctx: None, exact: false }
+    }
+
+    fn put(m: &Manager, spec: &LaunchSpec, no: u64, phase: Phase) {
+        let mut e = Entry::new(no, spec.clone());
+        e.phase = phase;
+        m.lock().entries.push(e);
+    }
+
+    /// #431: Ein normal beendeter Server (gestoppt, Leerlauf, Modellwechsel, Einstellungen, Beenden) steht nicht mehr in
+    /// der Prozessliste; ein abgestürzter oder nicht gestarteter bleibt.
+    #[test]
+    fn normally_ended_servers_leave_the_list_but_crashed_ones_stay() {
+        for why in [StopReason::User, StopReason::Agent, StopReason::Idle, StopReason::Swapped, StopReason::Settings, StopReason::Quit] {
+            let (m, spec) = listed_manager("srv-gone");
+            put(&m, &spec, 1, Phase::Stopping);
+            m.lock().entries[0].stop_reason = Some(why);
+            m.lock().entries[0].stopped();
+            assert_eq!(m.phase(&spec.key), Some(Phase::Stopped(why)));
+            assert!(m.snapshot().is_empty(), "{why:?}");
+            assert!(m.status_no(1).is_none());
+            assert!(!m.remove(1), "nichts mehr zu entfernen");
+        }
+        for ph in [Phase::Crashed, Phase::Failed, Phase::MemoryWarning(mem_note())] {
+            let (m, spec) = listed_manager("srv-stay");
+            put(&m, &spec, 4, ph.clone());
+            assert_eq!(m.snapshot().iter().map(|s| s.no).collect::<Vec<_>>(), vec![4]);
+            assert_eq!(m.status_no(4).map(|s| s.phase), Some(ph));
+        }
+        // Ein Server, der gestoppt wird, bleibt bis zum Ende des Prozesses sichtbar („wird beendet“).
+        let (m, spec) = listed_manager("srv-stopping");
+        put(&m, &spec, 2, Phase::Stopping);
+        assert_eq!(m.snapshot().len(), 1);
+    }
+
+    /// #431: Entfernen geht nur ohne laufenden Prozess.
+    #[test]
+    fn only_servers_without_a_process_can_be_removed() {
+        let (m, spec) = listed_manager("srv-remove");
+        for (i, ph) in [Phase::Queued, Phase::Starting, Phase::Loading, Phase::Ready, Phase::Stopping].into_iter().enumerate() {
+            let no = i as u64 + 1;
+            put(&m, &spec, no, ph.clone());
+            assert!(!ph.removable() && !m.remove(no), "{ph:?}");
+            assert_eq!(m.snapshot().len(), 1, "{ph:?} bleibt");
+            m.lock().entries.clear();
+        }
+        assert!(!m.remove(99), "unbekannt");
+        for (no, ph) in [(10, Phase::Crashed), (11, Phase::Failed), (12, Phase::MemoryWarning(mem_note()))] {
+            put(&m, &spec, no, ph);
+            m.lock().entries[0].message = Some("x".into());
+            assert!(m.remove(no));
+            assert!(m.snapshot().is_empty() && m.phase(&spec.key).is_none() && m.status_no(no).is_none());
+            assert!(!m.remove(no), "zweites Mal nicht");
+        }
+    }
+
+    /// #431: Erneutes Laden eines beendeten oder entfernten Servers legt ihn sauber neu an – genau ein Eintrag, ohne
+    /// Reste (Meldung, Exit-Code) des vorigen Laufs.
+    #[test]
+    fn loading_again_after_the_end_or_removal_starts_clean() {
+        let (m, spec) = listed_manager("srv-again");
+        m.hold_starts(true);
+        // beendet (unsichtbar): derselbe Eintrag wird wieder sichtbar
+        put(&m, &spec, 1, Phase::Stopped(StopReason::Idle));
+        assert!(m.snapshot().is_empty());
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        assert_eq!(m.snapshot().iter().map(|s| s.no).collect::<Vec<_>>(), vec![1]);
+        // abgestürzt: Neustart räumt Meldung und Exit-Code
+        {
+            let mut g = m.lock();
+            g.entries[0].phase = Phase::Crashed;
+            g.entries[0].message = Some("boom".into());
+            g.entries[0].exit_code = Some(3);
+        }
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        let st = m.status_no(1).unwrap();
+        assert_eq!((st.exit_code, st.message), (None, None));
+        // entfernt: neuer Eintrag mit neuer Nummer, kein zweiter
+        m.lock().entries[0].phase = Phase::Crashed;
+        m.lock().next_no = 50;
+        assert!(m.remove(1));
+        assert_eq!(m.request(spec.clone(), Why::Chat, false), Phase::Queued);
+        let list = m.snapshot();
+        assert_eq!(list.len(), 1);
+        assert_ne!(list[0].no, 1);
+        m.hold_starts(false);
     }
 }

@@ -41,6 +41,9 @@ impl ToastKind {
     }
 }
 
+/// Kein Fenster: das auslösende ist geschlossen (siehe [`ToastQueue::window_closed`]).
+pub const NO_WINDOW: u64 = u64::MAX;
+
 /// Ein Knopf im Toast; `token` ordnet den Klick dem Auslöser zu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToastAction {
@@ -148,6 +151,14 @@ impl ToastQueue {
             Some(c) => now - c < fade,
             None => true,
         });
+    }
+
+    /// Paneldeck-Fenster `window` ist zu: Knöpfe, die es auslöste, gehören keinem Fenster mehr – die Nummer bekommt
+    /// vielleicht ein neues, dessen Rückgängig-Stapel damit nichts zu tun hat (#574).
+    pub fn window_closed(&mut self, window: u64) {
+        for a in self.items.iter_mut().filter_map(|t| t.action.as_mut()).filter(|a| a.window == window) {
+            a.window = NO_WINDOW;
+        }
     }
 
     /// Alle sichtbaren Toasts (ältester zuerst), auch solche, die gerade ausblenden.
@@ -340,6 +351,17 @@ mod tests {
         q.push_with_action(0.1, "undoable".into(), ToastKind::Info, None, Some(ToastAction { label: "Undo".into(), token: 7, window: 0 }));
         assert_eq!(q.items()[0].action, None);
         assert_eq!(q.items()[1].action, Some(ToastAction { label: "Undo".into(), token: 7, window: 0 }));
+    }
+
+    /// #574: Fensternummern kommen wieder – der Knopf eines Hinweises darf nicht im nächsten Fenster mit der Nummer wirken.
+    #[test]
+    fn buttons_of_a_closed_window_belong_to_no_window() {
+        let mut q = q();
+        for w in [0, 1, 2] {
+            q.push_with_action(w as f64 * 0.1, format!("w{w}"), ToastKind::Info, None, Some(ToastAction { label: "Undo".into(), token: 7, window: w }));
+        }
+        q.window_closed(1);
+        assert_eq!(q.items().iter().filter_map(|t| t.action.as_ref()).map(|a| a.window).collect::<Vec<_>>(), [0, NO_WINDOW, 2]);
     }
 
     #[test]

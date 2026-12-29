@@ -37,6 +37,7 @@ pub mod maintenance;
 pub mod names;
 pub mod ops;
 pub mod projects;
+pub mod provenance;
 pub mod quick;
 pub mod query_help;
 pub mod schema;
@@ -90,6 +91,10 @@ pub enum OptionsProblem {
     TargetType,
     /// Zwei Werte haben dieselbe Id.
     DuplicateId,
+    /// Externe Kennung (#554): Link-Vorlage ungültig (http/https, `{id}` erst nach dem Host).
+    UrlTemplate,
+    /// Externe Kennung (#554): die Markierung gibt es nur an Textfeldern und nur beim Anlegen (danach unveränderlich wie die Art).
+    ExternalIdMark,
 }
 
 /// Was an einer Workflow-Regel nicht stimmt.
@@ -211,6 +216,11 @@ impl PlanError {
                 OptionsProblem::Rows => s("Die Zeilenzahl muss zwischen 1 und 50 liegen.", "The number of rows must be between 1 and 50."),
                 OptionsProblem::TargetType => s("Ein Ziel-Typ gehört nicht zu diesem Projekt.", "A target type does not belong to this project."),
                 OptionsProblem::DuplicateId => s("Zwei Werte haben dieselbe Kennung.", "Two values share the same id."),
+                OptionsProblem::UrlTemplate => s("Die Link-Vorlage muss mit http:// oder https:// beginnen und {id} nach dem Host enthalten.", "The link template must start with http:// or https:// and contain {id} after the host."),
+                OptionsProblem::ExternalIdMark => s(
+                    "Externe Kennung gibt es nur als Textfeld und nur beim Anlegen; die Markierung external_id lässt sich danach weder setzen noch entfernen.",
+                    "An External ID can only be a text field and only be chosen on creation; the marker external_id can be neither set nor removed afterwards.",
+                ),
             },
             PlanError::ValueInvalid => s("Der Wert passt nicht zum Feldtyp.", "The value does not fit the field type."),
             PlanError::LinkTypeInvalid => s("Die Namen des Verknüpfungstyps sind unvollständig.", "The link type's names are incomplete."),
@@ -280,6 +290,8 @@ mod tests {
             PlanError::Options(OptionsProblem::Rows),
             PlanError::Options(OptionsProblem::TargetType),
             PlanError::Options(OptionsProblem::DuplicateId),
+            PlanError::Options(OptionsProblem::UrlTemplate),
+            PlanError::Options(OptionsProblem::ExternalIdMark),
             PlanError::ValueInvalid,
             PlanError::LinkTypeInvalid,
             PlanError::Template(TemplateProblem::Format),

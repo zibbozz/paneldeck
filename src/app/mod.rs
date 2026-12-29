@@ -1,4 +1,4 @@
-use crate::afford::{self, Clickable};
+use crate::afford::{self, Clickable, FullTip};
 use crate::claude_opts::ClaudeOpts;
 use crate::clip;
 use crate::gitinfo::{GitInfo, GitWatcher};
@@ -17,6 +17,7 @@ use crate::templates::{self, Template, TplItem};
 use crate::platform::tray::{Tray, TrayCmd};
 use crate::shells::{self, ShellSpec};
 use crate::state::{self, Lang, Profile, Project, SavedState, SessionKind, SessionMeta, Settings};
+use crate::statusline;
 use crate::chat::{self as chatmod, ChatBackend, ChatState};
 use crate::terminal::{CmdDone, Session, SpawnOptions};
 use crate::termview;
@@ -35,11 +36,19 @@ use std::time::{Duration, Instant};
 pub(crate) mod calendar_ui;
 mod access_ui;
 mod chat_plan_ui;
+mod chat_gen_images;
 mod chat_images;
 mod chat_images_ui;
 mod chat_ask_ui;
+mod agent_prompt_ui;
+mod chat_hooks_ui;
+mod chat_memory_ui;
+mod chat_agent_mode;
+mod chat_agent_ui;
 mod chat_ui;
 mod cleanup_ui;
+mod pdf_tools_ui;
+mod ctxmenu;
 mod claude_status;
 mod data;
 mod dialogs;
@@ -50,9 +59,12 @@ mod env_ui;
 use env_ui::env_locked_text;
 // Editor-Reiter (#54): Einstellungen, MCP-Werkzeuge, Plattenänderungen, --edit, Explorer-Eintrag, Suche in Dateien.
 mod editor_services;
+mod langpack_ui;
 mod editor_search_ui;
 pub(crate) mod folder_picker;
 mod fresh_start;
+mod full_backup_ui;
+mod takeover_ui;
 mod inbox_ui;
 mod closing;
 mod conv_pick;
@@ -65,9 +77,14 @@ mod prompt_ui;
 mod palette_ui;
 mod osc52;
 mod link_ask;
+mod data_issues;
 mod list_edit;
+mod llama_fit_ui;
 mod llama_settings_ui;
 mod llama_ui;
+pub(crate) mod local_ai;
+// Wissensdatenbank (#458): Ansicht, Hintergrund-Faden, MCP- und Chat-Anbindung.
+mod knowledge_ui;
 mod opts_tabs;
 mod vt_notify;
 mod panels;
@@ -86,6 +103,7 @@ mod shot_start;
 #[cfg(unix)]
 mod secret_ui;
 mod sidebar;
+mod sysprompts_ui;
 mod sysprompt_ui;
 mod taint;
 mod tasks_ui;
@@ -168,13 +186,82 @@ struct Entry {
     env_pending: bool,
     /// Variablen, die die laufende Shell hat: beim Start festgehalten, nach „Jetzt setzen“ fortgeschrieben (#384).
     env_live: Vec<crate::session_env::EnvVar>,
+    /// Die Sitzung wurde beim Programmstart wiederhergestellt (#455, `list_sessions.restored`): wann und wie. Nur für
+    /// diesen Lauf; ein späteres Neu laden/Neustarten der Sitzung löscht es.
+    restored: Option<Restored>,
+    /// Die Warteschlange wartet, weil in der Eingabezeile von Claude ein Entwurf steht (#447; Hinweis in der Kopfzeile).
+    queue_draft_wait: bool,
+    /// Woher der Claude-Status zuletzt kam (#460, `status_source`): `"hooks"`, `"screen"`, `"fallback"` (Annahme,
+    /// Transkript, Gegenprobe), `"process"` (Claude beendet) oder `"none"`. Chats und beendete Prozesse ergeben sich
+    /// beim Abfragen (`mcp::status_source`).
+    status_src: &'static str,
+    /// Woher `live_cwd` kam (#460, `cwd_source`): `"shell_integration"` (OSC 7/633) oder `"claude_hooks"`; leer = noch keins.
+    cwd_src: &'static str,
+    /// Wann die Sitzung (dieser Eintrag) in diesem Lauf entstand (Wandzeit, ms; #460 `started_at`).
+    created_ms: u64,
+    /// Kennungen der Warteschlangen-Einträge für Agenten (#460, nur im Speicher; `meta.queue` bleibt eine Textliste).
+    queue_tags: mcp::queue::QueueTags,
+}
+
+/// Wie eine Sitzung beim Programmstart zurückkam (#455).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreHow {
+    /// Claude setzt seine Konversation fort (`--continue`/`--resume`).
+    ClaudeResumed,
+    /// Claude beginnt eine neue Konversation (Fortsetzen aus oder nichts zum Fortsetzen).
+    ClaudeNew,
+    /// Shell neu gestartet; der Startbefehl (des Profils bzw. der Sitzung, #422) lief erneut.
+    StartupCommand,
+    /// Nur eine leere Shell im Ordner – vorher laufende Befehle laufen nicht mehr.
+    Shell,
+    /// Chat mit geladenem Verlauf.
+    Chat,
+    /// Nicht gestartet (Administrator-Profil, gesperrte geheime Variablen, Fehler, wartet auf die Auswahl der Konversation).
+    NotStarted,
+}
+
+impl RestoreHow {
+    fn as_str(self) -> &'static str {
+        match self {
+            RestoreHow::ClaudeResumed => "claude_resumed",
+            RestoreHow::ClaudeNew => "claude_new",
+            RestoreHow::StartupCommand => "startup_command",
+            RestoreHow::Shell => "shell",
+            RestoreHow::Chat => "chat",
+            RestoreHow::NotStarted => "not_started",
+        }
+    }
+
+    /// Art eines wiederhergestellten Terminals nach seinem Start: lief Claude (neu oder fortgesetzt), sonst ob ein
+    /// Startbefehl lief.
+    fn of_start(claude: Option<bool>, startup_command: bool) -> Self {
+        match claude {
+            Some(true) => RestoreHow::ClaudeNew,
+            Some(false) => RestoreHow::ClaudeResumed,
+            None if startup_command => RestoreHow::StartupCommand,
+            None => RestoreHow::Shell,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Restored {
+    /// Sekunden seit 1970.
+    at: u64,
+    how: RestoreHow,
+}
+
+impl Restored {
+    fn now(how: RestoreHow) -> Self {
+        Restored { at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0), how }
+    }
 }
 
 impl Entry {
     fn new(meta: SessionMeta) -> Self {
         let launched_claude = meta.claude && meta.kind != SessionKind::Chat;
         let launched_opts = if launched_claude { meta.claude_opts_eff().0 } else { Default::default() };
-        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new() }
+        Entry { meta, live: None, error: None, status: ClaudeStatus::Unknown, status_msg: String::new(), attention: false, live_cwd: String::new(), start_cwd: String::new(), hook_seen: false, queue_active: false, perm_since: None, budget_warned: false, shell_eff: String::new(), shell_flavor: None, chat: None, session_key: String::new(), hook_conv: Default::default(), hook_keyed: false, launched_claude, launched_opts, launch_note: None, progress: None, track: Default::default(), pick_pending: false, env_locked: None, env_pending: false, env_live: Vec::new(), restored: None, queue_draft_wait: false, status_src: "none", cwd_src: "", created_ms: crate::gitinfo::now_ms().max(0) as u64, queue_tags: Default::default() }
     }
     /// Chat-Sitzung mit geladenem Verlauf (kein Terminal, keine PTY).
     fn new_chat(meta: SessionMeta, chat: ChatState) -> Self {
@@ -222,6 +309,8 @@ impl Entry {
         match &self.live {
             Some(s) => {
                 s.send_text(text, submit);
+                // Der Nutzer fügt etwas in die Eingabezeile ein (Baustein, Prompt, Pfad): möglicher Entwurf (#447).
+                s.note_user_input(submit);
                 true
             }
             None => false,
@@ -235,7 +324,12 @@ impl Entry {
         }
         if new == ClaudeStatus::Idle && old != ClaudeStatus::Idle {
             if !self.meta.queue.is_empty() {
-                self.send_next_queued();
+                // Entwurf des Nutzers in der Eingabezeile (#447): warten statt anhängen (`App::poll_queue_drafts`).
+                if self.input_draft() {
+                    self.queue_draft_wait = true;
+                } else {
+                    self.send_next_queued();
+                }
             } else if self.queue_active {
                 self.queue_active = false;
                 return true;
@@ -244,10 +338,34 @@ impl Entry {
         false
     }
 
+    /// Steht in der Eingabezeile von Claude ein noch nicht abgeschickter Entwurf des Nutzers (#447,
+    /// `Session::claude_draft`)? Nur in laufenden Claude-Sitzungen; sonst `false`.
+    fn input_draft(&self) -> bool {
+        self.is_claude() && !self.exited() && self.live.as_ref().is_some_and(|s| s.claude_draft())
+    }
+
+    /// Warteschlange anstoßen, wenn Claude bereit ist und sie nicht angehalten ist: den nächsten Prompt senden – außer in
+    /// der Eingabezeile steht ein Entwurf des Nutzers (#447): dann wartet sie (`queue_draft_wait`), bis er abgeschickt
+    /// oder gelöscht ist. `true` = gesendet.
+    fn queue_kick(&mut self) -> bool {
+        if !self.is_claude() || self.meta.queue_paused || self.status != ClaudeStatus::Idle || self.exited() || self.meta.queue.is_empty() {
+            return false;
+        }
+        if self.input_draft() {
+            self.queue_draft_wait = true;
+            return false;
+        }
+        self.queue_draft_wait = false;
+        self.send_next_queued();
+        true
+    }
+
     fn send_next_queued(&mut self) {
         if self.meta.queue.is_empty() {
             return;
         }
+        // Kennung mitnehmen (#460): danach `state: "sent"` für `get_session`, `cancel_queued` liefert `already_sent`.
+        let tag = self.queue_tags.take_front(&self.meta.queue);
         let text = self.meta.queue.remove(0);
         match &self.live {
             // In eine beendete Shell geht nichts mehr: der Prompt bleibt in der Warteschlange.
@@ -255,8 +373,16 @@ impl Entry {
                 s.send_text(&text, true);
                 self.assume_working();
                 self.queue_active = true;
+                if let Some(t) = tag {
+                    self.queue_tags.mark_sent(t);
+                }
             }
-            _ => self.meta.queue.insert(0, text),
+            _ => {
+                self.meta.queue.insert(0, text);
+                if let Some(t) = tag {
+                    self.queue_tags.put_front(t);
+                }
+            }
         }
     }
 
@@ -373,6 +499,8 @@ enum Action {
     SaveActions(SaPaletteCmd),
     OpenTemplates,
     OpenCosts,
+    /// Fenster „PDF-Werkzeuge“ (#524), optional mit vorgewähltem Werkzeug (Befehls-Palette).
+    PdfTools(Option<pdf_tools_ui::ToolKind>),
     TemplateStart(usize),
     /// Vorlage starten, mit Ziel (Ordner, Bereich; #244).
     TemplateStartAt(usize, tpl_lib::TplAt),
@@ -446,12 +574,23 @@ enum Action {
     OpenCleanup,
     OpenPrompts,
     OpenNotes(u64),
+    /// ID der Sitzung (dieselbe wie bei den MCP-Werkzeugen) in die Zwischenablage (#454).
+    CopyId(u64),
     /// Agenten-Kette einer Sitzung aufheben (nur der Nutzer, Kontextmenü, #152).
     ResetAgentChain(u64),
+    /// Besitz eines Agenten an der Sitzung zurücknehmen (nur der Nutzer, Kontextmenü, #460).
+    TakeBackOwnership(u64),
     /// Mini-Suche „Ticket verknüpfen“ für die Sitzung öffnen.
     LinkTicket(u64),
     /// Ticket öffnen (Chip, Palette).
     OpenTicket(i64),
+    /// Wie `OpenTicket`, aus einem abgedockten Terminal angeklickt (#574).
+    OpenTicketFrom(i64, crate::links::ClickFrom),
+    /// Ein Klick aus einem anderen Fenster kommt hier an (#574): Editor, Ticket bzw. Datenbankpflege in *diesem* Fenster
+    /// zeigen, ohne noch einmal nach einem Ziel zu suchen.
+    ShowEditor,
+    ShowTicket(i64),
+    ShowMaintenance,
     /// Verknüpfung zwischen Sitzung und Ticket entfernen.
     UnlinkTicket(u64, i64),
     NewDialog(bool),
@@ -469,6 +608,10 @@ enum Action {
     ConvPickShow,
     /// „Neu laden“ (#169): Rückfrage, solange ein Prozess läuft, dann `Restart`. Chats: nichts.
     RequestReload(u64),
+    /// „Als Administrator neu starten“ (`true`) bzw. „Ohne Administrator neu starten“ (`false`, #533): nur aus dem
+    /// Kontextmenü des Nutzers (Kopf des Bereichs, Seitenleiste), nie über MCP. Wie „Neu laden“ mit Rückfrage, solange
+    /// ein Prozess läuft; die Wahl gilt erst mit dem Neustart.
+    RestartAdmin(u64, bool),
     /// Dialog „Einstellungen der Sitzung“ (#170) öffnen.
     OpenSessionSettings(u64),
     Duplicate(u64),
@@ -516,8 +659,20 @@ enum Action {
     ChatCompact(u64),
     /// Bild in den Chat (#357): Strg+V oder Büroklammer.
     ChatImage(u64, chat_images_ui::ImageReq),
+    /// Klick auf ein Bild von `generate_image` im Chat (#484): in Local AI → Galerie zeigen.
+    GalleryShow(String),
     /// Knopf im Hinweis zu llama.cpp (#404).
     ChatLlama(u64, chat_ui::LlamaAct),
+    /// Agentenmodus (#328): „Kontext auf 64K“ (llama.cpp, `-c` dauerhaft, Neustart sobald nichts mehr antwortet).
+    ChatAgent64k(u64),
+    /// Wissensdatenbank (#458): Wahl im Kopf eines Chats, Textstelle aus der Quellenliste (die Ansicht steht seit 3.9.0 in
+    /// Local AI → Wissen, #482).
+    ChatKnowledge(u64, Option<crate::knowledge::api::ChatKnowledge>),
+    KnowledgePassage(String, i64),
+    /// Local AI (#482): Chat in diesem Fenster zeigen; Chat in einem neuen Fenster öffnen; Ansicht zeigen.
+    LocalAiSelect(u64),
+    LocalAiWindow(u64),
+    LocalAiGoto(local_ai::View),
     /// Tutorial (#143): Tour starten, fortsetzen, „Was ist neu“, Hinweis ausblenden.
     Tutorial(tutorial::Cmd),
     /// Umgebungsvariablen (#384): kopieren, einfügen, als .env kopieren, gesperrte entsperren und starten, bearbeiten.
@@ -558,6 +713,10 @@ struct NewDialog {
     tag_values: Vec<planning_ui::value_suggest::Counted>,
     /// Reiter „Umgebung“ (#384).
     env: env_ui::EnvEditor,
+    /// Eigener Startbefehl (#422, nur ohne Claude; mehrzeilig, jede Zeile mit Enter).
+    startup: String,
+    /// Als Administrator starten (#533, nur ohne Claude und nur unter Windows); startet aus.
+    admin: bool,
 }
 
 #[derive(Default)]
@@ -589,12 +748,64 @@ struct NewOpts {
     project: Option<u64>,
     /// Chat statt Terminal: mit diesem Server/Modell (kein Prozess, Verlauf in `chats/<id>.json`).
     chat: Option<state::ChatMeta>,
+    /// Systemprompt des neuen Chats (#479): `Some(…)` = gewählt (Dialog „Neuer Chat“, Duplikat; `Some(None)` = keiner),
+    /// `None` = der Standard des Modells (so legen Agenten Chats an – sie können keinen Prompt wählen).
+    sys_prompt: Option<Option<crate::user_prompts::ChatPrompt>>,
     /// Eigene Farbe (Dialog „Neue Sitzung“, #292); None = Farbe des Profils bzw. automatisch.
     color: Option<[u8; 3]>,
     tags: Vec<String>,
     notes: String,
     /// Umgebungsvariablen der Sitzung (#384; aus Dialog, Vorlage, Duplikat oder MCP `env`).
     env: Vec<crate::session_env::EnvVar>,
+    /// Eigener Startbefehl der Sitzung (#422): nur aus dem Dialog „Neue Sitzung“ und beim Duplizieren – nie von einem
+    /// Agenten (MCP, Vorlagen, Chat-Befehle setzen ihn nicht). Bei Claude-Sitzungen und Chats verworfen.
+    startup: String,
+    /// Zusatzordner eines neuen Chats (#508): nur aus dem Dialog „Neuer Chat“ und beim Duplizieren – nie von einem
+    /// Agenten. Bei Terminals verworfen.
+    extra_dirs: Vec<String>,
+    /// Als Administrator starten (#533): nur aus dem Dialog „Neue Sitzung“ – nie von einem Agenten (MCP, Vorlagen,
+    /// Chat-Befehle, Duplizieren setzen es nicht). Bei Claude-Sitzungen und Chats verworfen.
+    admin: bool,
+}
+
+/// „Als Administrator“ einer neuen Sitzung (#533): nur Terminals ohne Claude und nur, wo es den Weg gibt (Windows).
+fn new_session_admin(admin: bool, claude: bool, chat: bool) -> bool {
+    admin && !claude && !chat && crate::platform::process::ELEVATED
+}
+
+/// Eintrag im Kontextmenü einer Sitzung (#533, Kopf des Bereichs und Seitenleiste): `Some(true)` = „Als Administrator
+/// neu starten“, `Some(false)` = „Ohne Administrator neu starten“ (auch ohne Windows), `None` = keiner (Chat,
+/// Claude-Sitzung, kein Windows, oder das Profil bestimmt es – „Als Administrator“ in den Einstellungen des Profils).
+fn admin_menu_item(meta: &SessionMeta, profiles: &[Profile], elevated: bool) -> Option<bool> {
+    let profile_admin = meta.profile != 0 && profiles.iter().any(|p| p.id == meta.profile && p.admin);
+    if meta.kind != state::SessionKind::Terminal || profile_admin {
+        return None;
+    }
+    if meta.admin {
+        // Zurück geht immer – auch ohne Windows (z. B. eine von Windows kopierte `state.json`).
+        Some(false)
+    } else if meta.claude || !elevated {
+        None
+    } else {
+        Some(true)
+    }
+}
+
+fn admin_menu_label(on: bool, lang: Lang) -> &'static str {
+    if on {
+        lang.t("Als Administrator neu starten …", "Restart as administrator …")
+    } else {
+        lang.t("Ohne Administrator neu starten …", "Restart without administrator …")
+    }
+}
+
+/// Startbefehl einer neuen Sitzung (#422): bereinigt; Claude-Sitzungen und Chats bekommen keinen.
+fn new_session_startup(startup: &str, claude: bool, chat: bool) -> String {
+    if claude || chat {
+        String::new()
+    } else {
+        state::clean_session_startup(startup)
+    }
 }
 
 /// Farbe einer neuen Sitzung: eigene (Dialog „Neue Sitzung“, #292), sonst die des Profils, sonst automatisch.
@@ -608,6 +819,21 @@ struct Launch<'a> {
     continue_last: bool,
     prompt: Option<&'a str>,
     resume_id: Option<&'a str>,
+    /// Ergebnis der Hintergrundprüfung der eigenen Konversation (WSL, #535); `None` = keine.
+    own: Option<session_settings::OwnFile>,
+}
+
+/// Befehlszeile für Claude und was der Start bedeutet (`App::claude_command`).
+struct ClaudeCmd {
+    line: String,
+    /// Fortsetzen oder neu. In der Sitzung vermerkt wird das erst, wenn die Shell wirklich gestartet ist
+    /// (`session_settings::commit_start`, #535): Ein abgebrochener Start kostet sie nie ihre Konversation.
+    start: session_settings::ClaudeStart,
+    /// Claude wird seine Konversation über die Hooks melden (nicht abgeschaltet, nicht ohne Schlüssel).
+    hooks_report: bool,
+    /// Tatsächlich gesetzte Optionen und weggelassene Pfade (#182).
+    launch: crate::claude_opts::LaunchArgs,
+    binding: hooks::ConvBinding,
 }
 
 impl NewDialog {
@@ -636,6 +862,8 @@ impl NewDialog {
             notes: String::new(),
             tag_values: Vec::new(),
             env: Default::default(),
+            startup: String::new(),
+            admin: false,
         }
     }
 
@@ -894,6 +1122,9 @@ pub struct App {
     new_dialog: Option<NewDialog>,
     /// Dialog „Neuer Chat“ (Server und Modell wählen).
     new_chat: Option<models_ui::NewChatDlg>,
+    /// Bibliothek der Systemprompts für Chats (#479; `system-prompts.json`) und der Zustand ihrer Einstellungsseite.
+    sys_prompts: Vec<crate::user_prompts::Entry>,
+    sysprompt_ui: sysprompts_ui::State,
     confirm_close: Option<closing::CloseAsk>,
     /// Rückfrage „Sitzung neu laden?“ (#169).
     reload_ask: Option<session_settings::ReloadAsk>,
@@ -922,6 +1153,12 @@ pub struct App {
     db: Option<crate::db::Db>,
     db_error: Option<String>,
     tasks: tasks_ui::TasksUi,
+    /// Reiter „Local AI“ (#482): Ansicht und Auswahl dieses Fensters (je Fenster getauscht, `view_fields!`).
+    local_ai: local_ai::LocalAiUi,
+    /// Speicheranzeige des Reiters (GPU/RAM, im Hintergrund gemessen; für alle Fenster gemeinsam).
+    ai_meter: local_ai::meter::Meter,
+    /// Bilderzeugung (#483): Eingaben, Modellsuche, Galerie, Bildstile – für alle Fenster gemeinsam.
+    img: local_ai::images::ImgUi,
     plan: planning_ui::PlanUi,
     /// Kalender (#164, `calendar_ui`).
     cal: calendar_ui::CalUi,
@@ -933,9 +1170,15 @@ pub struct App {
     backups_cache: Option<Vec<crate::backup::BackupInfo>>,
     /// Fenster „Aufräumen …“ bzw. Ergebnis eines beim Start ausgeführten Aufräumens (#307).
     cleanup: Option<cleanup_ui::CleanupUi>,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    pdf_tools: Option<pdf_tools_ui::PdfToolsUi>,
     backups_dirty: bool,
     confirm_restore: Option<PathBuf>,
     restore_error: Option<String>,
+    /// Komplett-Sicherung des Datenordners (#468/#471).
+    fullbk: full_backup_ui::FullBackupUi,
+    /// Startdialog „Daten an einem anderen Ort gefunden“ (#472).
+    takeover: takeover_ui::TakeoverUi,
     hook_server: Option<HookServer>,
     hooks_file: Option<PathBuf>,
     hooks_global: bool,
@@ -945,6 +1188,17 @@ pub struct App {
     /// Die globalen Hooks stammen von einer älteren Version und decken nicht alle Ereignisse ab: Sitzungen bekommen die
     /// Hooks dann zusätzlich per `--settings`.
     hooks_incomplete: bool,
+    /// Paneldeck ist als Statuszeile von Claude Code eingetragen (#457, nur lesend aus der settings.json).
+    statusline_on: bool,
+    /// Fehlermeldung beim Ein-/Ausschalten der Statuszeile.
+    statusline_msg: String,
+    /// Limits (5 h/7 Tage, kontoweit) und Kontext/Modell je Sitzung aus den Statuszeilen (#457).
+    statusboard: statusline::Board,
+    /// Die Sicherung des früheren Statuszeilen-Befehls passt nicht mehr zur Prüfsumme (außerhalb von Paneldeck geändert,
+    /// #457 Review L4): `--statusline` führt ihn nicht aus; Hinweis im Tooltip der Claude-Sitzungen.
+    statusline_blocked: bool,
+    /// Letzte Prüfung von `statusline_blocked` (beim Eintreffen von Meldungen höchstens alle 30 s).
+    statusline_checked: Option<Instant>,
     /// Letzte Gegenprobe des Claude-Status (`claude_status_tick`).
     last_status_check: Instant,
     hooks_msg: String,
@@ -1003,8 +1257,14 @@ pub struct App {
     pending_actions: Vec<Action>,
     start_in_tray: bool,
     win_autostart: crate::integration::Status,
-    win_context: crate::integration::Status,
     win_probed: bool,
+    /// Kontextmenü (#525): Zustand auf dem System, schon geprüft, Windows-11-Paket, gesammelte Aufrufe.
+    ctx_status: crate::integration::Status,
+    ctx_probed: bool,
+    ctx_win11: crate::ctxmenu::win11::State,
+    /// Laufende Registrierung bzw. Entfernung des Windows-11-Pakets (#525): Ergebnis = neuer Zustand oder Fehler.
+    ctx_win11_job: Option<std::sync::mpsc::Receiver<Result<crate::ctxmenu::win11::State, String>>>,
+    ctx_collect: crate::ctxmenu::Collector,
     composer_open: bool,
     composer_text: String,
     composer_keep: bool,
@@ -1037,6 +1297,8 @@ pub struct App {
     taskbar: crate::platform::taskbar::Taskbar,
     /// Offene Rückfrage „Link öffnen?“ für OSC-8-Links mit anderem Schema als http/https (#183, `link_ask.rs`).
     link_ask: Option<link_ask::LinkAsk>,
+    /// Beim Start nicht ladbare Datendateien (#470, `data_issues.rs`): offen, solange nicht leer.
+    data_issues: Vec<crate::datafile::Problem>,
     hwnd: Option<isize>,
     in_tray: bool,
     editor: Option<Editor>,
@@ -1055,6 +1317,8 @@ pub struct App {
     llm_conn: models_ui::Connector,
     /// llama.cpp (#404): Vorladen, Hinweise, Ausgabe im Hauptbereich.
     llama: llama_ui::LlamaUi,
+    /// Wissensdatenbank (#458): Liste, Hintergrund-Faden, Ansicht.
+    kb: knowledge_ui::KbUi,
     /// Zustand der Seiten von Einstellungen → Modelle. Bewusst für alle Fenster gemeinsam (nicht in `view_fields!`): Er
     /// bearbeitet die globalen Einstellungen, und `dirty_since` steuert das verzögerte Speichern im Hauptdurchgang
     /// (`models_save_tick`) – je Fenster getauscht, bliebe eine Änderung in einem gerade nicht gezeichneten Fenster
@@ -1220,10 +1484,23 @@ fn build_fonts(choice: &str) -> egui::FontDefinitions {
     fonts
 }
 
+/// Gemerkte Lage des Hauptfensters für den Start (#452): Position (falls auf einem Monitor), Größe (in die Arbeitsfläche
+/// des Monitors begrenzt) und „maximiert“. `None`, wenn nichts gemerkt ist.
+pub fn startup_window(dir: &std::path::Path) -> Option<(Option<[f32; 2]>, [f32; 2], bool)> {
+    // Nur lesen (keine Sicherung einer defekten Datei: das macht `App::new`).
+    let text = std::fs::read_to_string(dir.join("settings.json")).ok()?;
+    let s: Settings = serde_json::from_str(state::strip_bom(&text)).ok()?;
+    let w = s.main_window.filter(|w| w.valid())?;
+    let (pos, size) = multiwin::fit_window(Some(Pos2::new(w.x, w.y)), Vec2::new(w.w, w.h), w.ppp, crate::platform::window::point_on_screen, crate::platform::window::work_area);
+    Some((pos.map(|p| [p.x, p.y]), [size.x, size.y], w.maximized))
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Schrift wird in update() über apply_font gesetzt.
         let dir = state::data_dir();
+        // Gab es Daten eines früheren Laufs? (#470: vor dem Laden fragen – eine unlesbare Datei wird dabei beiseitegelegt.)
+        let had_data = crate::datafile::had_data(&dir);
         // Vorgemerktes Aufräumen (#307) zuerst: es kann Einstellungen, Zustand und Datenbank betreffen.
         let cleanup_report = crate::cleanup::apply_pending(&dir, || {
             let s: Settings = state::load_json(&dir.join("settings.json")).unwrap_or_default();
@@ -1231,6 +1508,7 @@ impl App {
         });
         let mut settings: Settings = state::load_json(&dir.join("settings.json")).unwrap_or_default();
         settings.sanitize();
+        crate::panelsize::load(&settings.panel_sizes);
         // `--lang`: nur für diesen Start (beim Speichern bleibt die gespeicherte Sprache, siehe `state::ser_language`).
         if let Some(l) = crate::cli::get().lang {
             state::set_lang_override(l, settings.language);
@@ -1239,6 +1517,11 @@ impl App {
         state::set_lang(settings.language);
         // llama.cpp (#404): eigener, leerer Arbeitsordner der Server, bevor irgendetwas (auch ein Agent) laden kann.
         crate::llm::llamacpp::manager::manager().set_work_dir(llama_ui::work_dir(&dir));
+        // Bildgenerierung (#483): Arbeitsordner von sd-server und Einstellungen; „Galerie sichern“ für die Vollsicherung.
+        crate::imagegen::runner::runner().configure(crate::imagegen::runner::Config { settings: settings.image_gen.clone(), data_dir: dir.clone() });
+        crate::full_backup::set_include_gallery(settings.image_gen.backup_gallery);
+        // Exakte Speicher-Vorschau (#409): die gemerkten Abstürze von `llama-fit-params` liegen im Datenordner.
+        crate::llm::llamacpp::fit_service::service().set_data_dir(dir.clone());
         // Vor dem Wiederherstellen der Sitzungen: welche ConPTY neue Sitzungen bekommen (#183).
         crate::platform::conpty::USE_BUNDLED.store(settings.bundled_conpty, std::sync::atomic::Ordering::Relaxed);
         let (mut saved, startup_note) = state::load_saved(&dir.join("state.json"));
@@ -1258,9 +1541,22 @@ impl App {
         // Sicherung von vor 3.2.0 (Schema < 13, #386): Zugriff der Ticket-Projekte steht danach auf den Standards.
         let restore_resets_access = matches!(restore_result, Some(Ok(_))) && mcp::access_gate::restore_resets_access(mcp::access_gate::file_schema_version(&dir.join(crate::db::FILE)));
         let backup_dir = crate::cli::get().backup_dir.clone().unwrap_or_else(|| crate::backup::dir(&dir, &settings.backup_dir));
-        let (db, db_error) = match crate::db::open(&dir, &backup_dir) {
-            Ok(d) => (Some(d), None),
-            Err(e) => (None, Some(e.message(settings.language))),
+        // #470: fehlende/leere Datenbank trotz Daten melden (nicht nach einem vorgemerkten Aufräumen, das sie bewusst
+        // löschen kann); eine unlesbare bzw. fremde Datei beiseitelegen. Ließ sie sich nicht beiseitelegen: nicht öffnen.
+        let db_path = dir.join(crate::db::FILE);
+        let db_ok = crate::datafile::check_db(&db_path, had_data && cleanup_report.is_none());
+        let (db, db_error) = if !db_ok {
+            (None, Some(settings.language.t("Die Datenbank ist unlesbar und wird in diesem Lauf nicht benutzt.", "The database is unreadable and is not used during this session.").to_string()))
+        } else {
+            match crate::db::open(&dir, &backup_dir) {
+                Ok(d) => (Some(d), None),
+                Err(e) => {
+                    if let crate::db::OpenError::Other(m) = &e {
+                        crate::datafile::report(crate::datafile::Problem { path: db_path.clone(), reason: crate::datafile::Reason::DbOpen(m.clone()), moved_to: None, move_error: None });
+                    }
+                    (None, Some(e.message(settings.language)))
+                }
+            }
         };
         let shells = shells::detect();
         crate::shellinit::init(&dir);
@@ -1303,6 +1599,8 @@ impl App {
             spawn_notes: Default::default(),
             new_dialog: None,
             new_chat: None,
+            sys_prompts: Vec::new(),
+            sysprompt_ui: Default::default(),
             confirm_close: None,
             reload_ask: None,
             conv_pick: Default::default(),
@@ -1322,6 +1620,9 @@ impl App {
             db,
             db_error,
             tasks: tasks_ui::TasksUi::default(),
+            local_ai: local_ai::LocalAiUi::default(),
+            ai_meter: Default::default(),
+            img: Default::default(),
             plan: planning_ui::PlanUi::default(),
             cal: calendar_ui::CalUi::default(),
             backup_rx: None,
@@ -1329,14 +1630,22 @@ impl App {
             backup_msg: None,
             backups_cache: None,
             cleanup: cleanup_report.map(cleanup_ui::CleanupUi::with_report),
+            pdf_tools: None,
             backups_dirty: true,
             confirm_restore: None,
             restore_error: None,
+            fullbk: Default::default(),
+            takeover: Default::default(),
             hook_server: HookServer::start(&cc.egui_ctx),
             hooks_file: None,
             hooks_global: false,
             hooks_foreign: None,
             hooks_incomplete: false,
+            statusline_on: false,
+            statusline_msg: String::new(),
+            statusboard: statusline::Board::default(),
+            statusline_blocked: false,
+            statusline_checked: None,
             last_status_check: Instant::now(),
             hooks_msg: String::new(),
             // Linux-AppImage: die `.AppImage`-Datei (Selbst-Update, Neustart, Integrationen), nicht das eingehängte Abbild.
@@ -1389,8 +1698,12 @@ impl App {
             pending_actions: Vec::new(),
             start_in_tray: crate::cli::get().tray,
             win_autostart: crate::integration::Status::Off,
-            win_context: crate::integration::Status::Off,
             win_probed: false,
+            ctx_status: crate::integration::Status::Off,
+            ctx_probed: false,
+            ctx_win11: crate::ctxmenu::win11::State::Unsupported,
+            ctx_win11_job: None,
+            ctx_collect: Default::default(),
             composer_open: false,
             composer_text: saved.composer_draft.clone(),
             composer_keep: false,
@@ -1416,6 +1729,7 @@ impl App {
             vt_limits: HashMap::new(),
             taskbar: Default::default(),
             link_ask: None,
+            data_issues: Vec::new(),
             hwnd: crate::platform::window::hwnd_from(cc),
             in_tray: false,
             editor: None,
@@ -1428,11 +1742,14 @@ impl App {
             chat_backend: std::sync::Arc::new(chatmod::LlmBackend::new()),
             llm_conn: Default::default(),
             llama: Default::default(),
+            kb: Default::default(),
             models_ui: Default::default(),
             #[cfg(unix)]
             master_pw: Default::default(),
             tut: Default::default(),
         };
+        // Der Hub nimmt schon Anfragen an: Stufe und Modus sofort veröffentlichen, nicht erst im ersten Bild (#459).
+        app.publish_mcp_state();
         // `--no-tray`: kein Tray-Symbol; Schließen/Minimieren verhalten sich dann normal (siehe `handle_tray`).
         if !crate::cli::get().no_tray {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -1447,11 +1764,14 @@ impl App {
         crate::afford::install(&cc.egui_ctx); // Hand-Zeiger über allem, was wie ein Knopf funktioniert (#187)
         app.reload_themes();
         app.prompts = state::load_json(&app.dir.join("prompts.json")).unwrap_or_else(|| prompts::defaults(state::persisted_lang(app.settings.language)));
+        app.sys_prompts = crate::user_prompts::load(&app.dir);
         if let Some(h) = &app.hook_server {
             hooks::write_ipc_file(&app.dir, h.port, &h.ipc_token);
         }
         app.hooks_file = hooks::write_session_settings(&app.dir, &app.exe);
         app.refresh_hooks_global();
+        app.repair_statusline();
+        app.refresh_statusline();
         if let Some(other) = &app.hooks_foreign {
             app.spawn_notes.borrow_mut().push(hooks_foreign_note(other));
         }
@@ -1468,19 +1788,32 @@ impl App {
                 let (file, warning) = chatmod::store::load(&chatmod::store::path(&app.dir, id));
                 // Keine Id neu vergeben, auf die eine dauerhafte Freigabe zeigt (sonst gälte sie für ein neues Terminal).
                 app.next_id = app.next_id.max(chatmod::store::max_rule_session(&file).saturating_add(1));
-                let chat = ChatState::new(file, warning);
-                app.entries.insert(id, Entry::new_chat(meta, chat));
+                let mut chat = ChatState::new(file, warning);
+                // Agentenmodus (#328): Verläufe der Subagenten zum Aufklappen.
+                Self::load_chat_subs(&app.dir, id, &mut chat);
+                let mut entry = Entry::new_chat(meta, chat);
+                entry.restored = Some(Restored::now(RestoreHow::Chat));
+                app.entries.insert(id, entry);
                 continue;
             }
             let mut entry = Entry::new(meta);
+            // Wiederhergestellt (#455); wie genau, setzt `spawn_into` (bis dahin, z. B. während der Auswahl der
+            // Konversation: nicht gestartet).
+            entry.restored = Some(Restored::now(RestoreHow::NotStarted));
             // „Konversation auswählen“ (#302): erst die Auswahl (eine zur Zeit), dann der Start.
             if !app.begin_pick(&cc.egui_ctx, &mut entry, true, false) {
-                app.spawn_into(&cc.egui_ctx, &mut entry, Launch { restore: true, restart: false, continue_last: false, prompt: None, resume_id: None });
+                app.spawn_into(&cc.egui_ctx, &mut entry, Launch { restore: true, restart: false, continue_last: false, prompt: None, resume_id: None, own: None });
             }
             app.entries.insert(id, entry);
         }
         // Agenten-Ketten: Sitzungen, die es nicht mehr gibt, fallen heraus (#152).
         taint::prune(&mut app.entries);
+        // Herkunft der von Agenten angelegten Sitzungen (#450): zurück in `mcp.created` (dort allein gepflegt).
+        let origins: Vec<(u64, Option<state::AgentCreator>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_creator.take())).collect();
+        app.mcp.restore_created(&origins);
+        // Besitzer und Kurznamen (#460): ebenso zurück in den Speicher (`mcp.own`).
+        let owners: Vec<(u64, Option<state::AgentOwner>, Option<String>)> = app.entries.iter_mut().map(|(id, e)| (*id, e.meta.agent_owner.take(), e.meta.handle.take())).collect();
+        app.restore_owners(&owners);
         // Keine Id vergeben, zu der noch Verlauf/Scrollback daliegt (Absturz vor dem Speichern, zurückgesetzte state.json).
         app.next_id = app.next_id.max(chatmod::store::max_used_id(&app.dir).saturating_add(1));
         // Projekte: ältere Stände ohne Projekte bekommen ein Standardprojekt.
@@ -1500,6 +1833,11 @@ impl App {
         }
         let first_project = app.projects[0].id;
         let valid: Vec<u64> = app.projects.iter().map(|p| p.id).collect();
+        // Einträge der Prozessliste sind Konfiguration (#449): zeigt ein Eintrag auf ein verschwundenes Projekt (frischer
+        // Start vergibt eine neue Kennung), zieht er ins erste Projekt um und wird gespeichert.
+        if crate::procs::adopt_orphans(&mut app.procs.defs, &valid, first_project) {
+            app.procs_save();
+        }
         for e in app.entries.values_mut() {
             if !valid.contains(&e.meta.project) {
                 e.meta.project = first_project;
@@ -1526,7 +1864,13 @@ impl App {
         // Start aus dem Explorer-Kontextmenü: Sitzung im übergebenen Ordner öffnen.
         let cli = crate::cli::get();
         if let Some(p) = &cli.open {
-            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None);
+            let _ = app.open_folder(&cc.egui_ctx, p, cli.claude, None, None);
+        }
+        // Kontextmenü (#525): Übernahme beim ersten Start mit 3.11.0 bzw. ein eigenes Menü nachziehen; ein Aufruf, der
+        // diesen Start ausgelöst hat, sammelt etwas länger (weitere Prozesse des Explorers kommen beim Start hinzu).
+        app.ctx_startup();
+        if let Some((call, paths)) = &cli.ctx {
+            app.ctx_push(&cc.egui_ctx, call.clone(), paths.clone(), None, crate::ctxmenu::STARTUP_WINDOW);
         }
         app.want_focus = Some(app.focused);
         if let Some(n) = startup_note {
@@ -1541,6 +1885,21 @@ impl App {
         }
         if let Some(b) = state::SETTINGS_RESET.get() {
             app.notify_text(format!("{} {}", lang.t("Einstellungen zurückgesetzt (--reset-settings). Sicherung:", "Settings reset (--reset-settings). Backup:"), b.display()));
+        }
+        if let Some(r) = crate::full_backup::RESTORED.get() {
+            app.notify_text(match r {
+                Ok(r) => format!(
+                    "{} {}{}",
+                    if r.takeover.is_some() {
+                        lang.t("Daten übernommen (kopiert, das Original bleibt) aus", "Data taken over (copied, the original stays) from")
+                    } else {
+                        lang.t("Komplett-Sicherung wiederhergestellt:", "Full backup restored:")
+                    },
+                    r.takeover.as_ref().unwrap_or(&r.backup).display(),
+                    r.pre_restore.as_ref().map(|p| format!(" – {} {}", lang.t("der vorige Stand liegt in", "the previous state is in"), p.display())).unwrap_or_default()
+                ),
+                Err(e) => format!("{}: {e}", lang.t("Wiederherstellung der Komplett-Sicherung fehlgeschlagen – Daten unverändert", "Restoring the full backup failed – data unchanged")),
+            });
         }
         if let Some(r) = restore_result {
             app.notify_text(match r {
@@ -1567,7 +1926,8 @@ impl App {
     /// `from_hub` = angestoßen aus einem Hub-Terminal (`paneldeck --open` dort, möglicherweise von einem Agenten): dann
     /// Optionen wie bei Sitzungen über MCP (#182): ohne die Rechte erweiternden Wertoptionen der Standards und mit
     /// ausdrücklichem Permission-Mode (`ClaudeOpts::for_agent`).
-    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>) -> u64 {
+    /// `profile`: Terminal-Profil (Kontextmenü „Terminal hier öffnen ▸“, #525); None = Standardprofil des Projekts.
+    fn open_folder(&mut self, ctx: &egui::Context, path: &str, claude: bool, origin: Option<u64>, profile: Option<u64>) -> u64 {
         let from_hub = origin.is_some();
         // Aus einer Sitzung heraus (#386): Fenster und Projekt dieser Sitzung (wie Kinder über `create_session`), nicht das
         // gerade angezeigte Projekt – sonst landete ein Agent über `paneldeck --open` in einem für ihn gesperrten Projekt.
@@ -1589,20 +1949,37 @@ impl App {
         };
         let claude_opts = from_hub.then(|| ClaudeOpts::default().for_agent(&self.settings.claude_defaults));
         let home = from_hub.then_some((Some(window), Some(project)));
-        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
+        self.new_session(ctx, NewOpts { shell_id, cwd: Some(cwd), claude: claude && self.settings.claude_mode, claude_opts, profile, window: home.and_then(|h| h.0), project: home.and_then(|h| h.1), ..NewOpts::default() })
     }
 
     fn handle_ipc(&mut self, ctx: &egui::Context) {
+        self.ctx_poll(ctx);
         let cmds: Vec<IpcCmd> = self.hook_server.as_ref().map(|h| h.cmd_rx.try_iter().collect()).unwrap_or_default();
         for c in cmds {
-            self.from_tray(ctx);
+            // Was im Editor erscheint, holt sein Fenster selbst nach vorn – das muss nicht das Hauptfenster sein (#574).
+            let to_editor = match &c {
+                IpcCmd::Edit { .. } => true,
+                IpcCmd::Ctx { call, .. } => Self::ctx_shows_editor(call.entry().id),
+                _ => false,
+            };
+            if !to_editor {
+                self.from_tray(ctx);
+            }
+            if let IpcCmd::Ctx { call, paths, origin } = c {
+                // Kontextmenü (#525): sammeln (Explorer startet je Datei einen Prozess), ausgeführt in `ctx_poll`.
+                self.ctx_push(ctx, call, paths, origin, crate::ctxmenu::WINDOW);
+                continue;
+            }
             if let IpcCmd::Edit { path, origin } = c {
                 // `paneldeck --edit <datei>` (#54): im Editor-Reiter öffnen (keine Sitzung, keine Agenten-Kette). Ein
                 // Linux-Pfad gilt in der Sitzung, aus der der Aufruf kam (sonst in der WSL-Standard-Distribution, #392).
                 let (from, _) = self.open_origin(origin.as_ref());
                 match self.cli_path(&path, from) {
                     Ok(p) => self.editor_open_from_ipc(p),
-                    Err(e) => self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language))),
+                    Err(e) => {
+                        self.from_tray(ctx);
+                        self.notify_text(format!("{} {path}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), e.message(self.settings.language)))
+                    }
                 }
                 continue;
             }
@@ -1612,15 +1989,19 @@ impl App {
                 // Nutzer tippt es) bleibt sie frei (`taint::on_create`). Absender nur über Job Object bzw. Prozessbaum
                 // (#168); ein losgelöster, nicht zuzuordnender Absender darf keine Claude-Sitzung öffnen.
                 let (origin, orphan) = self.open_origin(origin.as_ref());
-                if orphan && claude {
-                    self.notify_text(taint::orphan_error().1);
+                // Losgelöst + Claude, oder Agenten-Herkunft + Admin-Profil (auch das Standardprofil des Projekts) bzw.
+                // Profil mit eigenem Programm/Startbefehl: abgelehnt (Security-Review 3.11.0, M1, gemeinsam mit dem
+                // Kontextmenü, `ctxmenu::launch_refusal`).
+                if self.launch_refused(crate::ctxmenu::Origin { session: origin, orphan }, claude, None, "--open") {
                     continue;
                 }
                 // Linux-Pfad (#392): in der Sitzung des Aufrufs (sonst WSL-Standard) – als `\\wsl.localhost\<D>\…` bzw.
                 // `C:\…`; `open_folder` wählt dann die passende Shell.
                 let path = self.cli_path(&path, origin).unwrap_or(path);
-                let id = self.open_folder(ctx, &path, claude, origin);
-                if origin.is_some() && taint::on_create(&mut self.entries, origin, id) {
+                let id = self.open_folder(ctx, &path, claude, origin, None);
+                let chain = origin.is_some() && taint::on_create(&mut self.entries, origin, id);
+                // Aus einer von einem Chat abgeleiteten Sitzung: die neue ebenso (höchstens Steuern, #527).
+                if chain | taint::mark_chat_rooted(&mut self.entries, origin, id) {
                     self.save_state();
                 }
             }
@@ -1785,7 +2166,7 @@ impl App {
         // Layout mit nur einem ungültigen Blatt ganz verworfen).
         let layout = layout.and_then(|l| {
             let (entries, detached, win) = (&self.entries, &self.detached, self.wins.cur);
-            l.normalize(|id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win) && !detached.contains(&id))
+            l.normalize(|id| entries.get(&id).is_some_and(|e| e.meta.project == pid && e.meta.window == win && !e.is_chat()) && !detached.contains(&id))
         });
         self.layout = layout;
         if self.layout.is_none() {
@@ -1901,6 +2282,35 @@ impl App {
         if id == 0 { None } else { self.settings.profiles.iter().find(|p| p.id == id) }
     }
 
+    /// Läuft diese Sitzung als Administrator (eigene Wahl oder Administrator-Profil, #533)? Dann startet sie nur auf Klick
+    /// des Nutzers (UAC), und Agenten steuern sie nie.
+    fn session_admin(&self, id: u64) -> bool {
+        self.entries.get(&id).is_some_and(|e| e.meta.runs_as_admin(self.profile(e.meta.profile)))
+    }
+
+    /// „Als Administrator neu starten“ bzw. „Ohne Administrator neu starten“ (#533): wie „Neu laden“ – beendet gleich
+    /// neu, sonst erst nach der Rückfrage; die Wahl wird erst mit dem Neustart übernommen (Abbrechen ändert nichts).
+    fn request_restart_admin(&mut self, ctx: &egui::Context, id: u64, on: bool) {
+        let Some(e) = self.entries.get(&id) else { return };
+        if e.is_chat() || (on && !crate::platform::process::ELEVATED) {
+            return;
+        }
+        let exited = e.exited();
+        let lingering = self.lingering_of(&[id]);
+        match session_settings::reload_route(false, exited, !lingering.is_empty()) {
+            session_settings::ReloadRoute::Now => {
+                if let Some(e) = self.entries.get_mut(&id) {
+                    e.meta.admin = on;
+                }
+                self.apply(ctx, Action::Restart(id));
+            }
+            _ => {
+                models_ui::release_focus(ctx);
+                self.reload_ask = Some(session_settings::ReloadAsk { id, after_settings: false, detached: self.detached.contains(&id), lingering, admin: Some(on) });
+            }
+        }
+    }
+
     /// Shell-Kennung, die eine neue Sitzung mit diesem Profil ohne ausdrückliche Shell bekommt (wie `new_session`).
     fn shell_for_profile(&self, pid: u64) -> String {
         match self.profile(pid) {
@@ -1957,6 +2367,74 @@ impl App {
         self.hooks_global = path.as_deref().is_some_and(hooks::global_installed);
         self.hooks_foreign = if self.hooks_global { path.as_deref().and_then(|p| hooks::global_foreign_exe(p, &self.exe)) } else { None };
         self.hooks_incomplete = self.hooks_global && path.as_deref().is_some_and(hooks::global_incomplete);
+    }
+
+    /// Stand der Statuszeile neu lesen (nur lesend): ist Paneldeck in der settings.json eingetragen, und passt die
+    /// Sicherung des früheren Befehls noch zu ihrer Prüfsumme?
+    fn refresh_statusline(&mut self) {
+        let path = hooks::global_settings_path();
+        let was_on = self.statusline_on;
+        self.statusline_on = path.as_deref().is_some_and(statusline::installed);
+        if was_on && !self.statusline_on {
+            // Von außen ausgeschaltet (B6): WSL-Dateien und Anzeige wie beim Ausschalten hier aufräumen.
+            hooks::remove_wsl_statusline(&self.dir);
+            self.statusboard = statusline::Board::default();
+        }
+        self.statusline_blocked = self.statusline_on && path.as_deref().is_some_and(|p| statusline::previous_command(p, std::slice::from_ref(&self.dir)) == statusline::Previous::Blocked);
+        self.statusline_checked = Some(Instant::now());
+    }
+
+    /// Beim Start (#457 Review L6): zeigt unser `statusLine`-Eintrag auf eine .exe, die es nicht mehr gibt, auf diese
+    /// umschreiben (die Sicherung des früheren Eintrags bleibt). Fehler werden still übergangen (nur lesend geprüft).
+    fn repair_statusline(&mut self) {
+        if let Some(p) = hooks::global_settings_path() {
+            let _ = statusline::repair(&p, &self.exe, Some(self.dir.as_path()));
+        }
+    }
+
+    /// Statuszeile ein- oder ausschalten (#457): trägt Paneldeck als `statusLine` ein bzw. spielt den früheren Eintrag zurück.
+    pub(super) fn set_statusline(&mut self, on: bool) {
+        self.statusline_msg = match hooks::global_settings_path() {
+            Some(p) => match if on { statusline::install(&p, &self.exe, Some(self.dir.as_path())) } else { statusline::uninstall(&p).and_then(|()| statusline::forget_trust(&self.dir, &p)) } {
+                Ok(()) => String::new(),
+                Err(e) => e,
+            },
+            None => state::t("~/.claude nicht gefunden", "~/.claude not found").into(),
+        };
+        if !on {
+            self.statusboard = statusline::Board::default();
+            // WSL-Sitzungen (#572): die eigenen Settings-Dateien der Distributionen sofort ohne Statuszeile.
+            hooks::remove_wsl_statusline(&self.dir);
+        }
+        self.refresh_statusline();
+    }
+
+    /// Meldungen von `--statusline` einarbeiten (#457).
+    fn poll_statusline(&mut self) {
+        let msgs: Vec<statusline::Report> = self.hook_server.as_ref().map(|s| s.status_rx.try_iter().collect()).unwrap_or_default();
+        if msgs.is_empty() {
+            return;
+        }
+        // Nur bei eingeschaltetem Schalter (B3); der Stand wird höchstens alle paar Sekunden neu gelesen.
+        let mut gate = statusline::gate(self.statusline_on, self.statusline_checked.map(|t| t.elapsed()));
+        if gate == statusline::Gate::Recheck {
+            self.refresh_statusline();
+            gate = statusline::gate(self.statusline_on, Some(Duration::ZERO));
+        }
+        if gate != statusline::Gate::Accept {
+            return;
+        }
+        let now = statusline::now_secs();
+        for r in msgs {
+            // Wie die Hooks (#260): nur von einer Claude-Sitzung mit dem Schlüssel ihres laufenden Starts. Alles andere
+            // (unbekannte Sitzung, Chat, Terminal ohne Claude, falscher oder fehlender Schlüssel) ändert nichts – auch
+            // nicht die Limits.
+            let session = self.entries.get(&r.session).map(|e| (e.is_claude(), e.session_key.as_str()));
+            if statusline::admit(session, r.key.as_deref()) {
+                self.statusboard.apply(Some(r.session), r.info, now);
+            }
+        }
+        self.statusboard.retain_sessions(|id| self.entries.contains_key(&id));
     }
 
     /// Hat ein Terminal den Tastaturfokus?
@@ -2020,9 +2498,18 @@ impl App {
         self.settings.last_claude_opts.clone().unwrap_or_else(|| self.settings.claude_defaults.clone()).sanitized(false)
     }
 
-    /// Befehlszeile für Claude; zweiter Wert: eine neue Konversation beginnt; dritter: die tatsächlich gesetzten
-    /// Optionen und die weggelassenen Pfade (#182).
-    fn claude_command(&self, meta: &mut SessionMeta, l: &Launch) -> (String, bool, crate::claude_opts::LaunchArgs, hooks::ConvBinding) {
+    /// Schalten die Einstellungen von Claude Code, die für diese Windows-Sitzung gelten, alle Hooks ab (`disableAllHooks`)?
+    /// Gelesen werden nur lokale Dateien.
+    fn hooks_disabled_by_user(&self, meta: &SessionMeta, env_lines: &str) -> bool {
+        let user = hooks::profile_config_dir(env_lines).map(|d| PathBuf::from(d).join("settings.json")).or_else(hooks::global_settings_path);
+        let project = PathBuf::from(session_settings::windows_cwd(meta, &home_dir())).join(".claude");
+        user.into_iter()
+            .chain(["settings.json", "settings.local.json"].map(|f| project.join(f)))
+            .any(|p| !session_settings::slow_path(&p.to_string_lossy()) && hooks::all_disabled(&p))
+    }
+
+    /// Befehlszeile für Claude.
+    fn claude_command(&self, meta: &mut SessionMeta, l: &Launch) -> ClaudeCmd {
         let spec = self.session_shell(&meta.shell_id, meta.profile);
         // Quoting nach der laufenden Shell (#57: in WSL die erkannte Login-Shell – zsh, fish …).
         let kind = spec.as_ref().map(shells::quote_kind).unwrap_or(crate::quote::Kind::Posix);
@@ -2031,23 +2518,36 @@ impl App {
         // Pfade der Optionen nach der Art der Shell (auch eigene Profile mit wsl.exe/bash.exe); Git Bash ohne MSYS-Umschreibung.
         let style = crate::claude_opts::PathStyle::for_shell(&sid, spec.as_ref().map(|s| s.program.as_str()).unwrap_or(""), kind);
         let mut c = String::from(style.claude_program());
+        let env_lines = self.env_lines_of(meta);
+        let own_config_dir = self.own_config_dir(meta);
+        // Bekommt Claude Hooks, die mit dem Schlüssel dieses Starts melden (#535)?
+        let mut hooks_set = false;
         if is_wsl {
             // WSL: eigene Hook-Datei mit WSL-Pfad zur .exe (Aufruf über Interop); die globale Windows-Konfiguration gilt dort nicht.
-            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid) {
+            if let Some(f) = hooks::write_session_settings_wsl(&self.dir, &self.exe, &sid, hooks::global_settings_path().as_deref().is_some_and(statusline::installed)) {
                 c += &format!(" --settings {}", crate::quote::quote(kind, &pathfmt::convert(&sid, &f.to_string_lossy())));
+                hooks_set = true;
             }
         } else if hooks::session_needs_settings(
             self.hooks_global,
             self.hooks_incomplete,
             self.hooks_foreign.is_some(),
-            &self.env_lines_of(meta),
+            &env_lines,
             hooks::global_settings_path().as_deref(),
         ) {
             // Ohne globale Hooks immer; mit ihnen, wenn das Profil ein anderes CLAUDE_CONFIG_DIR setzt (dort gelten sie
             // nicht) oder ihnen Ereignisse fehlen und sie dieselbe paneldeck.exe aufrufen (`session_needs_settings`).
             if let Some(f) = &self.hooks_file {
                 c += &format!(" --settings {}", crate::quote::quote(kind, &f.to_string_lossy().replace('\\', "/")));
+                hooks_set = true;
             }
+        } else {
+            // Globale Hooks: nicht die einer anderen paneldeck.exe (kein Schlüssel) und nicht, wenn ein `CLAUDE_CONFIG_DIR`,
+            // dessen Wert hier nicht bekannt ist (geheim), woandershin zeigen kann.
+            // `hooks_global` ist zwischengespeichert: Sind die Hooks seitdem entfernt, meldet sich Claude nicht (dann `--continue`).
+            hooks_set = self.hooks_foreign.is_none()
+                && (!own_config_dir || hooks::profile_config_dir(&env_lines).is_some())
+                && (meta.resume_mode() != state::ResumeMode::Own || hooks::global_settings_path().as_deref().is_some_and(hooks::global_installed));
         }
         // Gespeicherte Optionen nur in harmloser Form übernehmen (state.json ist eine Vertrauensgrenze):
         // geprüfte Startoptionen (#161, #182; Pfade erst hier auf Existenz geprüft und für WSL umgerechnet), gequotet für
@@ -2059,26 +2559,39 @@ impl App {
         // Einstellung (`session_settings::resume_wanted`): „Fortsetzen“ = `--continue`, aber nur, wenn es im Ordner schon
         // eine Konversation gibt (sonst schlüge es fehl); „Konversation auswählen“ = die vorher gewählte (`resume_id`).
         // Der erste Start einer neuen Sitzung beginnt immer neu, außer der Verlauf gibt eine ID vor oder „letzte im Ordner“.
-        let start = session_settings::launch_start(l.restore, l.restart, l.resume_id, l.continue_last, self.settings.claude_resume, meta, |m| {
-            session_settings::folder_has_conversation(m, is_wsl, crate::history::projects_dir().as_deref(), &home_dir())
-        });
-        let fresh = start == session_settings::ClaudeStart::Fresh;
-        let expect = match start {
+        // „Eigene Konversation fortsetzen“ (#535): `--resume <eigene ID>`, außer es gibt sie nicht mehr oder sie läuft schon in
+        // einer anderen Sitzung (auch einer eben gestarteten). WSL wird hier nie geprüft, sondern vorher im Hintergrund
+        // (`conv_pick`: `begin_pick`, `scan_own`; Ergebnis in `l.own`).
+        let custom_config = std::env::var_os("CLAUDE_CONFIG_DIR").is_some() || own_config_dir;
+        let start = session_settings::launch_start(
+            l.restore,
+            l.restart,
+            l.resume_id,
+            l.continue_last,
+            self.settings.claude_resume,
+            meta,
+            |m| session_settings::folder_has_conversation(m, is_wsl, crate::history::projects_dir().as_deref(), &home_dir()),
+            |m| {
+                let file = match l.own {
+                    Some(checked) => checked,
+                    None if is_wsl => session_settings::OwnFile::Unknown,
+                    None => session_settings::own_transcript_quick(&m.transcript, &m.claude_session, crate::history::projects_dir().as_deref(), custom_config),
+                };
+                session_settings::OwnState::of(file, self.own_running_in(&m.claude_session, m.id))
+            },
+        );
+        let expect = match &start {
             session_settings::ClaudeStart::Resume(id) => {
                 c += &format!(" --resume {id}");
-                Some(id)
+                Some(id.clone())
             }
             session_settings::ClaudeStart::Continue => {
                 c += " --continue";
                 None
             }
-            session_settings::ClaudeStart::Fresh => {
-                // Neue Konversation ohne eigene ID (#302): nur `claude` mit den Hook-Einstellungen. Der Sitzung gehört sie
-                // über den ersten SessionStart des gestarteten Claude (`hooks::ConvBinding`, wie bei `--continue`).
-                meta.claude_session.clear();
-                meta.claude_started = false;
-                None
-            }
+            // Neue Konversation ohne eigene ID (#302): nur `claude` mit den Hook-Einstellungen. Der Sitzung gehört sie
+            // über den ersten SessionStart des gestarteten Claude (`hooks::ConvBinding`, wie bei `--continue`).
+            session_settings::ClaudeStart::Fresh | session_settings::ClaudeStart::Lost(_) => None,
         };
         // Der Start-Prompt wird nicht in die Kommandozeile geschrieben (Shell-Expansion von $, `, % …),
         // sondern als erster Eintrag der Warteschlange gesendet, sobald Claude bereit ist.
@@ -2089,7 +2602,13 @@ impl App {
         // (Option oder alte `claude_args`) die Hooks des Claude dieser Sitzung abschaltet.
         let hooks_off = launch.applied.extra.flags.iter().any(|f| f == "safe-mode") || args.split_whitespace().any(|t| t == "--safe-mode");
         let binding = hooks::ConvBinding::launch(expect, hooks_off);
-        (c + "\r", fresh, launch, binding)
+        // Nur im Modus „Eigene Konversation fortsetzen“ gebraucht (liest die Einstellungen von Claude Code).
+        let hooks_report = meta.resume_mode() == state::ResumeMode::Own
+            && hooks_set
+            && !hooks_off
+            && self.hook_server.is_some()
+            && (is_wsl || !self.hooks_disabled_by_user(meta, &env_lines));
+        ClaudeCmd { line: c + "\r", start, hooks_report, launch, binding }
     }
 
     fn spawn_into(&self, ctx: &egui::Context, entry: &mut Entry, l: Launch) {
@@ -2107,9 +2626,14 @@ impl App {
         if entry.track.auto_paused {
             entry.meta.queue_paused = false;
         }
-        entry.track = Default::default();
+        // Bis die Shell wirklich startet, gilt noch die Herkunft des vorigen Starts (#535, `Entry::moved`).
+        entry.track = claude_status::Track { origin: entry.track.origin.take(), content: entry.track.content, ..Default::default() };
         entry.clear_status_msg();
         entry.perm_since = None;
+        entry.queue_draft_wait = false;
+        // Wiederhergestellt beim Programmstart (#455): erst „nicht gestartet“, nach dem Start genauer (unten). Jeder andere
+        // Start (Neu laden, Neustart) ist keine Wiederherstellung mehr.
+        entry.restored = l.restore.then(|| Restored::now(RestoreHow::NotStarted));
         let Some(mut shell) = self.session_shell(&entry.meta.shell_id, entry.meta.profile) else {
             entry.error = Some(state::t("Keine Shell gefunden", "No shell found").into());
             return;
@@ -2188,12 +2712,16 @@ impl App {
         } else {
             cwd
         };
+        // Lief Claude in diesem Start, und neu (`Some(true)`) oder fortgesetzt (`Some(false)`)? Für `restored` (#455).
+        let mut claude_fresh: Option<bool> = None;
+        // Wie Claude startet; vermerkt erst nach dem Start der Shell (#535).
+        let mut claude_start: Option<(session_settings::ClaudeStart, bool)> = None;
         // Erst nach dem Startordner: ein unbrauchbarer gespeicherter Ordner setzt die Konversation zurück (#245).
         let claude_cmd = if entry.launched_claude {
             // Alte freie Argumente einmalig umstellen; was nicht mehr geht (z. B. `--resume`, `--print`), meldet ein
             // Hinweis – einmal, danach steht es nicht mehr in der Sitzung.
             let legacy_dropped = entry.meta.migrate_legacy_args();
-            let (c, fresh, launch, binding) = self.claude_command(&mut entry.meta, &l);
+            let ClaudeCmd { line: c, start, hooks_report, launch, binding } = self.claude_command(&mut entry.meta, &l);
             entry.hook_conv = binding;
             // Auskünfte über MCP nennen nur, was wirklich gesetzt ist; weggelassene Pfade meldet ein Hinweis.
             entry.launched_opts = launch.applied;
@@ -2211,11 +2739,6 @@ impl App {
             }
             if !notes.is_empty() {
                 entry.launch_note = Some(notes.join("\n"));
-            }
-            if fresh {
-                // Neue Konversation: altes Transkript und dessen Token/Kosten gehören nicht mehr dazu.
-                entry.meta.transcript.clear();
-                self.usage.reset(entry.meta.id);
             }
             // Zu lang für cmd (claude.cmd läuft darüber, #289): Claude nicht starten, sondern sagen, warum.
             let len = c.trim_end().chars().count();
@@ -2237,6 +2760,8 @@ impl App {
                 entry.launched_opts = Default::default();
                 None
             } else {
+                claude_fresh = Some(start.is_new());
+                claude_start = Some((start, hooks_report));
                 Some(c)
             }
         } else {
@@ -2244,17 +2769,16 @@ impl App {
             None
         };
         let profile = self.profile(entry.meta.profile).cloned();
-        let startup = profile.as_ref().map(|p| p.startup.trim().to_string()).filter(|s| !s.is_empty());
-        let mut initial = match (&startup, claude_cmd) {
-            (Some(st), Some(c)) => Some(format!("{st}\r{c}")),
-            (Some(st), None) => Some(format!("{st}\r")),
-            (None, c) => c,
-        };
+        // Startbefehl des Profils, dann der eigene der Sitzung (#422, nur Terminals ohne Claude), dann `claude …`. Läuft
+        // nur hier, also nur bei einem frischen Start der Shell (Anlegen, Programmstart, Neu laden/Neustart).
+        let startup_ran = profile.as_ref().is_some_and(|p| !p.startup.trim().is_empty()) || claude_status::session_startup(&entry.meta).is_some();
+        let mut initial = claude_status::startup_input(profile.as_ref().map_or("", |p| p.startup.as_str()), claude_status::session_startup(&entry.meta), claude_cmd);
         // Schlüssel an zweiter Stelle: er landet so auch in WSLENV (siehe unten, alles ab Index 1 wird durchgereicht).
         entry.session_key = hooks::random_hex();
         let mut env = vec![(hooks::ENV_SESSION.to_string(), entry.meta.id.to_string()), (hooks::ENV_SESSION_KEY.to_string(), entry.session_key.clone())];
-        if let Some(p) = &profile {
-            if p.admin && l.restore {
+        // Administrator: Profil mit „Als Administrator“ oder eigene Wahl der Sitzung (#533) – derselbe Weg für beide.
+        if entry.meta.runs_as_admin(profile.as_ref()) {
+            if l.restore {
                 // Beim Programmstart (auch Autostart im Tray) nicht für jede gespeicherte Admin-Sitzung eine UAC-Abfrage öffnen.
                 entry.error = Some(self.settings.language.t(
                     "Administrator-Sitzung – über „Neu starten“ öffnen (UAC-Abfrage).",
@@ -2263,14 +2787,12 @@ impl App {
                 entry.live = None;
                 return;
             }
-            if p.admin {
-                // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
-                // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
-                let msg = launch_elevated(&shell, &cwd);
-                entry.error = Some(msg);
-                entry.live = None;
-                return;
-            }
+            // Erhöhte Rechte: eine ConPTY kann nicht in einen höheren Sicherheitskontext eingebettet werden;
+            // die Shell startet deshalb (nach UAC-Abfrage) in einem eigenen Fenster.
+            let msg = launch_elevated(&shell, &cwd);
+            entry.error = Some(msg);
+            entry.live = None;
+            return;
         }
         // Umgebungsvariablen (#384): Profil < Sitzung (die Vorlage ist beim Anlegen in die Sitzung kopiert). Geschützte
         // Namen (`PANELDECK_*`, intern) fallen weg – ein Profil überschreibt `PANELDECK_SESSION`/`_KEY` nicht mehr.
@@ -2422,6 +2944,22 @@ impl App {
             Ok(s) => {
                 entry.live = Some(s);
                 entry.error = None;
+                entry.track.origin = Some((entry.meta.shell_id.clone(), entry.meta.cwd.clone()));
+                entry.track.content = false;
+                if let Some((start, hooks_report)) = &claude_start {
+                    if let session_settings::ClaudeStart::Lost(why) = start {
+                        // Die eigene Konversation lässt sich nicht fortsetzen (#535): neu begonnen, und das sagen.
+                        let name = if entry.meta.name.trim().is_empty() { format!("#{}", entry.meta.id) } else { entry.meta.name.clone() };
+                        self.spawn_notes.borrow_mut().push(session_settings::lost_note(&name, why, self.settings.language == Lang::De));
+                    }
+                    if session_settings::commit_start(&mut entry.meta, start, *hooks_report) {
+                        // Neue Konversation: Token/Kosten der alten gehören nicht mehr dazu.
+                        self.usage.reset(entry.meta.id);
+                    }
+                }
+                if let Some(r) = entry.restored.as_mut() {
+                    r.how = RestoreHow::of_start(claude_fresh, startup_ran);
+                }
             }
             Err(e) => entry.error = Some(e),
         }
@@ -2482,9 +3020,16 @@ impl App {
             window,
             // Chats bekommen keine Umgebungsvariablen (#384).
             env: if chat_meta.is_some() { Vec::new() } else { crate::session_env::clean(o.env.clone()) },
+            // Eigener Startbefehl (#422) nur für Terminals ohne Claude.
+            startup: new_session_startup(&o.startup, o.claude, chat_meta.is_some()),
+            admin: new_session_admin(o.admin, o.claude, chat_meta.is_some()),
             ..SessionMeta::default()
         };
         meta.set_resume_mode(o.resume_mode.unwrap_or_default());
+        if meta.claude && meta.resume_mode() == state::ResumeMode::Own && meta.claude_session.is_empty() {
+            // Bis zum ersten geglückten Start (#535): Scheitert er, beginnt auch der nächste neu statt mit `--continue`.
+            meta.claude_session = state::CONV_PENDING.into();
+        }
         if !meta.group.is_empty() {
             let g = meta.group.clone();
             if let Some(pr) = self.projects.iter_mut().find(|p| p.id == meta.project) {
@@ -2498,8 +3043,13 @@ impl App {
                 // Ein Linux-Ordner (aus einer WSL-Sitzung, Ordnervorgabe, Projekt) wird zum Windows-Pfad
                 // `\\wsl.localhost\<D>\…` – die Datei-Werkzeuge des Chats arbeiten über den Windows-Zugriff (#392).
                 let cwd = self.chat_root(&meta.cwd, meta.project);
-                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, ..meta };
-                let mut chat = ChatState::new(chatmod::ChatFile::default(), None);
+                let meta = SessionMeta { kind: SessionKind::Chat, chat: Some(cm), shell_id: String::new(), cwd, extra_dirs: state::clean_extra_dirs(&o.extra_dirs), ..meta };
+                // Systemprompt (#479): gewählt, sonst der Standard des Modells – als Momentaufnahme im Chat.
+                let sys_prompt = match o.sys_prompt.clone() {
+                    Some(p) => p,
+                    None => meta.chat.as_ref().and_then(|c| self.settings.llm_servers.iter().find(|s| s.id == c.server).map(|s| (s, &c.model))).and_then(|(s, m)| crate::user_prompts::model_default(&self.sys_prompts, &s.model_cfg(m))),
+                };
+                let mut chat = ChatState::new(chatmod::ChatFile { system_prompt: sys_prompt, ..Default::default() }, None);
                 chat.focus_input = true;
                 Entry::new_chat(meta, chat)
             }
@@ -2508,7 +3058,7 @@ impl App {
                 self.spawn_into(
                     ctx,
                     &mut entry,
-                    Launch { restore: false, restart: false, continue_last: o.continue_last, prompt: o.prompt.as_deref(), resume_id: o.resume_id.as_deref() },
+                    Launch { restore: false, restart: false, continue_last: o.continue_last, prompt: o.prompt.as_deref(), resume_id: o.resume_id.as_deref(), own: None },
                 );
                 // Aus alten Argumenten (Vorlage, Duplikat) weggelassene Flags melden (Review zu #245).
                 if !legacy_dropped.is_empty() {
@@ -2638,6 +3188,11 @@ impl App {
     ///
     /// Werden dabei Bereiche minimiert, erscheint kurz der Hinweis „N Bereiche minimiert“ (#162).
     fn activate(&mut self, id: u64) {
+        // Chats stehen seit 3.9.0 im Reiter „Local AI“ (#482), nicht im Layout des Terminal Hubs.
+        if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+            self.local_ai_select(id);
+            return;
+        }
         let Some(e) = self.entries.get_mut(&id) else { return };
         e.attention = false;
         // Eine Sitzung darf nie gleichzeitig abgedockt und im Hauptlayout sein (zwei Größen kämpften um die PTY).
@@ -2659,6 +3214,10 @@ impl App {
     /// (dann die neue Sitzung). Gehört die Sitzung zu einem anderen als dem gezeigten Projekt, wird dessen gespeichertes
     /// Layout geändert, ohne das Projekt zu wechseln.
     fn place(&mut self, id: u64, placement: crate::layout::Placement, caller: Option<u64>, protected: &[u64]) {
+        // Chats (#482): kein Layout des Terminal Hubs; sie erscheinen in Local AI, der Fokus des Nutzers bleibt.
+        if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+            return;
+        }
         let Some(e) = self.entries.get_mut(&id) else { return };
         e.attention = false;
         let pid = e.meta.project;
@@ -2730,7 +3289,7 @@ impl App {
             ..SessionMeta::default()
         };
         let mut entry = Entry::new(meta);
-        self.spawn_into(ctx, &mut entry, Launch { restore: false, restart: false, continue_last: false, prompt: None, resume_id: None });
+        self.spawn_into(ctx, &mut entry, Launch { restore: false, restart: false, continue_last: false, prompt: None, resume_id: None, own: None });
         self.entries.insert(id, entry);
         if window != self.wins.cur {
             return; // steht in der Seitenleiste seines Fensters; das hier gezeichnete Layout bleibt unberührt
@@ -2827,7 +3386,18 @@ impl App {
     /// Inhalt von `state.json` (Sitzungen, Projekte mit dem aktuellen Layout, Fenster).
     fn saved_state(&self) -> SavedState {
         SavedState {
-            sessions: self.entries.values().map(|e| e.meta.clone()).collect(),
+            // Herkunft der von Agenten angelegten Sitzungen mitschreiben (#450, `McpState::created`).
+            sessions: self
+                .entries
+                .iter()
+                .map(|(id, e)| {
+                    let mut m = e.meta.clone();
+                    m.agent_creator = self.mcp.creator_saved(*id);
+                    // Besitzer und Kurzname (#460, `McpState::own`).
+                    (m.agent_owner, m.handle) = self.owner_saved(*id);
+                    m
+                })
+                .collect(),
             layout: self.layout.clone(),
             focused: self.focused,
             next_id: self.next_id,
@@ -2961,6 +3531,8 @@ impl App {
             ("mode_editor_alt", titlebar::Mode::Editor),
             ("mode_time", titlebar::Mode::Time),
             ("mode_time_alt", titlebar::Mode::Time),
+            ("mode_local_ai", titlebar::Mode::LocalAi),
+            ("mode_local_ai_alt", titlebar::Mode::LocalAi),
         ] {
             if let Some((m, k)) = self.binding(id) {
                 if ctx.input_mut(|i| consume_key_exact(i, m, k, true)) {
@@ -3099,7 +3671,7 @@ impl App {
         // Ebenso die Rückfrage „Schließen“: kein Terminal hält den Fokus (der liegt auf „Abbrechen“), Esc/Enter gehören ihr.
         // Die Rückfrage vor dem Einfügen mehrerer Zeilen zeichnet erst nach den Terminals: ohne das bekäme das Terminal
         // im ersten Bild noch Tasten (#217).
-        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) {
+        if self.new_chat.is_some() || self.confirm_close.is_some() || self.link_ask_here(ctx) || self.paste_ask_here(None) || (!self.data_issues.is_empty() && self.wins.cur == 0) || (self.takeover.open() && self.wins.cur == 0) {
             models_ui::release_focus(ctx);
         }
         // Weitere Dialoge über dem Terminal (#255): Neue Sitzung, Prompt an alle, Vorlagen, Worktree schließen. Nur ein
@@ -3198,6 +3770,7 @@ impl App {
                         let bytes = crate::vtkeys::TeeInput::encode_all(&data, s.key_mode());
                         if !bytes.is_empty() {
                             s.write(&bytes);
+                            s.note_user_tee(&data); // Eingabe des Nutzers auch dort (#447)
                         }
                     }
                 }
@@ -3234,7 +3807,7 @@ impl App {
             }
             self.git.set_dir(*id, PathBuf::from(e.cwd_now()));
             // Transkript über die Konversations-ID finden, falls noch nicht bekannt.
-            if e.meta.transcript.is_empty() && !e.meta.claude_session.is_empty() {
+            if e.meta.transcript.is_empty() && !e.meta.claude_session.is_empty() && e.meta.claude_session != state::CONV_PENDING {
                 if let Some(distro) = e.eff_shell().strip_prefix("wsl:") {
                     // WSL: Verzeichnis liegt in der Distribution; die Suche läuft im Hintergrund.
                     self.usage.set_locate(*id, distro, &e.meta.claude_session);
@@ -3262,6 +3835,7 @@ impl App {
                     let recent = u.modified.and_then(|m| m.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(20));
                     let old = e.status;
                     e.status = if recent { ClaudeStatus::Working } else { ClaudeStatus::Idle };
+                    e.status_src = "fallback";
                     if e.queue_tick(old, e.status) {
                         fallback_done.push((*id, e.display_name()));
                     }
@@ -3277,7 +3851,12 @@ impl App {
         let projects: Vec<(u64, String, [u8; 3], usize, bool)> = self
             .projects
             .iter()
-            .map(|p| (p.id, p.name.clone(), p.color, self.entries.values().filter(|e| e.meta.project == p.id && self.in_win(e)).count(), p.agent_access.level == crate::access::AreaLevel::Off))
+            // Local AI (#482): dieselben Pillen, aber die Chats des Projekts (aus allen Fenstern) gezählt.
+            .map(|p| {
+                let ai = self.mode == titlebar::Mode::LocalAi;
+                let n = self.entries.values().filter(|e| e.meta.project == p.id && if ai { e.is_chat() } else { self.in_win(e) }).count();
+                (p.id, p.name.clone(), p.color, n, p.agent_access.level == crate::access::AreaLevel::Off)
+            })
             .collect();
         let bar = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -3463,6 +4042,7 @@ impl App {
             };
             if let Some(c) = cwd {
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), &c);
+                e.cwd_src = "shell_integration";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }
@@ -3515,6 +4095,8 @@ impl App {
         let ids: Vec<u64> = self.entries.iter().filter(|(_, e)| e.chat.is_some()).map(|(id, _)| *id).collect();
         let mut tools_running = false;
         for id in ids {
+            // Agentenmodus (#328): Sperre unter 64K (Schalter ausgegraut, vor jeder Anfrage geprüft).
+            self.chat_agent_refresh_gate(id);
             let (finished, was_waiting) = {
                 let Some(e) = self.entries.get_mut(&id) else { continue };
                 let waiting = e.status == ClaudeStatus::Permission;
@@ -3573,6 +4155,7 @@ impl App {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         serde_json::to_vec(&self.settings.llm_servers).unwrap_or_default().hash(&mut h);
         serde_json::to_vec(&self.settings.chat_prompt_parts).unwrap_or_default().hash(&mut h);
+        self.settings.chat_user_name.hash(&mut h);
         crate::mcp::expert_mode().hash(&mut h);
         let base = h.finish();
         for id in idle {
@@ -3580,6 +4163,7 @@ impl App {
             let (Some(c), Some(meta)) = (e.chat.as_ref(), e.meta.chat.as_ref()) else { continue };
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (base, c.rev(), c.token_scale.to_bits(), &meta.server, &meta.model, &e.meta.cwd, self.chat_project_cap(id).as_u8()).hash(&mut h);
+            c.file.system_prompt.as_ref().map(|p| &p.text).hash(&mut h);
             self.projects.iter().find(|p| p.id == e.meta.project).map(|p| &p.name).hash(&mut h);
             let key = h.finish();
             if c.context_key == Some(key) {
@@ -3607,6 +4191,8 @@ impl App {
         .with_agent(self.agent_env(id))
         .with_project_cap(self.chat_project_cap(id))
         .with_general_cap(self.chat_general_cap(id))
+        // Agentenmodus (#328): Rolle Hauptagent (run_subagent, Wissensdatenbank) und „Im Projektordner ohne Nachfrage“.
+        .with_agent_role(self.chat_agent_role(id).0, self.chat_agent_role(id).1)
     }
 
     /// Neue Kennung für ein Seitenleisten-Projekt (#386): steigt immer, auch über gelöschte Projekte hinweg.
@@ -3682,6 +4268,12 @@ impl App {
             images: self.chat_turn_images(id),
             // Stufe des Projekts (#386, Review 3.2.0): Werkzeuge, Prompt und Kontext der Anfrage folgen ihr.
             project_cap: self.chat_project_cap(id),
+            user_prompt: e.and_then(|e| e.chat.as_ref()).and_then(|c| c.file.system_prompt.clone()),
+            user_name: self.settings.chat_user_name.clone(),
+            // Agentenmodus (#328): Hauptagent (Subagenten setzen ihre Angaben in `chat_request_sub`).
+            agent_mode: self.chat_agent_turn(id, None),
+            // Wissensdatenbank der Unterhaltung (#458).
+            knowledge: self.knowledge_turn(id),
         }
     }
 
@@ -3950,6 +4542,7 @@ impl App {
             if let Some(c) = m.cwd.as_ref().filter(|c| !c.is_empty()) {
                 // Linux-Pfad einer WSL-Sitzung als Windows-Pfad wie bei OSC 7 (Dateibaum, Links, #277).
                 e.live_cwd = pathfmt::from_wsl(e.eff_shell(), c);
+                e.cwd_src = "claude_hooks";
                 if e.start_cwd.is_empty() {
                     e.start_cwd = e.live_cwd.clone();
                 }
@@ -3988,6 +4581,19 @@ impl App {
             if let Some(n) = self.queue_paused_note(id) {
                 self.notify_text(n);
             }
+        }
+    }
+
+    /// Warteschlangen, die vor einem Entwurf des Nutzers warten (#447): senden, sobald die Eingabezeile leer ist (abgeschickt
+    /// oder gelöscht). Arbeitet Claude wieder, ist sie angehalten oder leer, wartet sie nicht mehr darauf (beim nächsten
+    /// „bereit“ prüft `queue_tick` neu). Je Bild; teuer nur, solange der Nutzer seit dem letzten Absenden getippt hat.
+    fn poll_queue_drafts(&mut self) {
+        for e in self.entries.values_mut().filter(|e| e.queue_draft_wait) {
+            if !e.is_claude() || e.exited() || e.meta.queue_paused || e.meta.queue.is_empty() || e.status != ClaudeStatus::Idle {
+                e.queue_draft_wait = false;
+                continue;
+            }
+            e.queue_kick();
         }
     }
 
@@ -4043,10 +4649,8 @@ impl App {
                 if !text.is_empty() {
                     if let Some(e) = self.entries.get_mut(&id) {
                         e.meta.queue.push(text);
-                        // Ist Claude schon bereit, startet die Warteschlange sofort.
-                        if e.is_claude() && !e.meta.queue_paused && e.status == ClaudeStatus::Idle && !e.exited() {
-                            e.send_next_queued();
-                        }
+                        // Ist Claude schon bereit, startet die Warteschlange sofort (außer vor einem Entwurf, #447).
+                        e.queue_kick();
                     }
                 }
             }
@@ -4139,7 +4743,7 @@ impl App {
             }
             Action::NewSessionAt(dir) => {
                 // Wie „Hier öffnen“ (#392): ein WSL-Ordner bekommt die WSL-Shell seiner Distribution.
-                self.open_folder(ctx, &dir, false, None);
+                self.open_folder(ctx, &dir, false, None, None);
             }
             Action::OpenPalette => self.palette = Some(Palette { query: String::new(), sel: 0 }),
             Action::EditorFormat(op) => self.editor_format_active(ctx, op),
@@ -4205,13 +4809,32 @@ impl App {
             Action::OpenNotes(id) => {
                 self.notes_open = if self.notes_open == Some(id) { None } else { Some(id) };
             }
+            Action::CopyId(id) => {
+                ctx.copy_text(id.to_string());
+                let lang = self.settings.language;
+                self.push_toast(format!("{} {id} {}", lang.t("Sitzungs-ID", "Session ID"), lang.t("kopiert", "copied")), toasts::ToastKind::Info, None);
+            }
             Action::ResetAgentChain(id) => {
                 if taint::reset(&mut self.entries, id) {
                     self.save_state();
                 }
             }
+            Action::TakeBackOwnership(id) => self.take_back_ownership(id),
             Action::LinkTicket(id) => self.tlinks_open_picker(id),
-            Action::OpenTicket(id) => self.open_ticket_from_anywhere(id),
+            Action::OpenTicket(id) => self.open_ticket_from_anywhere(ctx, id, self.click_here()),
+            Action::OpenTicketFrom(id, from) => self.open_ticket_from_anywhere(ctx, id, from),
+            Action::ShowEditor => {
+                self.editor_show_here();
+                ctx.request_repaint();
+            }
+            Action::ShowTicket(id) => {
+                self.show_ticket_here(id);
+                ctx.request_repaint();
+            }
+            Action::ShowMaintenance => {
+                self.show_maintenance_here();
+                ctx.request_repaint();
+            }
             Action::UnlinkTicket(session, ticket) => self.tlinks_unlink(ticket, session),
             Action::OpenSearch => {
                 if let Some(s) = self.entries.get_mut(&self.focused).and_then(|e| e.live.as_mut()) {
@@ -4356,9 +4979,18 @@ impl App {
             Action::Place(id, ..) if self.detached.contains(&id) => {}
             Action::Place(id, placement, caller, protected) => self.place(id, placement, caller, &protected),
             Action::JumpTo(id) => {
-                if self.entries.contains_key(&id) {
+                if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
+                    self.local_ai_select(id);
+                } else if self.entries.contains_key(&id) {
                     self.set_mode(titlebar::Mode::Terminals);
                     self.apply(ctx, Action::Activate(id));
+                }
+            }
+            // Chats (#482): Umbenennen in der Seitenleiste von Local AI, in jedem Fenster.
+            Action::StartRename(id) if self.entries.get(&id).is_some_and(|e| e.is_chat()) => {
+                self.local_ai_select(id);
+                if let Some(e) = self.entries.get(&id) {
+                    self.rename = Some((id, e.display_name()));
                 }
             }
             Action::StartRename(id) => {
@@ -4402,6 +5034,10 @@ impl App {
                 self.templates_open = true;
             }
             Action::OpenCosts => self.cost_open = true,
+            Action::PdfTools(tool) => {
+                self.want_focus = None;
+                self.pdf_tools_open(tool, Vec::new());
+            }
             Action::TemplateDeleteAsk(i) => {
                 if let Some(t) = self.templates.get(i) {
                     self.confirm_close = Some(closing::CloseAsk::new(closing::CloseTarget::DeleteTemplate(i, t.name.clone())));
@@ -4565,8 +5201,14 @@ impl App {
                 // Wie „Neu laden“ (#213): Hat eine beendete Sitzung noch Hintergrundprozesse im Job, wird erst gefragt
                 // (eine Rückfrage zur Zeit; weitere solche Sitzungen bleiben und werden gemeldet).
                 let mut skipped = 0;
+                let mut admin_skipped = 0;
                 for id in self.folder_sessions(&path) {
                     if !self.entries.get(&id).is_some_and(|e| !e.is_chat() && e.exited()) {
+                        continue;
+                    }
+                    // Administrator-Sitzungen (#533) nur einzeln: keine Flut von UAC-Abfragen.
+                    if self.session_admin(id) {
+                        admin_skipped += 1;
                         continue;
                     }
                     if self.lingering_of(&[id]).is_empty() {
@@ -4584,6 +5226,13 @@ impl App {
                         Lang::En => format!("{skipped} more ended session(s) with background processes not restarted – please restart them one by one."),
                     });
                 }
+                if admin_skipped > 0 {
+                    let lang = self.settings.language;
+                    self.notify_text(match lang {
+                        Lang::De => format!("{admin_skipped} Administrator-Sitzung(en) nicht neu gestartet (je eine UAC-Abfrage) – bitte einzeln über „Neu laden“ starten."),
+                        Lang::En => format!("{admin_skipped} administrator session(s) not restarted (one UAC prompt each) – please start them one by one via “Reload”."),
+                    });
+                }
             }
             Action::CloseAll(scope) => self.request_close_many(scope),
             Action::CloseMany(ids) => self.close_many(&ids),
@@ -4597,6 +5246,7 @@ impl App {
                 }
             }
             Action::RequestReload(id) => self.request_reload(ctx, id),
+            Action::RestartAdmin(id, on) => self.request_restart_admin(ctx, id, on),
             Action::ConvPickFresh(id) => self.pick_fresh(ctx, id),
             Action::ConvPickShow => self.show_pick_window(ctx),
             Action::OpenSessionSettings(id) => self.open_session_settings(id),
@@ -4611,7 +5261,7 @@ impl App {
                     e.live = None;
                     // „Konversation auswählen“ (#302): erst die Auswahl, dann der Start (`conv_pick`).
                     if !self.begin_pick(ctx, &mut e, false, true) {
-                        self.spawn_into(ctx, &mut e, Launch { restore: false, restart: true, continue_last: false, prompt: None, resume_id: None });
+                        self.spawn_into(ctx, &mut e, Launch { restore: false, restart: true, continue_last: false, prompt: None, resume_id: None, own: None });
                     }
                     self.entries.insert(id, e);
                 }
@@ -4640,7 +5290,9 @@ impl App {
                     if src.is_chat() {
                         // Chat: neuer, leerer Chat mit demselben Modell im selben Ordner (ohne Modell: Dialog).
                         let Some(chat) = src.meta.chat.clone() else {
-                            let mut d = models_ui::NewChatDlg::new(&self.settings, Some(src.meta.cwd.clone()), Some(src.meta.group.clone()));
+                            let cwd = self.chat_prefill(Some(src.meta.cwd.clone()), Some(src.meta.project));
+                            let mut d = models_ui::NewChatDlg::new(&self.settings, cwd, Some(src.meta.group.clone()));
+                            d.extra_dirs = src.meta.extra_dirs.clone();
                             d.window = Some(src.meta.window);
                             d.project = Some(src.meta.project);
                             self.new_chat = Some(d);
@@ -4652,6 +5304,8 @@ impl App {
                             window: Some(src.meta.window),
                             project: Some(src.meta.project),
                             chat: Some(chat),
+                            sys_prompt: Some(src.chat.as_ref().and_then(|c| c.file.system_prompt.clone())),
+                            extra_dirs: src.meta.extra_dirs.clone(),
                             ..NewOpts::default()
                         };
                         self.new_session(ctx, o);
@@ -4668,8 +5322,9 @@ impl App {
                         profile: Some(src.meta.profile),
                         window: Some(src.meta.window),
                         project: Some(src.meta.project),
-                        // Duplizieren kopiert die Umgebungsvariablen (#384), danach unabhängig.
+                        // Duplizieren kopiert die Umgebungsvariablen (#384) und den Startbefehl (#422), danach unabhängig.
                         env: src.meta.env.clone(),
+                        startup: src.meta.startup.clone(),
                         ..NewOpts::default()
                     };
                     let new = self.new_session(ctx, o);
@@ -4713,19 +5368,69 @@ impl App {
                 self.new_session(ctx, NewOpts::default());
             }
             Action::NewChat => {
-                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, None, None));
+                // Home-Ordner (#507): Ordner des aktiven Projekts, sonst der Standard-Home-Ordner.
+                let cwd = self.chat_prefill(None, None);
+                self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, None));
             }
             Action::FolderNewChat(path) => {
                 let proj = self.projects.iter().find(|p| p.id == self.active_project);
                 let cwd = proj.and_then(|p| p.inherited(&path, |f| Some(f.cwd.clone()).filter(|c| !c.is_empty())));
+                let cwd = self.chat_prefill(cwd, None);
                 self.new_chat = Some(models_ui::NewChatDlg::new(&self.settings, cwd, Some(path)));
             }
             Action::ChatSend(id) | Action::ChatStop(id) | Action::ChatRegenerate(id) | Action::ChatEdit(id) | Action::ChatDecide(id, ..) | Action::ChatContinue(id) | Action::ChatRevoke(id, _) | Action::ChatLevel(id, _) | Action::ChatCompact(id) => self.chat_action(ctx, id, &a),
             Action::ChatPlan(id, act) => self.chat_plan_action(ctx, id, &act),
             Action::ChatImage(id, req) => self.chat_image(ctx, id, req),
             Action::ChatLlama(id, act) => self.llama_chat_act(ctx, id, act),
+            Action::ChatAgent64k(id) => self.chat_agent_set_64k(id),
+            Action::LocalAiSelect(id) => self.local_ai_select(id),
+            Action::LocalAiWindow(id) => self.local_ai_window(ctx, id),
+            Action::LocalAiGoto(v) => self.local_ai_goto(v),
+            Action::GalleryShow(id) => self.local_ai_show_image(&id),
+            Action::ChatKnowledge(id, sel) => self.knowledge_chat_select(id, sel),
+            Action::KnowledgePassage(base, chunk) => self.knowledge_open_passage(ctx, &base, chunk),
             Action::Tutorial(c) => self.tut_cmd(ctx, c),
         }
+    }
+}
+
+/// Was der Nutzer im Chat `id` ausgelöst hat, als Aktionen (Bereich im Hub und Reiter „Local AI“). `focus` wertet der
+/// Aufrufer aus.
+fn chat_out_actions(id: u64, o: chat_ui::ChatOut, actions: &mut Vec<Action>) {
+    for (hit, a) in [(o.send, Action::ChatSend(id)), (o.stop, Action::ChatStop(id)), (o.regenerate, Action::ChatRegenerate(id)), (o.edit, Action::ChatEdit(id)), (o.cont, Action::ChatContinue(id)), (o.compact, Action::ChatCompact(id))] {
+        if hit {
+            actions.push(a);
+        }
+    }
+    if let Some((call, d)) = o.decide {
+        actions.push(Action::ChatDecide(id, call, d));
+    }
+    if let Some(rule) = o.revoke {
+        actions.push(Action::ChatRevoke(id, rule));
+    }
+    if let Some(level) = o.level {
+        actions.push(Action::ChatLevel(id, level));
+    }
+    if let Some(act) = o.plan {
+        actions.push(Action::ChatPlan(id, act));
+    }
+    if let Some(req) = o.image {
+        actions.push(Action::ChatImage(id, req));
+    }
+    if let Some(g) = o.gallery {
+        actions.push(Action::GalleryShow(g));
+    }
+    if let Some(act) = o.llama {
+        actions.push(Action::ChatLlama(id, act));
+    }
+    if o.agent_64k {
+        actions.push(Action::ChatAgent64k(id));
+    }
+    if let Some(sel) = o.knowledge {
+        actions.push(Action::ChatKnowledge(id, sel));
+    }
+    if let Some((base, chunk)) = o.passage {
+        actions.push(Action::KnowledgePassage(base, chunk));
     }
 }
 
@@ -4733,18 +5438,36 @@ impl App {
 /// ist eine andere Kombination – sonst löste Strg+Umschalt+1 das Kürzel Strg+1 aus und Strg+AltGr+2 („²“) Strg+2.
 /// `physical`: auch die physische Taste erkennen – mit Umschalt liefert die Tastatur eine andere logische Taste
 /// (Umschalt+1 = „!“ bzw. „/“ je nach Belegung), `consume_key` sähe dann nicht `Key::Num1`.
+/// Auch das Zeichen, das derselbe Tastendruck erzeugt (`Event::Text` direkt danach, z. B. „$“ bei Alt+Umschalt+4 auf
+/// deutscher Tastatur), wird verbraucht – sonst landete es nach dem Reiterwechsel im fokussierten Textfeld (Klicktest 3.12.0:
+/// Alt+Umschalt+4 öffnete den Editor und tippte „$“ ins Dokument).
 fn consume_key_exact(i: &mut egui::InputState, m: Modifiers, k: Key, physical: bool) -> bool {
-    let before = i.events.len();
-    i.events.retain(|e| {
-        !matches!(e, Event::Key { key, physical_key, pressed: true, modifiers, .. }
-            if (*key == k || (physical && *physical_key == Some(k))) && modifiers.matches_exact(m))
+    let mut hit = false;
+    // Das nächste `Event::Text` gehört noch zum verbrauchten Tastendruck (bis zum nächsten gedrückten Key).
+    let mut eat_text = false;
+    i.events.retain(|e| match e {
+        Event::Key { key, physical_key, pressed: true, modifiers, .. }
+            if (*key == k || (physical && *physical_key == Some(k))) && modifiers.matches_exact(m) =>
+        {
+            hit = true;
+            eat_text = true;
+            false
+        }
+        Event::Key { pressed: true, .. } => {
+            eat_text = false;
+            true
+        }
+        Event::Text(_) if eat_text => {
+            eat_text = false;
+            false
+        }
+        _ => true,
     });
-    let consumed = i.events.len() != before;
-    if consumed && m.alt {
-        // The key is gone, its text ("¡" for Option+1 on a Mac) is not: tell the terminal to drop it in this frame.
+    if hit && m.alt {
+        // Text that arrives apart from its key ("¡" for Option+1 on a Mac): tell the terminal to drop it in this frame.
         crate::termview::note_alt_shortcut(i.time);
     }
-    consumed
+    hit
 }
 
 /// Nächster Bereich in Richtung `nav` vom fokussierten aus (Strg+Alt+Pfeil); `None`, wenn dort keiner liegt.
@@ -4801,6 +5524,9 @@ impl eframe::App for App {
         self.editor_tick(ctx);
         self.poll_procs(ctx);
         self.poll_llama(ctx);
+        // Wissensdatenbank (#458): Hintergrund-Faden; die Ansicht steht seit 3.9.0 im Reiter „Local AI“ (#482).
+        self.knowledge_poll(ctx);
+        self.knowledge_goto();
         self.poll_save_actions(ctx);
         // Ordnerfelder ohne eigene Shell (Arbeitsordner der Planung) folgen der Standard-Shell (#392).
         folder_picker::set_default_target(folder_picker::Target::for_shell(self.shell_by_id(&self.effective_shell_id(None, self.active_project)).as_ref(), false));
@@ -4830,6 +5556,7 @@ impl eframe::App for App {
         self.quit_guard(ctx);
 
         self.poll_hooks(ctx);
+        self.poll_statusline();
         self.poll_shell(ctx);
         self.claude_status_tick(ctx);
         self.poll_vt(ctx);
@@ -4860,6 +5587,9 @@ impl eframe::App for App {
         }
         self.titlebar(ctx);
         self.backup_tick(ctx);
+        self.full_backup_tick(ctx);
+        // Bilderzeugung (#483): Runner starten/einstellen, Leerlauf der sd-server, Sprachmodelle wieder laden.
+        self.imagegen_tick(ctx);
         self.window_edges(ctx);
         self.mode_shortcuts(ctx);
         if self.mode == titlebar::Mode::Terminals {
@@ -4872,6 +5602,8 @@ impl eframe::App for App {
             self.editor_view(ctx);
         } else if self.mode == titlebar::Mode::Time {
             self.time_view(ctx);
+        } else if self.mode == titlebar::Mode::LocalAi {
+            self.local_ai_view(ctx, &mut actions);
         } else {
             self.tasks_view(ctx);
         }
@@ -4879,8 +5611,14 @@ impl eframe::App for App {
             self.notice_ui(ctx);
             self.toasts_ui(ctx);
             self.access_dialog_ui(ctx);
+            // Besitz-Fragen der Agenten (#460): nicht modal, nimmt nie den Fokus.
+            self.ownership_ui(ctx);
             self.time_overlay(ctx);
         }
+        // Unlesbare Datendateien beim Start (#470): immer im Hauptfenster.
+        self.data_issues_ui(ctx);
+        // Daten an einem anderen Ort gefunden (#472): einmal beim ersten Start mit frischem Datenordner.
+        self.takeover_ui(ctx);
         self.detached_windows(ctx, &mut actions);
         self.text_prompt_ui(ctx, &mut actions);
         self.dialogs(ctx, &mut actions);
@@ -4892,6 +5630,7 @@ impl eframe::App for App {
             self.restore_dialog(ctx);
         }
         self.cleanup_ui(ctx);
+        self.pdf_tools_ui(ctx);
         self.update_frame(ctx);
         // Tutorial (#143) zuletzt: liest die in diesem Bild gemeldeten Ziele und zeichnet über allem.
         self.tut_frame(ctx, &mut actions);
@@ -4907,13 +5646,17 @@ impl eframe::App for App {
             Some(e) => format!("{prefix}{} – Paneldeck", e.display_name()),
             None => format!("{prefix}Paneldeck"),
         };
+        let title = self.window_title(&title);
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
         }
         // Weitere Fenster (Strg+Klick auf einen Reiter) nach dem Hauptfenster zeichnen.
         self.hub_windows(ctx);
+        // Warteschlangen, die vor einem Entwurf in der Eingabezeile warten (#447).
+        self.poll_queue_drafts();
 
+        self.track_layout(ctx);
         if self.last_save.elapsed() > Duration::from_secs(60) {
             self.save_all();
             self.last_save = Instant::now();
@@ -4934,6 +5677,10 @@ impl eframe::App for App {
         // llama.cpp (#404): verwaltete Server enden mit Paneldeck (das Job Object beendet sie auch nach einem Absturz).
         crate::llm::llamacpp::manager::manager().stop_all();
         crate::llm::llamacpp::manager::manager().wait_all_stopped(std::time::Duration::from_secs(3));
+        // Bildgenerierung (#483): laufenden Auftrag abbrechen, sd-server immer beenden.
+        crate::imagegen::runner::runner().shutdown();
+        crate::imagegen::server::manager().stop_all();
+        crate::imagegen::server::manager().wait_all_stopped(std::time::Duration::from_secs(3));
     }
 }
 
@@ -5219,13 +5966,28 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     let all_btns = pane_buttons(cx.detached, reload.is_some(), tl_enabled);
     let fit = if cx.detached { all_btns.len() } else { pane_buttons_fit(header.width(), all_btns.len()) };
     let (shown_btns, hidden_btns) = all_btns.split_at(fit);
+    // Administrator (#533): Abzeichen im Kopf, Neustart mit/ohne erhöhte Rechte im Kontextmenü.
+    let admin_menu = admin_menu_item(&entry.meta, cx.profiles, crate::platform::process::ELEVATED);
+    let is_admin = entry.meta.runs_as_admin(cx.profiles.iter().find(|p| p.id == entry.meta.profile && p.id != 0));
     hresp.context_menu(|ui| {
         if ui.button(lang.t("Bereich minimieren", "Minimize pane")).clicked() {
             cx.actions.push(Action::MinimizePane(id));
             ui.close();
         }
+        if let Some(on) = admin_menu {
+            let b = ui.button(admin_menu_label(on, lang));
+            let b = if on { b.on_hover_text(session_settings::admin_restart_hint(lang)) } else { b };
+            if b.clicked() {
+                cx.actions.push(Action::RestartAdmin(id, on));
+                ui.close();
+            }
+        }
         if tl_enabled && ui.button(lang.t("Ticket verknüpfen …", "Link ticket …")).clicked() {
             cx.actions.push(Action::LinkTicket(id));
+            ui.close();
+        }
+        if ui.button(format!("{} ({id})", lang.t("ID kopieren", "Copy ID"))).clicked() {
+            cx.actions.push(Action::CopyId(id));
             ui.close();
         }
         for b in hidden_btns {
@@ -5257,6 +6019,11 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         style::paint_icon(ui.painter(), SIcon::SparkSmall, Pos2::new(hx + 4.0, cy), style::brand());
         hx += 14.0;
     }
+    if is_admin {
+        // Abzeichen „Admin“ (#533) vor dem Namen, in der Warnfarbe.
+        let r = style::admin_badge(ui.painter(), Pos2::new(hx, cy), lang);
+        hx = r.max.x + 6.0;
+    }
     let name_col = mix_col(text_c, strong_c, fo);
     // Breite des Knopfbereichs rechts: die gezeigten Knöpfe (je 22) und etwas Luft.
     let btns_w = PANE_BTN_W * shown_btns.len() as f32 + 16.0;
@@ -5271,6 +6038,8 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
     job.wrap = egui::text::TextWrapping { max_width: name_w, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let name_galley = ui.painter().layout_job(job);
     let name_end = hx + name_galley.size().x;
+    // Gekürzter Name: voller Text beim Überfahren der Kopfzeile (#423)
+    let _ = hresp.clone().full_tip(name_galley.elided, name_galley.text(), "");
     ui.painter().with_clip_rect(header).galley(Pos2::new(hx, cy - name_galley.size().y / 2.0), name_galley, name_col);
 
     // rechts (von rechts nach links, nur wenn Platz ist): Status-Pille, Token/Kosten, Git
@@ -5291,7 +6060,9 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         infos.push(entry.chat_model().to_string());
     }
     if !entry.meta.queue.is_empty() {
-        infos.push(format!("Queue {}", entry.meta.queue.len()));
+        // Wartet vor einem Entwurf in der Eingabezeile (#447).
+        let wait = if entry.queue_draft_wait { format!(" · {}", lang.t("wartet auf Eingabezeile", "waits for input line")) } else { String::new() };
+        infos.push(format!("Queue {}{wait}", entry.meta.queue.len()));
     }
     if cx.claude_mode {
         if let Some(u) = cx.usage.get(id) {
@@ -5316,6 +6087,25 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         }
         ui.painter().galley(Pos2::new(x - w, cy - g.size().y / 2.0), g, weak);
         x -= w + 12.0;
+    }
+    // Sitzungs-ID (#454) ausgegraut hinter dem Namen, wenn Platz ist: fokussierbar (Tab), Enter/Klick kopiert sie.
+    {
+        let g = ui.painter().layout_no_wrap(format!("#{id}"), FontId::proportional(11.0), weak.gamma_multiply(0.8));
+        let at = Pos2::new(name_end + 6.0, cy - g.size().y / 2.0);
+        if x - (at.x + g.size().x) > 12.0 {
+            let r = Rect::from_min_size(at, g.size()).expand2(Vec2::new(3.0, 2.0));
+            let resp = ui.interact(r, Id::new(("pane_id", id)), Sense::click());
+            let tip = format!("{} {id} – {}", lang.t("Sitzungs-ID", "Session ID"), lang.t("Klick oder Enter kopiert sie", "click or Enter copies it"));
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{} {id}", lang.t("Sitzungs-ID", "Session ID"))));
+            let col = if resp.hovered() || resp.has_focus() { weak } else { weak.gamma_multiply(0.8) };
+            if resp.has_focus() {
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0_f32, style::brand()), StrokeKind::Inside);
+            }
+            ui.painter().galley(at, g, col);
+            if resp.on_hover_text(tip).clicked() {
+                cx.actions.push(Action::CopyId(id));
+            }
+        }
     }
     ui.scope_builder(
         UiBuilder::new().max_rect(Rect::from_min_max(
@@ -5376,29 +6166,7 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
         if o.focus && cx.focused != id {
             cx.actions.push(Action::Focus(id));
         }
-        for (hit, a) in [(o.send, Action::ChatSend(id)), (o.stop, Action::ChatStop(id)), (o.regenerate, Action::ChatRegenerate(id)), (o.edit, Action::ChatEdit(id)), (o.cont, Action::ChatContinue(id)), (o.compact, Action::ChatCompact(id))] {
-            if hit {
-                cx.actions.push(a);
-            }
-        }
-        if let Some((call, d)) = o.decide {
-            cx.actions.push(Action::ChatDecide(id, call, d));
-        }
-        if let Some(rule) = o.revoke {
-            cx.actions.push(Action::ChatRevoke(id, rule));
-        }
-        if let Some(level) = o.level {
-            cx.actions.push(Action::ChatLevel(id, level));
-        }
-        if let Some(act) = o.plan {
-            cx.actions.push(Action::ChatPlan(id, act));
-        }
-        if let Some(req) = o.image {
-            cx.actions.push(Action::ChatImage(id, req));
-        }
-        if let Some(act) = o.llama {
-            cx.actions.push(Action::ChatLlama(id, act));
-        }
+        chat_out_actions(id, o, cx.actions);
         // llama.cpp (#404): sichtbare Chats laden ihr Modell vor.
         llama_ui::mark_shown(ui.ctx(), id);
         if !cx.detached {
@@ -5467,11 +6235,14 @@ fn show_pane(ui: &mut Ui, id: u64, rect: Rect, cx: &mut PaneCx) {
                     // Kein Fehler: die Sitzung startet nach der Auswahl der Konversation (#302). Die Auswahl erscheint im
                     // Hauptfenster; von hier aus lässt sie sich dorthin holen oder überspringen.
                     ui.label(msg);
+                    // „Eigene Konversation fortsetzen“ (#535, WSL): nur eine Prüfung im Hintergrund, keine Auswahl.
+                    let own = entry.meta.resume_mode() == state::ResumeMode::Own;
                     ui.horizontal(|ui| {
-                        if ui.button(lang.t("Auswahl zeigen", "Show the choice")).clicked() {
+                        if !own && ui.button(lang.t("Auswahl zeigen", "Show the choice")).clicked() {
                             cx.actions.push(Action::ConvPickShow);
                         }
-                        if ui.button(lang.t("Ohne Auswahl neu starten", "Start new without choosing")).clicked() {
+                        let label = if own { lang.t("Ohne Prüfung fortsetzen", "Continue without checking") } else { lang.t("Ohne Auswahl neu starten", "Start new without choosing") };
+                        if ui.button(label).clicked() {
                             cx.actions.push(Action::ConvPickFresh(id));
                         }
                     });
@@ -6130,6 +6901,58 @@ mod pane_tests {
 mod tests {
     use super::*;
 
+    /// #422: Neue Sitzungen bekommen den Startbefehl nur als Terminal ohne Claude; Wege ohne ausdrückliche Angabe
+    /// (MCP, Vorlagen, Chat-Befehle, `--open`) legen Sitzungen ohne Startbefehl an.
+    #[test]
+    fn new_sessions_get_a_startup_only_from_the_user_and_only_without_claude() {
+        assert_eq!(new_session_startup("npm run dev\r\n", false, false), "npm run dev");
+        assert_eq!(new_session_startup("npm run dev", true, false), "", "Claude-Sitzung");
+        assert_eq!(new_session_startup("npm run dev", false, true), "", "Chat");
+        assert!(NewOpts::default().startup.is_empty(), "Standard (alle Wege außer Dialog/Duplizieren): kein Startbefehl");
+        let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        assert!(d.startup.is_empty(), "Dialog startet leer");
+    }
+
+    /// #533: „Als Administrator“ bekommt eine neue Sitzung nur aus dem Dialog, nur als Terminal ohne Claude und nur dort,
+    /// wo es den Weg gibt (Windows). Alle übrigen Wege (MCP, Vorlagen, Chat-Befehle, Duplizieren, `--open`) legen nie
+    /// erhöhte Sitzungen an.
+    #[test]
+    fn new_sessions_run_as_admin_only_when_the_user_ticks_it() {
+        let elevated = crate::platform::process::ELEVATED;
+        assert_eq!(new_session_admin(true, false, false), elevated, "Terminal ohne Claude (nur Windows)");
+        assert!(!new_session_admin(true, true, false), "Claude-Sitzung");
+        assert!(!new_session_admin(true, false, true), "Chat");
+        assert!(!new_session_admin(false, false, false));
+        assert!(!NewOpts::default().admin, "Standard (alle Wege außer Dialog): nie Administrator");
+        let d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        assert!(!d.admin, "Dialog startet ohne");
+    }
+
+    /// #533: Kontextmenü „Als Administrator neu starten“ / „Ohne Administrator neu starten“ – nie für Chats, Claude-
+    /// Sitzungen (außer zurück), ohne Windows oder wenn das Profil es bestimmt.
+    #[test]
+    fn the_admin_menu_item_fits_the_session() {
+        let profiles = [Profile { id: 5, admin: true, ..Profile::default() }, Profile { id: 6, ..Profile::default() }];
+        let term = SessionMeta { id: 1, ..SessionMeta::default() };
+        assert_eq!(admin_menu_item(&term, &profiles, true), Some(true), "normales Terminal: als Administrator");
+        assert_eq!(admin_menu_item(&term, &profiles, false), None, "ohne Windows nie");
+        let own = SessionMeta { admin: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&own, &profiles, true), Some(false), "eigene Wahl: zurück ohne Administrator");
+        assert_eq!(admin_menu_item(&own, &profiles, false), Some(false), "zurück auch ohne Windows");
+        let normal_profile = SessionMeta { profile: 6, ..term.clone() };
+        assert_eq!(admin_menu_item(&normal_profile, &profiles, true), Some(true));
+        let by_profile = SessionMeta { profile: 5, ..term.clone() };
+        assert_eq!(admin_menu_item(&by_profile, &profiles, true), None, "das Profil bestimmt es");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..by_profile.clone() }, &profiles, true), None);
+        let claude = SessionMeta { claude: true, ..term.clone() };
+        assert_eq!(admin_menu_item(&claude, &profiles, true), None, "Claude läuft im erhöhten Fenster nicht");
+        assert_eq!(admin_menu_item(&SessionMeta { admin: true, ..claude }, &profiles, true), Some(false));
+        let chat = SessionMeta { kind: state::SessionKind::Chat, ..term.clone() };
+        assert_eq!(admin_menu_item(&chat, &profiles, true), None, "Chats nie");
+        assert_ne!(admin_menu_label(true, Lang::En), admin_menu_label(false, Lang::En));
+        assert_ne!(admin_menu_label(true, Lang::De), admin_menu_label(true, Lang::En));
+    }
+
     #[test]
     fn return_focus_goes_to_the_last_focused_pane_or_the_top_left_one() {
         let row = Node::grid(&[4, 7, 9], Dir::Horizontal).unwrap();
@@ -6506,8 +7329,8 @@ impl chatmod::driver::ChatToolHost for ChatHost<'_> {
             let max = self.app.entries.get(&chat).and_then(|e| e.chat.as_ref()).map_or(0, |c| c.result_cap_for(&call.name));
             return self.app.agent_call(self.ctx, chat, call, max);
         }
-        // `screenshot` für ein Modell mit Bildverständnis (#357): das Bild kommt in den Chat.
-        let sink = if call.name == "screenshot" { self.app.chat_tool_image_sink(chat, call) } else { None };
+        // `screenshot` (#357) und `read_image` (#484) für ein Modell mit Bildverständnis: das Bild kommt in den Chat.
+        let sink = if call.name == "screenshot" || call.name == "read_image" { self.app.chat_tool_image_sink(chat, call) } else { None };
         let rx = self.app.mcp_call_chat(self.ctx, chat, &call.name, &call.arguments);
         match sink {
             Some(s) => chatmod::images::forward_screenshot(rx, s),
@@ -6522,6 +7345,18 @@ impl chatmod::driver::ChatToolHost for ChatHost<'_> {
     }
     fn lang(&self) -> crate::state::Lang {
         self.app.settings.language
+    }
+    fn request_sub(&mut self, id: u64, n: u32) {
+        self.app.chat_request_sub(self.ctx, id, n);
+    }
+    fn sub_meta(&self, id: u64, kind: chatmod::agent_mode::SubType) -> (crate::state::ChatMeta, Option<String>) {
+        self.app.chat_sub_meta(id, kind)
+    }
+    fn sub_parallel(&self, id: u64) -> (usize, bool) {
+        self.app.chat_sub_parallel(id)
+    }
+    fn save_sub(&mut self, id: u64, n: u32, file: &chatmod::ChatFile) {
+        self.app.chat_save_sub(id, n, file);
     }
 }
 
@@ -6637,6 +7472,33 @@ mod shortcut_match_tests {
         assert_eq!(run(vec![key(Key::T, Key::T, cs)], |i| consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::T, false)), (true, 0));
         // Ohne `physical` zählt nur die logische Taste
         assert_eq!(run(vec![key(Key::Exclamationmark, Key::Num1, cs)], |i| consume_key_exact(i, Modifiers::CTRL | Modifiers::SHIFT, Key::Num1, false)), (false, 1));
+    }
+
+    /// Klicktest 3.12.0: Alt+Umschalt+4 (Reiter „Editor“) tippte „$“ ins Dokument – das Zeichen des verbrauchten
+    /// Tastendrucks wird mit verbraucht, Text anderer Tastendrücke bleibt.
+    #[test]
+    fn the_character_of_a_consumed_shortcut_is_consumed_too() {
+        let as_ = Modifiers::ALT | Modifiers::SHIFT;
+        let texts = |events: Vec<Event>, k: Key| {
+            let ctx = egui::Context::default();
+            let (mut hit, mut left) = (false, Vec::new());
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                hit = ctx.input_mut(|i| consume_key_exact(i, as_, k, true));
+                left = ctx.input(|i| i.events.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None }).collect::<Vec<_>>());
+            });
+            (hit, left)
+        };
+        let t = |s: &str| Event::Text(s.into());
+        // Alt+Umschalt+4 („$“): Taste und Zeichen weg
+        assert_eq!(texts(vec![key(Key::Num4, Key::Num4, as_), t("$")], Key::Num4), (true, vec![]));
+        // Davor und danach getippter Text bleibt; nur das eine Zeichen direkt nach der Taste geht
+        let a = key(Key::A, Key::A, Modifiers::NONE);
+        assert_eq!(texts(vec![a.clone(), t("a"), key(Key::Num4, Key::Num4, as_), t("$"), a, t("a")], Key::Num4), (true, vec!["a".to_string(), "a".to_string()]));
+        // Ein anderer Tastendruck dazwischen: dessen Text gehört nicht zum Kürzel
+        let b = key(Key::B, Key::B, Modifiers::NONE);
+        assert_eq!(texts(vec![key(Key::Num4, Key::Num4, as_), b, t("b")], Key::Num4), (true, vec!["b".to_string()]));
+        // Nicht verbraucht (andere Taste): Text bleibt
+        assert_eq!(texts(vec![key(Key::Num5, Key::Num5, as_), t("%")], Key::Num4), (false, vec!["%".to_string()]));
     }
 
     #[test]

@@ -1,0 +1,2 @@
+{"message": "a", "location": {"path": "x.sql", "range": {"start": {"line": 1, "column": 1}}}, "severity": "ERROR", "code": {"value": "LT01"}}
+{"message": "b", "location": {"path": "x.sql", "range": {"start": {"line": 2, "column": 3}}}, "severity": "INFO"}

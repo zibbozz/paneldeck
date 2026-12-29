@@ -19,6 +19,7 @@ pub mod sounds;
 pub mod stopwatch;
 pub mod store;
 pub mod timer;
+pub mod tzabbr;
 pub mod worldclock;
 
 pub use alarm::Alarm;

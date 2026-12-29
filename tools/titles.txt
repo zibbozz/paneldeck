@@ -17,3 +17,11 @@
 3.3.0|Paneldeck 3.3.0 – Smart mode, multiple cursors and a new settings window
 3.3.1|Paneldeck 3.3.1 – macOS packages for 3.3
 3.4.0|Paneldeck 3.4.0 – Native llama.cpp, Ctrl+Alt+S for settings and chat tools that explain refusals
+3.4.1|Paneldeck 3.4.1 – WSL paths under Access and a start command per session
+3.5.0|Paneldeck 3.5.0 – Smart editing with language servers, optional language pack and AI inline completion
+3.5.1|Paneldeck 3.5.1 – Data folder backup before every update
+3.5.2|Paneldeck 3.5.2 – Full data backups, restore and smarter editing
+3.10.0|Paneldeck 3.10.0 – Local image generation
+3.11.0|Paneldeck 3.11.0 – PDF, images and Markdown in the editor
+3.12.0|Paneldeck 3.12.0 – App commands for agents and ticket import
+3.12.1|Paneldeck 3.12.1 – Window numbers, WSL usage, continue own conversation

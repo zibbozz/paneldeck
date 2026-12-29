@@ -90,6 +90,9 @@ pub enum TicketError {
     SprintChanged,
     /// Die Todo-Karte wurde schon in ein Ticket umgewandelt.
     TodoAlreadyConverted { ticket_id: i64 },
+    /// Die externe Kennung (#554) ist im Projekt schon vergeben (`ticket`/`key` = das andere Ticket; Agenten sehen den
+    /// Schlüssel nur, wenn sie das Ticket sehen dürfen).
+    ExternalIdTaken { field: FieldLabel, ticket: i64, key: String },
     Db(String),
 }
 
@@ -176,6 +179,10 @@ impl TicketError {
                 "The sprint assignment can no longer be undone or redone: the sprint has been started, completed, deleted or changed in the meantime.",
             ),
             TicketError::TodoAlreadyConverted { .. } => s("Diese Todo-Karte wurde schon in ein Ticket umgewandelt.", "This todo card has already been converted to a ticket."),
+            TicketError::ExternalIdTaken { field, key, .. } => match lang {
+                Lang::De => format!("Der Wert im Feld {} ist im Projekt schon vergeben ({key}).", lang.q(&field.de)),
+                Lang::En => format!("The value of the field {} is already used in this project ({key}).", lang.q(&field.en)),
+            },
             TicketError::Db(e) => format!("{}: {e}", lang.t("Datenbankfehler", "Database error")),
         }
     }
@@ -241,6 +248,7 @@ mod tests {
             TicketError::CannotUndoCreate,
             TicketError::SprintChanged,
             TicketError::TodoAlreadyConverted { ticket_id: 4 },
+            TicketError::ExternalIdTaken { field: label(), ticket: 1, key: "PAN-1".into() },
             TicketError::Db("x".into()),
         ];
         for e in all {

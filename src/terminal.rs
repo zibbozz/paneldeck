@@ -413,6 +413,12 @@ pub struct Session {
     /// Zeitpunkt der letzten Eingabe an das Programm (`write_raw`: Tasten, Einfügen, Agenten; monotone ms, 0 = noch
     /// keine). Fokusmeldungen und Antworten auf Anfragen des Programms zählen nicht.
     last_input: std::sync::atomic::AtomicU64,
+    /// Der Nutzer hat seit dem letzten Absenden (Enter ohne Zusatztaste) etwas eingegeben (Tasten, Text, Einfügen,
+    /// Broadcast, eingefügte Bausteine) – in einer Claude-Sitzung kann dann ein Entwurf in der Eingabezeile stehen (#447,
+    /// [`Session::claude_draft`]). Eingaben von Agenten und der Warteschlange zählen nicht.
+    user_typed: AtomicBool,
+    /// Zeitpunkt der letzten Eingabe des Nutzers (monotone ms wie [`mono_ms`], 0 = noch keine).
+    last_user_input: std::sync::atomic::AtomicU64,
     /// Die Shell meldete ihren Prompt (OSC 133;A), während noch der alternative Bildschirm oder ein Maus-Modus
     /// aktiv war – ein Vollbildprogramm ist wohl ohne Aufräumen beendet worden (Absturz, getrennte SSH-Verbindung).
     /// Mausrad und Klicks behandeln die Sitzung dann wie eine normale Shell (keine Pfeiltasten, keine Mausereignisse);
@@ -447,6 +453,43 @@ pub struct Session {
     pub theme_cache: Mutex<Option<(Theme, Box<Colors>, Theme)>>,
     /// Konsolen-Host dieser Sitzung (#183): `"bundled"` (mitgelieferte ConPTY) oder `"system"`; `None` außerhalb von Windows.
     pub console_host: Option<&'static str>,
+    /// Start dieser Shell (Wandzeit, ms seit 1970; #460 `get_session.shell.started_at`, Kennung des Laufs im Lese-Cursor).
+    pub started_ms: u64,
+}
+
+/// So lange nach der letzten Eingabe des Nutzers gilt er in einer Claude-Sitzung als „tippt gerade“ (#447): Claude
+/// zeichnet getippte Zeichen erst kurz danach.
+pub const TYPING_GRACE_MS: u64 = 1500;
+
+/// Was eine Eingabe für einen möglichen Entwurf in der Eingabezeile bedeutet (#447): `Some(true)` = abgeschickt (Enter
+/// ohne Zusatztaste), `Some(false)` = getippt oder vom Nutzer eingefügt, `None` = zählt nicht (Loslassen einer Taste,
+/// von der App eingefügter Text wie die Warteschlange, rohe Bytes).
+pub fn user_input_effect(t: &crate::vtkeys::TeeInput) -> Option<bool> {
+    use crate::vtkeys::{Phase, TeeInput};
+    match t {
+        TeeInput::Key { phase: Phase::Release, .. } => None,
+        TeeInput::Key { key, mods, .. } => Some(*key == egui::Key::Enter && !mods.ctrl && !mods.alt && !mods.shift && !mods.command && !mods.mac_cmd),
+        TeeInput::Text { .. } => Some(false),
+        TeeInput::Paste { user: true, .. } => Some(false),
+        TeeInput::Paste { user: false, .. } | TeeInput::Bytes(_) => None,
+    }
+}
+
+/// Entscheidung von [`Session::claude_draft`] (#447): (Entwurf?, Merkmal „Nutzer hat getippt“ behalten?). `typed` =
+/// Eingabe des Nutzers seit dem letzten Absenden, `since_ms` = Zeit seit seiner letzten Eingabe, `seen` = was die
+/// Eingabezeile zeigt (`claude_input::draft_of`; `None` = nicht erkannt oder nicht geprüft).
+pub fn draft_verdict(typed: bool, since_ms: u64, seen: Option<bool>) -> (bool, bool) {
+    if !typed {
+        return (false, false);
+    }
+    if since_ms < TYPING_GRACE_MS {
+        return (true, true); // tippt gerade – Claude hat es vielleicht noch nicht gezeichnet
+    }
+    match seen {
+        Some(true) => (true, true),
+        Some(false) => (false, false), // leer: abgeschickt oder gelöscht
+        None => (false, true),         // Eingabezeile nicht erkannt: wie vor 3.5.1 (kein Entwurf), Merkmal bleibt
+    }
 }
 
 /// Millisekunden seit dem ersten Aufruf (monotone, billige Uhr für `last_activity`).
@@ -757,6 +800,8 @@ impl Session {
             tee: Mutex::new(Vec::new()),
             last_activity,
             last_input: std::sync::atomic::AtomicU64::new(0),
+            user_typed: AtomicBool::new(false),
+            last_user_input: std::sync::atomic::AtomicU64::new(0),
             stale_modes,
             job,
             shell_pid,
@@ -768,6 +813,7 @@ impl Session {
             paste_ask: Mutex::new(None),
             theme_cache: Mutex::new(None),
             console_host,
+            started_ms: crate::gitinfo::now_ms().max(0) as u64,
         };
         if let Some(input) = opts.initial_input {
             session.write(input.as_bytes());
@@ -976,24 +1022,7 @@ impl Session {
         run_output_eol(&t, self.base(), cmd, start_abs, mark0, mark, advanced, eol_mark)
     }
 
-    /// Letzte `n` Zeilen des Verlaufs (ohne leere Zeilen am Ende) und ob es davor noch mehr gab.
-    pub fn tail_text(&self, n: usize) -> (String, bool) {
-        let t = self.term.lock().unwrap_or_else(|e| e.into_inner());
-        let g = t.grid();
-        let top = g.topmost_line();
-        let bottom = g.bottommost_line();
-        // Etwas mehr als n Zeilen holen (leere Zeilen unter dem Cursor werden danach abgeschnitten).
-        let want = n as i32 + g.screen_lines() as i32;
-        let start = Line((bottom.0 - want).max(top.0));
-        let text = t.bounds_to_string(Point::new(start, Column(0)), Point::new(bottom, Column(g.columns() - 1)));
-        let mut lines: Vec<&str> = text.lines().map(|l| l.trim_end()).collect();
-        while lines.last().is_some_and(|l| l.is_empty()) {
-            lines.pop();
-        }
-        let more = start.0 > top.0 || lines.len() > n;
-        let from = lines.len().saturating_sub(n);
-        (lines[from..].join("\n"), more)
-    }
+    // Die letzten Zeilen des Verlaufs liest `readcursor::session_tail` (#460: mit Cursor-Position unter derselben Sperre).
 
     /// Nur der sichtbare Bildschirm (unabhängig davon, wie weit der Nutzer gescrollt hat).
     pub fn screen_text(&self) -> String {
@@ -1018,12 +1047,55 @@ impl Session {
     /// Wie `write`, aber der Broadcast bekommt die Eingabe selbst (`tee`), damit jedes Ziel sie mit seinem eigenen
     /// Tastenmodus kodiert.
     pub fn write_input(&self, bytes: &[u8], tee: crate::vtkeys::TeeInput) {
+        // Eingabe des Nutzers (Tastatur, Einfügen; nicht `send_text` der App): möglicher Entwurf (#447).
+        if !bytes.is_empty() {
+            if let Some(submit) = user_input_effect(&tee) {
+                self.note_user_input(submit);
+            }
+        }
         if self.tee_on.load(Ordering::Relaxed) {
             self.tee.lock().unwrap_or_else(|e| e.into_inner()).push(tee);
         }
         if !bytes.is_empty() {
             self.write_raw(bytes);
         }
+    }
+
+    /// Der Nutzer hat etwas eingegeben (`submit`: abgeschickt mit Enter) – für [`Session::claude_draft`] (#447).
+    pub fn note_user_input(&self, submit: bool) {
+        self.last_user_input.store(mono_ms().max(1), Ordering::Relaxed);
+        self.user_typed.store(!submit, Ordering::Relaxed);
+    }
+
+    /// Eingaben des Nutzers aus dem Broadcast (#220) in dieser Reihenfolge vermerken.
+    pub fn note_user_tee(&self, items: &[crate::vtkeys::TeeInput]) {
+        for submit in items.iter().filter_map(user_input_effect) {
+            self.note_user_input(submit);
+        }
+    }
+
+    /// Steht in der Eingabezeile von Claude Code wohl ein Entwurf des Nutzers (#447)? Nur, wenn der Nutzer seit dem
+    /// letzten Absenden etwas eingegeben hat und dann entweder gerade noch tippt (innerhalb von [`TYPING_GRACE_MS`] –
+    /// Claude hat es vielleicht noch nicht gezeichnet) oder die Eingabezeile Text zeigt (`claude_input::draft_of`).
+    /// Zeigt sie sich leer, gilt der Entwurf als erledigt. Erkennt die Analyse keine Eingabezeile, ist es kein Entwurf
+    /// (wie vor 3.5.1). Nur für Sitzungen, in denen Claude läuft, aussagekräftig.
+    pub fn claude_draft(&self) -> bool {
+        let typed = self.user_typed.load(Ordering::Relaxed);
+        if !typed {
+            return false;
+        }
+        let since = mono_ms().saturating_sub(self.last_user_input.load(Ordering::Relaxed));
+        let seen = if since < TYPING_GRACE_MS {
+            None
+        } else {
+            let t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+            crate::claude_input::draft_of(&t)
+        };
+        let (draft, keep) = draft_verdict(typed, since, seen);
+        if !keep {
+            self.user_typed.store(false, Ordering::Relaxed);
+        }
+        draft
     }
 
     pub fn take_tee(&self) -> Vec<crate::vtkeys::TeeInput> {
@@ -1226,7 +1298,12 @@ impl Session {
     /// Zeile, in der derselbe Inhalt danach steht. Freigegeben wird sie mit dem letzten `AbsPin`.
     pub fn pin_abs(&self, abs: u64) -> AbsPin {
         let p = Arc::new(std::sync::atomic::AtomicU64::new(abs));
-        self.pins.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&p));
+        let mut pins = self.pins.lock().unwrap_or_else(|e| e.into_inner());
+        // Lese-Cursor (#460) halten viele Marken: freigegebene nicht erst beim nächsten Größenwechsel wegräumen.
+        if pins.len() >= 256 {
+            pins.retain(|p| p.strong_count() > 0);
+        }
+        pins.push(Arc::downgrade(&p));
         AbsPin(p)
     }
 
@@ -1483,6 +1560,18 @@ pub struct AbsPin(Arc<std::sync::atomic::AtomicU64>);
 impl AbsPin {
     pub fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
+    }
+
+    /// Festgehaltene Zeile weiterschieben (#460: Leseposition von `wait_for_output`, ohne je Bild eine neue Marke). Nur
+    /// aus dem UI-Thread (wie `Session::resize`), damit kein Größenwechsel dazwischen kommt.
+    pub fn set(&self, abs: u64) {
+        self.0.store(abs, Ordering::Relaxed);
+    }
+
+    /// Marke ohne Sitzung (Tests).
+    #[cfg(test)]
+    pub fn for_tests(abs: u64) -> AbsPin {
+        AbsPin(Arc::new(std::sync::atomic::AtomicU64::new(abs)))
     }
 }
 
@@ -3446,5 +3535,33 @@ mod conpty_probe {
         }
         // Das Programm fordert Fokusmeldungen an (DECSET 1004); OpenConsole reicht CSI O/I dann als Eingabe durch.
         println!("{:<32} {}", "focus out/in (?1004h)", probe("\\e[?1004h", true));
+    }
+}
+
+/// Lese-Cursor über einen Größenwechsel mit Neuumbruch (#460, Detail 23): die festgehaltene Position folgt ihrer
+/// logischen Zeile – keine Zeile kommt doppelt, keine geht verloren.
+#[cfg(test)]
+mod cursor_rewrap_tests {
+    use super::*;
+    use crate::readcursor::{read_from, Limits};
+    use alacritty_terminal::event::VoidListener;
+
+    const LIM: Limits = Limits { lines: 2000, bytes: 1 << 20, ansi: false };
+
+    #[test]
+    fn a_cursor_survives_rewrap_without_duplicates_or_gaps() {
+        for (from_cols, to_cols) in [(12usize, 40usize), (40, 12)] {
+            let mut t = Term::new(term_config(1000), &TermSize::new(from_cols, 8), VoidListener);
+            let mut p: Processor = Processor::new();
+            let long = "the quick brown fox jumps over the lazy dog";
+            p.advance(&mut t, format!("one\r\n{long}\r\ntwo\r\nthr").as_bytes());
+            let first = read_from(&t, 0, 0, &LIM);
+            assert_eq!(first.lines, ["one", long, "two"], "{from_cols}");
+            let now = resize_keeping(&mut t, 0, to_cols, 8, &[first.next]);
+            let next = now[0].expect("Zeile bleibt im Verlauf");
+            p.advance(&mut t, format!("ee\r\n{long}\r\nfour\r\n").as_bytes());
+            let second = read_from(&t, 0, next, &LIM);
+            assert_eq!(second.lines, ["three", long, "four"], "{from_cols} -> {to_cols}");
+        }
     }
 }

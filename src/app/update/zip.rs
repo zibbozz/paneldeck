@@ -1,6 +1,7 @@
 //! Minimaler ZIP-Leser: genau eine Datei aus dem portablen Release-ZIP holen (gespeichert oder Deflate), mit CRC-32-Prüfung;
 //! für macOS (#150) den ganzen Ordner `Paneldeck.app/` mit Unix-Rechten ([`extract_tree`]).
-//! Kein ZIP64, keine Verschlüsselung – beides kommt in unseren Release-Dateien nicht vor und wird abgelehnt.
+//! Kein ZIP64, keine Verschlüsselung – beides kommt in unseren Release-Dateien nicht vor und wird abgelehnt. Ausnahme: das
+//! Sprachpaket (#368) mit ZIP64 und direkt aus der Datei ([`extract_tree_from`] mit [`FileSource`]).
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
@@ -93,6 +94,12 @@ pub struct Entry {
 /// Ist `rel` ein sicherer relativer Pfad (keine leeren Teile, kein `.`/`..`, kein `\`, kein `:`/NUL/Steuerzeichen)?
 pub fn safe_rel(rel: &str) -> bool {
     !rel.is_empty() && !rel.starts_with('/') && rel.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.chars().any(|ch| ch == '\\' || ch == ':' || ch.is_control()))
+}
+
+/// Wie [`safe_rel`] und zusätzlich unter Windows unbrauchbar bzw. mehrdeutig (Sprachpaket, llama.cpp; H6): Gerätenamen wie
+/// `CON`, `NUL`, `COM1` (auch mit Endung), Punkt oder Leerzeichen am Ende eines Teils, `<>:"|?*`.
+pub fn safe_rel_windows(rel: &str) -> bool {
+    safe_rel(rel) && !rel.split('/').any(crate::lsp::edit::bad_windows_part)
 }
 
 /// macOS (#150): alle Einträge unter `prefix` (z. B. `Paneldeck.app/`) mit CRC-Prüfung, höchstens `max_total` Bytes
@@ -193,9 +200,336 @@ pub fn extract_tree(zip: &[u8], prefix: &str, max_total: usize) -> Result<Vec<En
     Ok(out)
 }
 
+fn u64_at(b: &[u8], i: usize) -> Option<u64> {
+    b.get(i..i + 8).map(|s| u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+}
+
+/// Woraus ein ZIP gelesen wird: ein Puffer oder eine Datei (Sprachpaket, #368: bis über 1 GB, nie ganz im Speicher).
+pub trait Source {
+    fn len(&self) -> u64;
+    /// `n` Bytes ab `off` (Fehler, wenn das Archiv dort zu Ende ist).
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String>;
+}
+
+impl Source for &[u8] {
+    fn len(&self) -> u64 {
+        <[u8]>::len(self) as u64
+    }
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String> {
+        let start = usize::try_from(off).map_err(|_| "zip: truncated")?;
+        self.get(start..start.checked_add(n).ok_or("zip: truncated")?).map(<[u8]>::to_vec).ok_or_else(|| "zip: truncated".into())
+    }
+}
+
+/// ZIP in einer Datei: liest nur, was gebraucht wird (Verzeichnis, dann eine Datei zur Zeit).
+pub struct FileSource {
+    file: std::cell::RefCell<std::fs::File>,
+    len: u64,
+}
+
+impl FileSource {
+    pub fn new(file: std::fs::File) -> std::io::Result<FileSource> {
+        let len = file.metadata()?.len();
+        Ok(FileSource { file: std::cell::RefCell::new(file), len })
+    }
+}
+
+impl Source for FileSource {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, off: u64, n: usize) -> Result<Vec<u8>, String> {
+        use std::io::{Read, Seek, SeekFrom};
+        if off.checked_add(n as u64).is_none_or(|e| e > self.len) {
+            return Err("zip: truncated".into());
+        }
+        let mut f = self.file.borrow_mut();
+        f.seek(SeekFrom::Start(off)).map_err(|e| format!("zip: {e}"))?;
+        let mut v = vec![0u8; n];
+        f.read_exact(&mut v).map_err(|e| format!("zip: {e}"))?;
+        Ok(v)
+    }
+}
+
+/// Größtes zentrales Verzeichnis, das gelesen wird (200 000 Einträge brauchen etwa 20 MB).
+const MAX_DIRECTORY: u64 = 64 << 20;
+
+/// Zentrales Verzeichnis (Anzahl, Inhalt) – mit ZIP64 (Sprachpaket, #368: große Archive mit vielen Dateien).
+fn directory64(src: &dyn Source) -> Result<(u64, Vec<u8>), String> {
+    let len = src.len();
+    let tail_len = len.min(22 + 0xffff);
+    let tail_off = len - tail_len;
+    let tail = src.read_at(tail_off, tail_len as usize)?;
+    let rel = (0..=tail.len().saturating_sub(22)).rev().find(|&i| u32_at(&tail, i) == Some(0x0605_4b50)).ok_or("zip: no end of central directory")?;
+    let eocd = tail_off + rel as u64;
+    let mut count = u16_at(&tail, rel + 10).ok_or("zip")? as u64;
+    let mut cd_size = u32_at(&tail, rel + 12).ok_or("zip")? as u64;
+    let mut cd_off = u32_at(&tail, rel + 16).ok_or("zip")? as u64;
+    // ZIP64: Locator direkt vor dem EOCD, dann der ZIP64-EOCD-Datensatz
+    if (count == 0xffff || cd_off == 0xffff_ffff || cd_size == 0xffff_ffff) && eocd >= 20 {
+        let loc = src.read_at(eocd - 20, 20)?;
+        if u32_at(&loc, 0) == Some(0x0706_4b50) {
+            let rec_off = u64_at(&loc, 8).ok_or("zip")?;
+            let rec = src.read_at(rec_off, 56).map_err(|_| "zip: damaged zip64 end of central directory")?;
+            if u32_at(&rec, 0) != Some(0x0606_4b50) {
+                return Err("zip: damaged zip64 end of central directory".into());
+            }
+            count = u64_at(&rec, 32).ok_or("zip")?;
+            cd_size = u64_at(&rec, 40).ok_or("zip")?;
+            cd_off = u64_at(&rec, 48).ok_or("zip")?;
+        }
+    }
+    if cd_off.checked_add(cd_size).is_none_or(|e| e > eocd) {
+        return Err("zip: damaged central directory".into());
+    }
+    if cd_size > MAX_DIRECTORY {
+        return Err("zip: central directory too large".into());
+    }
+    Ok((count, src.read_at(cd_off, cd_size as usize)?))
+}
+
+/// Sprachpaket (#368): alle Einträge unter `prefix` nach `dest` schreiben (eine Datei zur Zeit im Speicher), mit ZIP64,
+/// CRC-Prüfung, Grenzen (`max_total` Bytes, `max_entries` Einträge) und denselben Regeln wie [`extract_tree`]: sichere
+/// relative Pfade, keine Symlinks/Sonderdateien, keine Verschlüsselung, keine Doppelten. Liefert die Zahl der Dateien.
+/// (Die App liest das Paket mit [`extract_tree_from`] direkt aus der Datei; diese Form aus dem Puffer für die Tests.)
+#[cfg(test)]
+pub fn extract_tree_to(zip: &[u8], prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64) -> Result<usize, String> {
+    extract_tree_from(&zip, prefix, dest, max_total, max_entries)
+}
+
+/// Wie [`extract_tree_to`], aus einer beliebigen Quelle (z. B. [`FileSource`]: das Archiv bleibt auf der Platte).
+pub fn extract_tree_from(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64) -> Result<usize, String> {
+    extract_tree_filtered(src, prefix, dest, max_total, max_entries, &|_| false)
+}
+
+/// Höchstens so viele Einträge im ganzen Archiv (das Full-ZIP hat mit Sprachpaket gut 30 000; das zentrale Verzeichnis ist
+/// ohnehin auf [`MAX_DIRECTORY`] begrenzt). Die Grenze der Aufrufer (`max_entries`) gilt nur für die Einträge unter `prefix` (W7).
+const MAX_ARCHIVE_ENTRIES: u64 = 1_000_000;
+
+/// Ein Eintrag des zentralen Verzeichnisses (Werte schon aus dem ZIP64-Zusatzfeld ergänzt).
+struct CdEntry {
+    name: String,
+    made_by: u16,
+    flags: u16,
+    method: u16,
+    crc: u32,
+    csize: u64,
+    usize_: u64,
+    ext: u32,
+    local: u64,
+}
+
+/// Zentrales Verzeichnis lesen (mit ZIP64) und auf Aufbau und Größe prüfen.
+fn central_entries(src: &dyn Source) -> Result<Vec<CdEntry>, String> {
+    let (count, cd) = directory64(src)?;
+    // jeder Eintrag braucht mindestens 46 Bytes: eine größere Zahl ist ein kaputtes Archiv (und wird nie reserviert)
+    if count > cd.len() as u64 / 46 {
+        return Err("zip: damaged central directory".into());
+    }
+    if count > MAX_ARCHIVE_ENTRIES {
+        return Err("zip: too many entries".into());
+    }
+    let mut out = Vec::with_capacity(count as usize);
+    let mut p = 0usize;
+    for _ in 0..count {
+        if u32_at(&cd, p) != Some(0x0201_4b50) {
+            return Err("zip: damaged central directory".into());
+        }
+        let made_by = u16_at(&cd, p + 4).ok_or("zip")?;
+        let flags = u16_at(&cd, p + 8).ok_or("zip")?;
+        let method = u16_at(&cd, p + 10).ok_or("zip")?;
+        let crc = u32_at(&cd, p + 16).ok_or("zip")?;
+        let mut csize = u32_at(&cd, p + 20).ok_or("zip")? as u64;
+        let mut usize_ = u32_at(&cd, p + 24).ok_or("zip")? as u64;
+        let nlen = u16_at(&cd, p + 28).ok_or("zip")? as usize;
+        let xlen = u16_at(&cd, p + 30).ok_or("zip")? as usize;
+        let clen = u16_at(&cd, p + 32).ok_or("zip")? as usize;
+        let ext = u32_at(&cd, p + 38).ok_or("zip")?;
+        let mut local = u32_at(&cd, p + 42).ok_or("zip")? as u64;
+        let raw = cd.get(p + 46..p + 46 + nlen).ok_or("zip")?;
+        // ZIP64-Zusatzfeld (0x0001): nur die Werte, die im festen Teil 0xFFFFFFFF sind, in dieser Reihenfolge
+        let mut x = p + 46 + nlen;
+        let xend = x + xlen;
+        while x + 4 <= xend {
+            let (id, len) = (u16_at(&cd, x).ok_or("zip")?, u16_at(&cd, x + 2).ok_or("zip")? as usize);
+            if id == 1 {
+                let mut q = x + 4;
+                if usize_ == 0xffff_ffff {
+                    usize_ = u64_at(&cd, q).ok_or("zip")?;
+                    q += 8;
+                }
+                if csize == 0xffff_ffff {
+                    csize = u64_at(&cd, q).ok_or("zip")?;
+                    q += 8;
+                }
+                if local == 0xffff_ffff {
+                    local = u64_at(&cd, q).ok_or("zip")?;
+                }
+            }
+            x += 4 + len;
+        }
+        p += 46 + nlen + xlen + clen;
+        let name = std::str::from_utf8(raw).map_err(|_| "zip: name is not UTF-8")?.to_string();
+        out.push(CdEntry { name, made_by, flags, method, crc, csize, usize_, ext, local });
+    }
+    Ok(out)
+}
+
+/// Einträge unter `prefix` (ohne den Ordner selbst) und die Summe ihrer entpackten Größen ohne die, für die `skip` wahr ist –
+/// für Grenzen und den Platzbedarf vor dem Auspacken (W7: nur der Teil, der wirklich ausgepackt wird, nicht das ganze Archiv).
+pub fn tree_size(src: &dyn Source, prefix: &str, skip: &dyn Fn(&str) -> bool) -> Result<(u64, u64), String> {
+    let (mut n, mut bytes) = (0u64, 0u64);
+    for e in central_entries(src)? {
+        let Some(rel) = e.name.strip_prefix(prefix).filter(|r| !r.is_empty()) else { continue };
+        n += 1;
+        if !rel.ends_with('/') && !skip(rel.trim_end_matches('/')) {
+            bytes = bytes.saturating_add(e.usize_);
+        }
+    }
+    Ok((n, bytes))
+}
+
+/// Wie [`extract_tree_from`]; Einträge, für deren Pfad unter `prefix` `skip` wahr ist, werden übergangen (llama.cpp, #404: die
+/// CUDA-Ordner gehören dem Nutzer). Geprüft (sichere Pfade, Doppelte, Sonderdateien) werden auch sie. `max_entries` gilt für die
+/// Einträge unter `prefix` (W7: das Full-ZIP hat außerhalb davon zehntausende Dateien des Sprachpakets).
+pub fn extract_tree_filtered(src: &dyn Source, prefix: &str, dest: &std::path::Path, max_total: u64, max_entries: u64, skip: &dyn Fn(&str) -> bool) -> Result<usize, String> {
+    let entries = central_entries(src)?;
+    if entries.iter().filter(|e| e.name.strip_prefix(prefix).is_some_and(|r| !r.is_empty())).count() as u64 > max_entries {
+        return Err("zip: too many entries".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let (mut total, mut files) = (0u64, 0usize);
+    for CdEntry { name, made_by, flags, method, crc, csize, usize_, ext, local } in entries {
+        let name = name.as_str();
+        let Some(rel) = name.strip_prefix(prefix) else { continue };
+        if rel.is_empty() {
+            continue;
+        }
+        let dir = rel.ends_with('/');
+        let rel = rel.trim_end_matches('/');
+        if !safe_rel_windows(rel) {
+            return Err(format!("zip: unsafe path {name:?}"));
+        }
+        let unix = made_by >> 8 == 3;
+        let kind = if unix { (ext >> 16) & 0o170000 } else { 0 };
+        if unix && kind != 0 && kind != 0o100000 && kind != 0o040000 {
+            return Err(format!("zip: {name}: symlink or special file"));
+        }
+        // Windows unterscheidet Groß-/Kleinschreibung nicht (auch nicht außerhalb von ASCII)
+        if !seen.insert(rel.to_lowercase()) {
+            return Err(format!("zip: duplicate {name}"));
+        }
+        if flags & 1 != 0 {
+            return Err("zip: encrypted".into());
+        }
+        if skip(rel) {
+            continue;
+        }
+        let target = dest.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if dir || kind == 0o040000 {
+            std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if usize_ > max_total.saturating_sub(total) {
+            return Err("zip: content too large".into());
+        }
+        // Gepackt kann Deflate etwas größer sein als entpackt, aber nie viel (Schutz vor riesigen Leseaufträgen).
+        if csize > usize_ + usize_ / 8 + (64 << 10) {
+            return Err("zip: damaged entry size".into());
+        }
+        let head = src.read_at(local, 30).map_err(|_| "zip: damaged local header")?;
+        if u32_at(&head, 0) != Some(0x0403_4b50) {
+            return Err("zip: damaged local header".into());
+        }
+        let start = local + 30 + u16_at(&head, 26).ok_or("zip")? as u64 + u16_at(&head, 28).ok_or("zip")? as u64;
+        let data = src.read_at(start, csize as usize)?;
+        let bytes = match method {
+            0 => data,
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, (usize_ as usize).max(1)).map_err(|e| format!("zip: deflate {:?}", e.status))?,
+            m => return Err(format!("zip: compression method {m}")),
+        };
+        if bytes.len() as u64 != usize_ || crc32(&bytes) != crc {
+            return Err("zip: checksum mismatch".into());
+        }
+        total += usize_;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&target, &bytes).map_err(|e| format!("{}: {e}", target.display()))?;
+        files += 1;
+    }
+    Ok(files)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// ZIP64 von Pythons `zipfile` (`force_zip64`) bzw. ein gewöhnliches ZIP: Baum nach Platte, Grenzen und Pfadregeln.
+    #[test]
+    fn extracts_zip64_trees_to_disk() {
+        let d = std::env::temp_dir().join(format!("paneldeck-test-zip64-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let z = make_zip(&[("p-1/langpack/tools/a/tool.json", b"{}", true), ("p-1/langpack/tools/a/a.exe", &[7u8; 5000], true), ("p-1/paneldeck.exe", b"MZ", false)]);
+        let out = d.join("out");
+        assert_eq!(extract_tree_to(&z, "p-1/langpack/", &out, 1 << 20, 100).unwrap(), 2);
+        assert_eq!(std::fs::read(out.join("tools").join("a").join("a.exe")).unwrap().len(), 5000);
+        assert!(!out.join("paneldeck.exe").exists());
+        assert!(extract_tree_to(&z, "p-1/langpack/", &d.join("o2"), 100, 100).is_err(), "Grenze");
+        assert!(extract_tree_to(&z, "p-1/langpack/", &d.join("o3"), 1 << 20, 1).is_err(), "zu viele Einträge");
+        let bad = make_zip(&[("p-1/langpack/../evil.exe", b"x", false)]);
+        assert!(extract_tree_to(&bad, "p-1/langpack/", &d.join("o4"), 1 << 20, 100).is_err());
+        let script = "import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED)\nfor i in range(3):\n    with z.open(f'x/langpack/tools/t{i}/f.bin','w',force_zip64=True) as f: f.write(bytes([i])*70000)\nz.close()\n";
+        let zp = d.join("z64.zip");
+        if std::process::Command::new("python").args(["-I", "-c", script]).arg(&zp).output().map(|o| o.status.success()).unwrap_or(false) {
+            let z = std::fs::read(&zp).unwrap();
+            assert_eq!(extract_tree_to(&z, "x/langpack/", &d.join("o5"), 1 << 30, 100).unwrap(), 3);
+            assert_eq!(std::fs::read(d.join("o5").join("tools").join("t2").join("f.bin")).unwrap(), vec![2u8; 70000]);
+            // direkt aus der Datei (das Archiv bleibt auf der Platte)
+            let fs = FileSource::new(std::fs::File::open(&zp).unwrap()).unwrap();
+            assert_eq!(extract_tree_from(&fs, "x/langpack/", &d.join("o6"), 1 << 30, 100).unwrap(), 3);
+            assert_eq!(std::fs::read(d.join("o6").join("tools").join("t0").join("f.bin")).unwrap(), vec![0u8; 70000]);
+        }
+        // Aus der Datei wie aus dem Puffer, auch mit abgeschnittenem Archiv
+        let zf = d.join("plain.zip");
+        std::fs::write(&zf, &z).unwrap();
+        let fs = FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
+        assert_eq!(extract_tree_from(&fs, "p-1/langpack/", &d.join("o7"), 1 << 20, 100).unwrap(), 2);
+        std::fs::write(&zf, &z[..z.len() / 2]).unwrap();
+        let fs = FileSource::new(std::fs::File::open(&zf).unwrap()).unwrap();
+        assert!(extract_tree_from(&fs, "p-1/langpack/", &d.join("o8"), 1 << 20, 100).is_err());
+        assert!(fs.read_at(fs.len() - 1, 2).is_err(), "über das Ende hinaus");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// H6: Namen, die unter Windows Geräte meinen oder mehrdeutig sind, lehnt das Auspacken ab (das ganze Archiv, nichts halb).
+    #[test]
+    fn tree_extraction_rejects_windows_unsafe_names() {
+        let d = std::env::temp_dir().join(format!("paneldeck-test-zipwin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (i, bad) in ["CON", "nul.txt", "tools/aux.json", "Com1", "lpt9.log", "conin$", "x/a.", "x/a ", "b:c", "x/q?.txt", "x/<a>", "x/a\\b", "..", "x//y", "x/\u{1}"].iter().enumerate() {
+            let name = format!("p-1/llamacpp/{bad}");
+            let z = make_zip(&[("p-1/llamacpp/ok.txt", b"ok", false), (name.as_str(), b"x", false)]);
+            assert!(extract_tree_to(&z, "p-1/llamacpp/", &d.join(format!("o{i}")), 1 << 20, 100).is_err(), "{bad:?}");
+            assert!(!safe_rel_windows(bad), "{bad:?}");
+        }
+        for ok in ["cpu/llama-server.exe", "con2", "aux_x/console.txt", "COM10", "x/.hidden", "LICENSES.txt"] {
+            assert!(safe_rel_windows(ok), "{ok:?}");
+        }
+        // Doppelte nur in der Groß-/Kleinschreibung (auch außerhalb von ASCII) gibt es unter Windows nicht
+        let z = make_zip(&[("p-1/llamacpp/Ä.txt", b"1", false), ("p-1/llamacpp/ä.txt", b"2", false)]);
+        assert!(extract_tree_to(&z, "p-1/llamacpp/", &d.join("dup"), 1 << 20, 100).unwrap_err().contains("duplicate"));
+        // Filter: übergangene Einträge werden geprüft, aber nicht geschrieben
+        let z = make_zip(&[("p-1/llamacpp/cpu/a.exe", b"MZ", false), ("p-1/llamacpp/cuda12/", b"", false), ("p-1/llamacpp/cuda12/cudart.dll", b"u", false)]);
+        let fs: &[u8] = &z;
+        assert_eq!(extract_tree_filtered(&fs, "p-1/llamacpp/", &d.join("f"), 1 << 20, 100, &|r| r.starts_with("cuda")).unwrap(), 1);
+        assert!(d.join("f").join("cpu").join("a.exe").is_file() && !d.join("f").join("cuda12").exists());
+        let bad = make_zip(&[("p-1/llamacpp/cuda12/../../x.dll", b"u", false)]);
+        let fs: &[u8] = &bad;
+        assert!(extract_tree_filtered(&fs, "p-1/llamacpp/", &d.join("f2"), 1 << 20, 100, &|r| r.starts_with("cuda")).is_err(), "auch übergangene Pfade werden geprüft");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// Kleiner ZIP-Schreiber für Tests (gespeichert oder Deflate).
     pub fn make_zip(files: &[(&str, &[u8], bool)]) -> Vec<u8> {

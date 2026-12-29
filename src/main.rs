@@ -9,13 +9,17 @@ mod calc;
 mod calendar;
 mod chat;
 mod cleanup;
+mod ctxmenu;
+mod claude_input;
 mod claude_opts;
+mod datafile;
 mod db;
 mod due;
 mod editor;
 mod clip;
 mod conhost_wrap;
 mod emoji;
+mod full_backup;
 mod pathfmt;
 mod targetpath;
 mod quote;
@@ -24,15 +28,21 @@ mod glyphs;
 mod gitops;
 mod history;
 mod hyperlink;
+mod imagegen;
+mod imageview;
 mod hooks;
 mod cli;
+mod commands;
 mod help;
 mod integration;
 mod launch;
 mod keys;
 mod osc;
 mod palette;
+mod panelsize;
 mod paths;
+mod pdf;
+mod pdf_tools;
 mod planning;
 mod platform;
 mod procs;
@@ -40,6 +50,7 @@ mod save_actions;
 // Dienste des Editor-Reiters (#54): MCP-Werkzeuge, Suche in Dateien, Plattenänderungen, Einstellungen.
 mod editor_svc;
 mod prompts;
+mod user_prompts;
 mod query;
 mod search;
 mod session_env;
@@ -47,6 +58,8 @@ mod layout;
 mod links;
 // Smart-Modus des Editors (#367): Language-Server-Client, Server-Suche, vertrauenswürdige Ordner.
 mod lsp;
+// Wissensdatenbank (#458): Bücher und Dokumente durchsuchbar für Chats und Agenten (ohne egui).
+mod knowledge;
 mod llm;
 mod login_env;
 mod markdown;
@@ -54,10 +67,15 @@ mod mcp;
 mod shellinit;
 mod shells;
 mod state;
+mod statusline;
 mod style;
 mod sysfonts;
+mod takeover;
 mod tasks;
 mod templates;
+mod tickets_cli;
+// Lese-Cursor, nur Neues lesen, Warten auf Ausgabe (#460).
+mod readcursor;
 mod terminal;
 mod undo;
 mod vtkeys;
@@ -168,8 +186,46 @@ fn main() -> eframe::Result<()> {
     if cli::is_hook_invocation(&std::env::args().collect::<Vec<_>>()) {
         std::process::exit(hooks::run_hook_client());
     }
+    // Statuszeile von Claude Code (`--statusline`, #457): ebenfalls vor der Weiterleitung; blockiert nie.
+    if statusline::is_invocation(&std::env::args().collect::<Vec<_>>()) {
+        // `--statusline --wsl` (#572, intern): Statuszeile einer WSL-Sitzung; ohne `--wsl` wie bisher.
+        if statusline::is_wsl_invocation(&std::env::args().collect::<Vec<_>>()) {
+            std::process::exit(statusline::run_wsl_client());
+        }
+        std::process::exit(statusline::run_client());
+    }
+    // Interner Kindprozess der Wissensdatenbank (#458): liest eine PDF und schreibt JSON-Zeilen auf stdout. Nicht Teil der
+    // öffentlichen Kommandozeile; ein Absturz des PDF-Lesers (panic = abort) trifft so nur diesen Prozess.
+    {
+        let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        // Helferprozess der PDF-Werkzeuge (#524): Auftrag als JSON auf stdin, Meldungen als JSON-Zeilen auf stdout.
+        if raw.len() == 2 && raw[1] == pdf_tools::worker::CHILD_FLAG {
+            std::process::exit(pdf_tools::worker::run_child());
+        }
+        if raw.len() == 3 && raw[1] == knowledge::extract::pdf::CHILD_FLAG {
+            std::process::exit(knowledge::extract::pdf::run_child(std::path::Path::new(&raw[2])));
+        }
+        // Intern, nur für den Smoke-Test: Datenbank anlegen und eine Datei einlesen (Volltext), dann beenden.
+        if raw.len() == 4 && raw[1] == knowledge::worker::IMPORT_TEST_FLAG {
+            let r = knowledge::worker::import_for_test(&state::data_dir(), &raw[2].to_string_lossy(), std::path::Path::new(&raw[3]));
+            match r {
+                Ok(id) => {
+                    println!("{id}");
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
     // Kommandozeile lesen (nach `--hook`, das eigene Argumente von Claude Code mitbringt). Fehler: Exit-Code 2.
     let args = command_line_args();
+    // Lese-Kommandozeile für Tickets (#554): eigene Zerlegung, JSON auf stdout, Fehler auf stderr; nie ein Fenster.
+    if args.get(1).map(|s| s.as_str()) == Some("tickets") {
+        std::process::exit(tickets_cli::run(&args));
+    }
     // `mcp`: stdout gehört dem Protokoll – Meldungen nur auf stderr, nie ein Meldungsfenster.
     let mcp_mode = args.get(1).map(|s| s.as_str()) == Some("mcp");
     let cli = match cli::parse(&args, &cli::abs_from_cwd, &cli::fs_kind) {
@@ -186,12 +242,20 @@ fn main() -> eframe::Result<()> {
     if cli.uninstall_hooks {
         // Am geltenden Ort und – mit CLAUDE_CONFIG_DIR – auch in ~/.claude, wohin ältere Versionen immer schrieben.
         let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || hooks::uninstall_global(p).is_ok());
+        // Statuszeile (#457): den früheren Eintrag zurückspielen, sonst zeigt `statusLine` auf eine gelöschte .exe.
+        let ok = hooks::global_settings_candidates().iter().all(|p| !p.exists() || statusline::uninstall(p).is_ok()) && ok;
+        // … und die Prüfsummen der Sicherungen im Datenordner (#457) vergessen.
+        if let Some(d) = paths::peek_dir(&paths::inputs(cli)) {
+            for p in hooks::global_settings_candidates() {
+                let _ = statusline::forget_trust(&d, &p);
+            }
+        }
         // Ebenso eine Registrierung als MCP-Server in Claude Code, falls sie auf diese .exe zeigt.
         mcp::unregister_if_ours();
         // Autostart-Werte `Paneldeck (…)` von Instanzen mit Profil/Datenordner (den Standardwert löscht der Installer).
         integration::remove_instance_autostarts();
-        // Explorer-Eintrag „In Paneldeck-Editor öffnen“ (#54), wenn er auf diese .exe zeigt.
-        integration::remove_edit_context_if_ours();
+        // Kontextmenü (#525; auch die alten Einträge bis 3.10), wenn es auf diese .exe zeigt.
+        integration::ctx_remove_if_ours();
         std::process::exit(if ok { 0 } else { 1 });
     }
     // Sprache für Hilfe und Meldungen: --lang > settings.json des Datenordners > Englisch.
@@ -239,10 +303,11 @@ fn main() -> eframe::Result<()> {
     install_panic_hook();
     // "paneldeck.exe.old" (Update über eine laufende Instanz) wird erst nach dem ersten gezeichneten Frame gelöscht –
     // siehe `app::update::install::remove_old_exe`.
-    let cmd = match (&cli.open, &cli.edit) {
-        (Some(p), _) => hooks::IpcCmd::Open { path: p.clone(), claude: cli.claude, origin: None },
-        (None, Some(f)) => hooks::IpcCmd::Edit { path: f.clone(), origin: None },
-        (None, None) => hooks::IpcCmd::Show,
+    let cmd = match (&cli.open, &cli.edit, &cli.ctx) {
+        (Some(p), ..) => hooks::IpcCmd::Open { path: p.clone(), claude: cli.claude, origin: None },
+        (None, Some(f), _) => hooks::IpcCmd::Edit { path: f.clone(), origin: None },
+        (None, None, Some((call, paths))) => hooks::IpcCmd::Ctx { call: call.clone(), paths: paths.clone(), origin: None },
+        (None, None, None) => hooks::IpcCmd::Show,
     };
     // `--reset-settings` nur, wenn keine Instanz mit diesem Datenordner läuft (sie würde die Datei wieder schreiben).
     if cli.reset_settings {
@@ -285,7 +350,8 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
     }
-    if matches!(acquire_instance_lock(), InstanceLock::Busy) {
+    let lock = acquire_instance_lock();
+    if matches!(lock, InstanceLock::Busy) {
         // Die andere Instanz startet gerade noch: ihren IPC-Server abwarten und an sie übergeben, statt Daten doppelt zu öffnen.
         for _ in 0..20 {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -295,26 +361,47 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // Vorgemerkte Komplett-Wiederherstellung (#471) vor allem anderen, was Daten liest (Fensterlage, Einstellungen,
+    // Aufräumen, Datenbank) – nur mit gehaltener Instanzsperre, damit keine andere Instanz dieses Datenordners läuft.
+    if matches!(lock, InstanceLock::Acquired) {
+        if let Some(r) = full_backup::apply_pending_restore(&dir) {
+            let _ = full_backup::RESTORED.set(r);
+        }
+        // #472: frischer Datenordner (noch nichts geladen oder geschrieben) ohne Profil → einmal nach Daten an anderen Orten
+        // fragen; danach diesen Ordner in der Brotkrume vermerken (übersteht eine Deinstallation).
+        let _ = takeover::ASK.set(paths::get().profile.is_none() && takeover::is_fresh(&dir));
+        takeover::note_start(&dir);
+    }
     // Started in the tray (autostart) or minimized: open the window without activating it, so it does not take the
     // keyboard focus from the program the user is working in (with `--tray` it goes to the tray after the first frame).
     let quiet_start = cli.tray || started_minimized();
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_active(!quiet_start)
-            .with_title("Paneldeck")
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([640.0, 400.0])
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_icon(app_icon()),
-        ..Default::default()
-    };
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_active(!quiet_start)
+        .with_title("Paneldeck")
+        .with_inner_size([1320.0, 820.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_transparent(true)
+        .with_decorations(false)
+        .with_icon(app_icon());
+    // Lage und Größe des Hauptfensters vom letzten Lauf (#452), an die angeschlossenen Monitore angepasst.
+    if let Some((pos, size, maximized)) = app::startup_window(&dir) {
+        viewport = viewport.with_inner_size(size);
+        if let Some(p) = pos {
+            viewport = viewport.with_position(p);
+        }
+        if maximized {
+            viewport = viewport.with_maximized(true);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Linux (#149): Hub als Subreaper – losgelöste Nachfahren der Sitzungen bleiben im Baum des Hubs
     // (Aufrufer-Zuordnung, `platform::unix_proc`). Nur im Hub, nicht in Brücke/Weiterleitungen (die enden oben).
     #[cfg(target_os = "linux")]
     platform::unix_proc::become_subreaper();
     // macOS (#415): PATH of the login shell for programs Paneldeck looks up or starts (Finder/Dock give launchd's PATH).
     login_env::warm_up();
+    // Windows: Strg+C in den Shells auch dann, wenn der Hub von einem Prozess gestartet wurde, der es ignoriert (vererbt).
+    platform::conpty::allow_ctrl_c_in_children();
     eframe::run_native(
         "Paneldeck",
         options,

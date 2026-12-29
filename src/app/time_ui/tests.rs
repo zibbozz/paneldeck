@@ -181,6 +181,78 @@ fn new_buttons_create_entries_and_show_their_details() {
     });
 }
 
+/// #412: „pst“ in die Zonensuche tippen → Abschnitt „Kürzel“ mit beiden Bedeutungen (US-Pazifik vor den Philippinen) →
+/// „▸ weitere Städte“ → Klick auf US-Pazifik → gespeichert; das Kürzel steht in Liste, Details (digital und analog), Infozeile
+/// und als Erklärung darunter, der Listenfilter findet es, und der Schalter in den Optionen blendet es aus.
+#[test]
+fn typing_an_abbreviation_offers_its_meanings_and_the_clock_shows_it() {
+    use crate::time::tzabbr;
+    both(|h| {
+        let lang = h.lang;
+        // fester Wintertag: Los Angeles zeigt PST
+        h.now_ms = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 1, 15, 12, 0, 0).unwrap().timestamp_millis();
+        let mut c = WorldClock::new("", "UTC");
+        store::save_clock(h.conn(), &mut c).unwrap();
+        h.ui.ensure_loaded(Some(&h.db.conn));
+        h.ui.sel_clock = Some(c.id);
+        h.sub(Sub::Clocks);
+        // ins Suchfeld klicken und tippen
+        h.click(lang.t("Zone oder Kürzel suchen, z. B. Tokyo, PST", "Search a zone or abbreviation, e.g. Tokyo, PST"));
+        h.frame(vec![Event::Text("pst".into())]);
+        h.frames(2);
+        assert_eq!(h.ui.zone_query, "pst", "getippt");
+        assert!(h.texts().iter().any(|t| t == lang.t("Kürzel", "Abbreviations")), "{:?}", h.texts());
+        let us = lang.t("PST – US-Pazifik (Los Angeles, UTC−8)", "PST – US Pacific (Los Angeles, UTC−8)");
+        let ph = lang.t("PST – Philippinen (Manila, UTC+8)", "PST – Philippines (Manila, UTC+8)");
+        let (a, b) = (h.text_pos(us).unwrap_or_else(|| panic!("{:?}", h.texts())), h.text_pos(ph).unwrap());
+        assert!(a.y < b.y, "US-Pazifik vor den Philippinen");
+        assert!(h.has("PST8PDT"), "Namenstreffer darunter wie bisher");
+        // weitere Städte der Bedeutung aufklappen
+        let n = tzabbr::index_for(h.now_ms).search("pst")[0].meaning.zones.len() - 1;
+        h.click(&format!("▸ {} ({n})", lang.t("weitere Städte", "more cities")));
+        assert!(h.has("America/Vancouver") && h.has(&format!("▾ {}", lang.t("weniger Städte", "fewer cities"))), "{:?}", h.texts());
+        // die Bedeutung übernehmen
+        h.click(us);
+        assert_eq!(h.ui.data.clocks[0].zone, "America/Los_Angeles");
+        assert_eq!(store::load(h.conn()).unwrap().clocks[0].zone, "America/Los_Angeles", "gespeichert (nur der IANA-Name)");
+        assert!(h.ui.zone_query.is_empty() && h.ui.zone_more.is_none(), "Suche geleert");
+        h.frames(2);
+        let count = |h: &H, t: &str| h.texts().iter().filter(|x| *x == t).count();
+        assert_eq!(count(h, "PST"), 2, "Liste und große Uhrzeit: {:?}", h.texts());
+        assert!(h.has(" · PST · UTC-08:00 · "), "Infozeile: {:?}", h.texts());
+        assert!(h.has(lang.t("US-Pazifik: PST (UTC−8) – im Sommer PDT (UTC−7)", "US Pacific: PST (UTC−8) – in summer PDT (UTC−7)")), "Erklärung als Text");
+        // analog: das Kürzel steht auf dem Zifferblatt
+        h.ui.data.clocks[0].analog = true;
+        h.frames(2);
+        assert_eq!(count(h, "PST"), 2, "Liste und Zifferblatt: {:?}", h.texts());
+        h.ui.data.clocks[0].analog = false;
+        // der Listenfilter findet das aktuelle Kürzel
+        // („Los Angeles“ steht außerdem als Überschrift und Platzhalter der Beschriftung in den Details)
+        h.ui.filter[4] = "pst".into();
+        h.frames(2);
+        let with = count(h, "Los Angeles");
+        h.ui.filter[4] = "cest".into();
+        h.frames(2);
+        assert_eq!(count(h, "Los Angeles") + 1, with, "„pst“ zeigt die Zeile, „cest“ nicht: {:?}", h.texts());
+        h.ui.filter[4].clear();
+        // Schalter in den Optionen: aus → kein Kürzel mehr
+        h.click(lang.t("Optionen …", "Options …"));
+        let label = lang.t("Zeitzonen-Kürzel in Weltuhren", "Time zone abbreviations in world clocks");
+        h.frames(1);
+        let p = h.text_pos(label).unwrap_or_else(|| panic!("{:?}", h.texts()));
+        let at = Pos2::new(h.text_rect(label).unwrap().left() - 26.0, p.y);
+        let btn = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        h.frame(vec![Event::PointerMoved(at)]);
+        h.frame(vec![btn(true)]);
+        h.frame(vec![btn(false)]);
+        assert!(!h.settings.clock_abbreviations, "ausgeschaltet");
+        assert!(h.ui.take_out().contains(&Out::SettingsChanged));
+        h.frames(2);
+        assert_eq!(count(h, "PST"), 0, "{:?}", h.texts());
+        assert!(!h.has(" · PST · "));
+    });
+}
+
 /// Geburtstags-Datum über den Puffer: ungültige Eingaben werden nicht angepasst und nicht gespeichert.
 #[test]
 fn birthday_date_is_saved_only_when_valid_and_never_clamped() {

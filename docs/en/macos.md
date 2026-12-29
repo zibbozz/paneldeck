@@ -35,18 +35,10 @@ All switches are under *Settings → General → Desktop integration*.
 - **Start at login** (off by default): a LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (instances with `--profile`/`--data-dir` get their own file) that starts Paneldeck minimized at the next login. macOS shows "Background item added" and lists it under *System Settings → General → Login Items*. Turning the switch off removes the file (a file without Paneldeck's marker is never touched). It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first.
 - **Notifications** (on by default) are shown through `osascript`. Because the app is not signed they appear under the name **"Script Editor"**; allow (or turn off) them in *System Settings → Notifications → Script Editor*.
 - **File dialogs** (export, import, choose a folder) are the native ones of macOS.
-- **Finder: "Open in Paneldeck"** is not set up by Paneldeck in 2.5.0. You can add it yourself as a Quick Action in two minutes:
-  1. Open *Automator* → *New Document* → **Quick Action**.
-  2. At the top: *Workflow receives current* **folders** in **Finder**.
-  3. Add the action **Run Shell Script**, *Pass input:* **as arguments**, and enter:
-     ```sh
-     for f in "$@"; do /Applications/Paneldeck.app/Contents/MacOS/paneldeck --open "$f"; done
-     ```
-     (with `--claude --open` instead for "Start with Claude").
-  4. Save it as "Open in Paneldeck". It appears on right-click → *Quick Actions* (or *Services*) on a folder. A running Paneldeck opens the folder as a new session.
+- **Finder: context menu** *(since 3.11.0, experimental until tested on a Mac)*: the switches of *Settings → General → Context menu* ([entries](windows-integration.md#explorer-context-menu)) write one **Quick Action** per entry into `~/Library/Services` (named "Paneldeck – …"; right-click → *Quick Actions* or *Services*). Differences: Finder shows no group – every entry stands on its own with the prefix "Paneldeck –"; the file types are set per Quick Action (folders, PDFs, images or all files), the number of files is checked by Paneldeck after the click. A Quick Action without Paneldeck's marker is never overwritten or removed. It cannot be turned on while Paneldeck runs from the disk image or a translocated location – move the app to *Applications* first. A Quick Action you created by hand before 3.11.0 (Automator, "Run Shell Script" with `--open`) is taken over on the first start if it starts this Paneldeck.
 
 ## Keyboard
-Paneldeck uses the Mac keys (since 3.5.0): every app shortcut takes **Cmd** where Windows and Linux take Ctrl, and menus, tooltips and *Settings → Shortcuts* show them with the Mac symbols (`⇧⌘T`).
+Paneldeck uses the Mac keys (since 4.1.0): every app shortcut takes **Cmd** where Windows and Linux take Ctrl, and menus, tooltips and *Settings → Shortcuts* show them with the Mac symbols (`⇧⌘T`).
 - **Ctrl stays Ctrl** where it is the same key on a Mac: Ctrl+Tab / Ctrl+Shift+Tab (next/previous session or tab), Ctrl+Space (completion) and, in the terminal, everything for the program (Ctrl+C interrupts, Ctrl+R, Ctrl+A …).
 - **Terminal:** Cmd never reaches the program. ⌘C copies the selection (without a selection it does nothing), ⌘V pastes, ⌘-click opens links and paths. **Option types characters** (Option+L = `@`, Option+7 = `|` on German keyboards) – it is not Meta.
 - **Editor:** ⌘S, ⌘Z/⇧⌘Z, ⌘F, ⌘A … as in every Mac app; ⌘←/→ line start/end, ⌘↑/↓ start/end of the file, ⌥←/→ and ⌥⌫ by word, Ctrl+A/E line start/end. **Replace is ⌥⌘F** (⌘H hides the app).
@@ -76,7 +68,7 @@ The chain rules protect against steered agents (prompt injection), not against h
 - **Experimental**, not signed, not notarized.
 - Window: Paneldeck draws its own title bar with the window buttons on the right (as on Windows), not the macOS "traffic lights".
 - Keyboard: Option cannot be switched to Meta yet; ⌘V pastes text only (no images from the clipboard into the terminal).
-- Finder integration only by hand (see above).
+- Finder Quick Actions are untested on a real Mac (see above).
 - Clicking a path in the terminal never starts a program: apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, installers (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, shell scripts and every file with the execute bit are only shown in Finder.
 - Notifications appear as "Script Editor".
 - Since macOS 27 the system hides the environment of Apple's own programs (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) from other processes. A process of such a program that **detaches** from a session (its parent becomes `launchd`) can no longer be recognised by Paneldeck's session mark, so it is missing from "still running" and *End all*. Programs still attached to the session are found through the process tree as before; the agent interface stays as strict as before (the mark can only restrict).

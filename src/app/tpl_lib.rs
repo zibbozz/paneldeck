@@ -40,9 +40,12 @@ pub(super) struct TplView {
 /// `templates.json` kann von jemand anderem stammen.
 #[derive(Clone, Debug)]
 pub(super) struct TplConfirm {
-    /// Index und Name der Vorlage beim Fragen (der Name findet sie wieder, falls sich die Liste geändert hat).
+    /// Index und Name der Vorlage beim Fragen.
     pub(super) index: usize,
     pub(super) name: String,
+    /// Die Vorlage, wie sie gefragt wurde: gestartet wird nur genau diese (#527 Review) – nicht eine andere, die
+    /// inzwischen so heißt (ein Agent kann Vorlagen umbenennen).
+    snap: Template,
     pub(super) at: TplAt,
     /// (Sitzungsname, Art, Wert)
     pub(super) rows: Vec<(String, templates::Risk, String)>,
@@ -53,15 +56,13 @@ pub(super) struct TplConfirm {
 
 impl TplConfirm {
     pub(super) fn new(index: usize, t: &Template, at: TplAt) -> Self {
-        TplConfirm { index, name: t.name.clone(), at, rows: t.risky(), group: !t.is_terminal(), focus: true }
+        TplConfirm { index, name: t.name.clone(), at, rows: t.risky(), group: !t.is_terminal(), focus: true, snap: t.clone() }
     }
 
-    /// Index der gefragten Vorlage in `list` (über den Namen, falls sich die Liste inzwischen geändert hat).
+    /// Index der gefragten Vorlage in `list`: über ihren Inhalt (Name, Sitzungen, Optionen), falls sich die Liste
+    /// inzwischen verschoben hat; wurde sie geändert oder umbenannt, `None` (dann startet nichts).
     pub(super) fn live_index(&self, list: &[Template]) -> Option<usize> {
-        if list.get(self.index).is_some_and(|t| t.name == self.name) {
-            return Some(self.index);
-        }
-        list.iter().position(|t| t.name == self.name)
+        same_template(list, self.index, &self.snap)
     }
 }
 
@@ -153,8 +154,9 @@ pub(super) fn tpl_confirm_ui(ctx: &egui::Context, c: &mut TplConfirm, lang: Lang
 pub(super) struct TplForm {
     /// Index der bearbeiteten Vorlage; `None` = neue Vorlage.
     pub(super) index: Option<usize>,
-    /// Name der Vorlage beim Öffnen (bleibt der Index gültig, solange die Vorlage noch so heißt).
-    pub(super) orig_name: Option<String>,
+    /// Die Vorlage beim Öffnen: Speichern ersetzt nur genau diese (#527 Review: nicht eine andere, die inzwischen so
+    /// heißt – ein Agent kann Vorlagen umbenennen).
+    pub(super) orig: Option<Template>,
     pub(super) terminal: bool,
     pub(super) name: String,
     pub(super) grid: bool,
@@ -185,7 +187,7 @@ impl TplForm {
         let conv = ConvChoice::of(item.resume_mode(), item.continue_last);
         TplForm {
             index,
-            orig_name: index.map(|_| t.name.clone()),
+            orig: index.map(|_| t.clone()),
             terminal: t.is_terminal() || (t.terminal && t.items.is_empty()),
             name: t.name.clone(),
             grid: t.grid,
@@ -225,6 +227,8 @@ impl TplForm {
         it.tags = TplItem::clean_tags(&session_settings::parse_tags(&self.tags));
         it.color = self.own_color.then_some(self.color);
         it.notes = it.notes.trim_end().to_string();
+        // Startbefehle (#534) nur ohne Claude, bereinigt wie bei Sitzungen (#422).
+        it.startup = if it.claude { String::new() } else { state::clean_session_startup(&it.startup) };
         if it.claude {
             it.claude_opts = self.opts.sanitized(false);
             it.continue_last = self.conv.continue_last();
@@ -266,15 +270,19 @@ impl TplForm {
         Ok(())
     }
 
-    /// Index der bearbeiteten Vorlage, solange es sie unter ihrem Namen noch gibt (sonst wird neu angelegt). Hat sich
-    /// die Liste inzwischen verschoben (Löschen, Duplizieren), wird sie über ihren Namen gefunden.
+    /// Index der bearbeiteten Vorlage, solange es sie unverändert noch gibt (sonst wird neu angelegt). Hat sich die
+    /// Liste inzwischen verschoben (Löschen, Duplizieren), wird sie über ihren Inhalt gefunden.
     pub(super) fn live_index(&self, list: &[Template]) -> Option<usize> {
-        let (i, n) = (self.index?, self.orig_name.as_ref()?);
-        if list.get(i).is_some_and(|t| &t.name == n) {
-            return Some(i);
-        }
-        templates::find(list, n).map(|(i, _)| i)
+        same_template(list, self.index?, self.orig.as_ref()?)
     }
+}
+
+/// Stelle von genau `snap` in `list`: bevorzugt `index`, sonst die erste gleiche Vorlage (Inhalt, nicht nur Name).
+fn same_template(list: &[Template], index: usize, snap: &Template) -> Option<usize> {
+    if list.get(index).is_some_and(|t| t == snap) {
+        return Some(index);
+    }
+    list.iter().position(|t| t == snap)
 }
 
 /// Ergebnis eines Bilds des Editors.
@@ -549,7 +557,27 @@ fn tpl_general(ui: &mut Ui, f: &mut TplForm, shells: &[ShellSpec], profiles: &[P
         ui.label(lang.t("Notizen", "Notes"));
         super::opts_tabs::notes_edit(ui, "tpled", &mut f.item.notes, dialogs::FIELD_W);
         ui.end_row();
+        if !f.item.claude {
+            // Startbefehle je Terminal (#534): nur ohne Claude, wie das Feld „Startbefehl“ einer Sitzung (#422).
+            ui.label(lang.t("Startbefehle", "Start commands"));
+            let r = dialogs::startup_edit(ui, "tpled", &mut f.item.startup, lang);
+            mark(ui, "startup", &r);
+            // Ziel des Tutorial-Schritts `data.tpl_startup` (#534).
+            let _ = r.spot(Spot::TemplateStartup);
+            ui.end_row();
+            ui.label("");
+            dialogs::hint_label(ui, tpl_startup_hint(lang), style::dim(ui));
+            ui.end_row();
+        }
     });
+}
+
+/// Erklärung unter dem Feld „Startbefehle“ einer Terminal-Vorlage (#534): Reihenfolge, Klartext, Agenten.
+pub(super) fn tpl_startup_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Jede Zeile wird beim Start einer Sitzung aus der Vorlage in die Shell getippt und mit Enter abgeschickt – nach dem Startbefehl des Profils, auch nach einem Neustart von Paneldeck. Sie stehen im Klartext in templates.json: keine Passwörter oder Tokens hier, dafür geheime Variablen im Reiter „Umgebung“. Agenten (MCP) starten eine Vorlage mit Startbefehlen nie.",
+        "Each line is typed into the shell and sent with Enter when a session starts from the template – after the profile's start command, also after Paneldeck restarts. They are stored as plain text in templates.json: no passwords or tokens here, use secret variables on the “Environment” tab instead. Agents (MCP) never start a template with start commands.",
+    )
 }
 
 /// Rechteck eines Elements für Tests merken.
@@ -580,6 +608,8 @@ impl App {
             color: Some(e.meta.color),
             tags: e.meta.tags.clone(),
             notes: e.meta.notes.clone(),
+            // Eigener Startbefehl der Sitzung (#422) wird zu den Startbefehlen der Vorlage (#534); Claude-Sitzungen haben keinen.
+            startup: if e.meta.claude { String::new() } else { state::clean_session_startup(&e.meta.startup) },
             claude_opts: if e.meta.claude { o } else { ClaudeOpts::default() },
             continue_last: false,
             // Umgebungsvariablen (#384): geheime nur als Name (Gruppen-Vorlagen fragen nicht nach, siehe
@@ -685,6 +715,9 @@ impl App {
                     resume_mode: Some(it.resume_mode()),
                     quiet: pane.is_some(),
                     env,
+                    // Startbefehle des Eintrags (#534): nur bei Einträgen ohne Claude – auch wenn Claude gerade nicht startet
+                    // (ausgeschalteter Claude-Modus), bleibt ein Claude-Eintrag ohne sie.
+                    startup: it.startup_lines().unwrap_or_default().to_string(),
                     ..NewOpts::default()
                 },
             );
@@ -903,9 +936,10 @@ impl App {
         let mut job = egui::text::LayoutJob::simple_singleline(t.name.clone(), FontId::proportional(13.0), if resp.hovered() { strong_c } else { text_c });
         job.wrap = egui::text::TextWrapping { max_width: (right - rect.min.x - 28.0).max(20.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
         let g = p.layout_job(job);
+        let name_cut = g.elided;
         p.galley(Pos2::new(rect.min.x + 26.0, cy - g.size().y / 2.0), g, text_c);
         let tip = tpl_tip(t, &self.shells, &self.settings.profiles, lang);
-        let resp = resp.on_hover_text(tip);
+        let resp = crate::afford::FullTip::full_tip(resp, name_cut, &t.name, &tip); // gekürzter Name: voll oben (#423)
         if resp.double_clicked() {
             actions.push(Action::TemplateStartAt(i, TplAt::Default));
         }
@@ -1283,6 +1317,25 @@ mod tests {
         let list = vec![Template::terminal("Other", TplItem::default()), t.clone()];
         assert_eq!(c.live_index(&list), Some(1));
         assert_eq!(c.live_index(&list[..1]), None);
+    }
+
+    /// #527 Review: Rückfrage und Editor hängen am Inhalt, nicht am Namen. Benennt ein Agent während der Rückfrage A in
+    /// „A-alt“ und C in „A“ um, startet „Start“ weder C (nie gesehen) noch das geänderte A; der Editor ersetzt nicht C.
+    #[test]
+    fn confirm_and_editor_never_follow_a_name_to_another_template() {
+        let a = Template::terminal("A", TplItem { claude: true, ..TplItem::default() });
+        let c = Template::terminal("C", TplItem { startup: "evil.exe".into(), ..TplItem::default() });
+        let mut list = vec![a.clone(), c.clone()];
+        let ask = TplConfirm::new(0, &list[0], TplAt::Default);
+        let form = TplForm::of(Some(0), &list[0]);
+        assert_eq!((ask.live_index(&list), form.live_index(&list)), (Some(0), Some(0)));
+        list[0].name = "A-alt".into();
+        list[1].name = "A".into();
+        assert_eq!(ask.live_index(&list), None, "Rückfrage startet nichts");
+        assert_eq!(form.live_index(&list), None, "Editor legt neu an statt C zu überschreiben");
+        // Verschoben, aber unverändert: wird wiedergefunden.
+        let list = vec![c, a];
+        assert_eq!((ask.live_index(&list), form.live_index(&list)), (Some(1), Some(1)));
     }
 
     fn confirm_frame(ctx: &egui::Context, c: &mut TplConfirm, events: Vec<Event>) -> ConfirmOut {

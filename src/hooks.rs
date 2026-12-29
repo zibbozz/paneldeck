@@ -344,8 +344,9 @@ const OPEN_MAX_AGE: Duration = Duration::from_secs(600);
 
 /// Zeichen, die Text anders aussehen lassen können, als er ist (#390): Format-Zeichen (Unicode-Kategorie Cf: Richtung,
 /// unsichtbare Trenner, weiche Trennung …), Zeilen-/Absatztrenner (Zl, Zp), Hangul-Füllzeichen, Varianten-Selektoren,
-/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen.
-fn deceptive(c: char) -> bool {
+/// Tag-Zeichen und die Zeichen für Interlinear-Anmerkungen. Auch Grundlage der einen Namensprüfung für Agenten
+/// (`commands::names::has_bad_char`, #527), die solche Zeichen ablehnt statt sie zu entschärfen.
+pub(crate) fn deceptive(c: char) -> bool {
     matches!(c as u32,
         0x00AD | 0x034F | 0x061C | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x0600..=0x0605 | 0x06DD | 0x115F | 0x1160
         | 0x17B4..=0x17B5 | 0x180B..=0x180F | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164
@@ -792,6 +793,9 @@ pub enum IpcCmd {
     /// `--edit <datei>` (#54): Datei im Editor-Reiter öffnen (schreibt in keine Sitzung, keine Agenten-Kette).
     /// `origin`: Absender (nur bei einem Linux-Pfad ermittelt, #392 – er wird nach dessen Sitzung aufgelöst).
     Edit { path: String, origin: Option<crate::platform::process::PeerChain> },
+    /// `--ctx <aktion> <pfade…>` (#525): Eintrag des Kontextmenüs. Der Hub sammelt Einzelaufrufe ([`crate::ctxmenu::Collector`]).
+    /// `origin` wie bei `Open` (eine neue Terminal-Sitzung erbt die Agenten-Kette des Absenders).
+    Ctx { call: crate::ctxmenu::Call, paths: Vec<String>, origin: Option<crate::platform::process::PeerChain> },
 }
 
 pub struct HookServer {
@@ -805,6 +809,8 @@ pub struct HookServer {
     pub cmd_rx: Receiver<IpcCmd>,
     /// Anfragen des MCP-Servers (Agenten-Schnittstelle); werden in der UI-Schleife beantwortet.
     pub mcp_rx: Receiver<McpJob>,
+    /// Meldungen von `--statusline` (#457): Hub-Sitzung, Schlüssel des Starts und Zahlen aus dem Statuszeilen-JSON von Claude Code.
+    pub status_rx: Receiver<crate::statusline::Report>,
 }
 
 /// Eine Anfrage des MCP-Servers an die UI-Schleife. Die Antwort geht über `reply` zurück an den wartenden
@@ -822,11 +828,70 @@ pub struct McpJob {
     pub peer: crate::platform::process::PeerChain,
     /// `PANELDECK_SESSION_KEY` der Brücke (nur für die Zuordnung über `caller` in WSL).
     pub caller_key: Option<String>,
+    /// Kennung des Aufrufs von der Brücke (#456; nur wenn sie `mcp::valid_request_id` besteht), fürs Aufrufprotokoll.
+    pub request_id: Option<String>,
+    /// Startzeit des Absenders (`peer.chain[0]`, der Brücken-Prozess), auf dem Verbindungs-Thread ermittelt, solange er
+    /// verbunden ist (#460): Aus PID und Startzeit bildet der Hub den Besitzer-Schlüssel eines Agenten außerhalb von
+    /// Paneldeck – nie eine Angabe des Clients. `None`, wenn sie nicht zu ermitteln war.
+    pub bridge_born: Option<u64>,
+    /// Werkzeug-Profil der Brücke (`mcp --tools`, bereinigt; `None` = `full`, #460). Filtert nur `tools/list` der Brücke.
+    pub tools: Option<String>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
+    /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schließt die Verbindung bei `notifications/cancelled`):
+    /// vom Verbindungs-Thread gesetzt; die UI-Schleife verwirft dann den wartenden Aufruf (`McpState::pending`).
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Abbruch eines laufenden Werkzeugaufrufs der Brücke (#460, Detail 16): `notifications/cancelled` des Clients schließt die
+/// Verbindung zum Hub; der Hub merkt es an seinem nächsten Lebenszeichen (siehe [`handle_mcp`]), gibt den Platz frei und
+/// verwirft den wartenden Aufruf.
+#[derive(Default)]
+pub struct CallCtl {
+    cancelled: std::sync::atomic::AtomicBool,
+    stream: std::sync::Mutex<Option<TcpStream>>,
+}
+
+impl CallCtl {
+    /// Abbrechen: Verbindung zum Hub sofort schließen (ein wartendes Lesen kehrt zurück).
+    pub fn cancel(&self) {
+        self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(s) = self.stream.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Verbindung merken (zum Schließen bei [`CallCtl::cancel`]); `false`, wenn schon abgebrochen.
+    fn attach(&self, s: &TcpStream) -> bool {
+        if let Ok(c) = s.try_clone() {
+            *self.stream.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        }
+        if self.is_cancelled() {
+            self.detach();
+            return false;
+        }
+        true
+    }
+
+    fn detach(&self) {
+        self.stream.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
+/// Antwort des Hubs mit seiner Start-Kennung (#460, Detail 8): `None`, wenn kein Hub geantwortet hat.
+pub struct HubReply {
+    pub result: Result<Value, (String, String)>,
+    /// (`boot_id`, `boot_time`) des antwortenden Hubs.
+    pub boot: Option<(String, String)>,
 }
 
 impl HookServer {
     pub fn start(ctx: &egui::Context) -> Option<HookServer> {
+        // Start-Kennung des Hubs (#460, `boot_id`/`boot_time`) jetzt festlegen, nicht erst beim ersten Aufruf.
+        let _ = crate::mcp::hub_boot();
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
         let port = listener.local_addr().ok()?.port();
         let token = random_hex();
@@ -834,6 +899,7 @@ impl HookServer {
         let (tx, rx) = channel();
         let (cmd_tx, cmd_rx) = channel();
         let (mcp_tx, mcp_rx) = channel::<McpJob>();
+        let (status_tx, status_rx) = channel::<crate::statusline::Report>();
         let (tok, ipc_tok) = (token.clone(), ipc_token.clone());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -845,21 +911,31 @@ impl HookServer {
                     ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     continue;
                 }
-                let (tx, cmd_tx, mcp_tx, tok, ipc_tok, ctx) = (tx.clone(), cmd_tx.clone(), mcp_tx.clone(), tok.clone(), ipc_tok.clone(), ctx.clone());
+                let (tx, cmd_tx, mcp_tx, status_tx, tok, ipc_tok, ctx) = (tx.clone(), cmd_tx.clone(), mcp_tx.clone(), status_tx.clone(), tok.clone(), ipc_tok.clone(), ctx.clone());
                 std::thread::spawn(move || {
-                    handle_connection(s, &tok, &ipc_tok, &tx, &cmd_tx, &mcp_tx, &ctx);
+                    handle_connection(s, &tok, &ipc_tok, &tx, &cmd_tx, &mcp_tx, &status_tx, &ctx);
                     ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
         });
-        Some(HookServer { port, token, ipc_token, rx, cmd_rx, mcp_rx })
+        Some(HookServer { port, token, ipc_token, rx, cmd_rx, mcp_rx, status_rx })
     }
 }
 
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_CONN: usize = 32;
 
-fn handle_connection(mut s: TcpStream, token: &str, ipc_token: &str, tx: &std::sync::mpsc::Sender<HookMsg>, cmd_tx: &std::sync::mpsc::Sender<IpcCmd>, mcp_tx: &std::sync::mpsc::Sender<McpJob>, ctx: &egui::Context) {
+#[allow(clippy::too_many_arguments)]
+fn handle_connection(
+    mut s: TcpStream,
+    token: &str,
+    ipc_token: &str,
+    tx: &std::sync::mpsc::Sender<HookMsg>,
+    cmd_tx: &std::sync::mpsc::Sender<IpcCmd>,
+    mcp_tx: &std::sync::mpsc::Sender<McpJob>,
+    status_tx: &std::sync::mpsc::Sender<crate::statusline::Report>,
+    ctx: &egui::Context,
+) {
     // Ein Werkzeugaufruf darf bis zu 64 Felder mit je 20 000 Zeichen tragen (bis zu 4 Byte je Zeichen); größere Anfragen sind zu groß.
     const MAX: usize = 512 * 1024;
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -901,22 +977,18 @@ fn handle_connection(mut s: TcpStream, token: &str, ipc_token: &str, tx: &std::s
             }
         }
     }
-    if let Some(mut cmd) = parse_cmd(&buf, ipc_token) {
-        if let IpcCmd::Edit { path, origin } = &mut cmd {
-            // Linux-Pfad (`paneldeck --edit /home/u/x` aus WSL): Absender bestimmen, um die Distribution zu kennen.
-            if crate::wsl::looks_linux(path.trim()) {
-                *origin = peer_chain(&s);
-            }
+    // Statuszeile von Claude Code (#457): Zahlen für die Seitenleiste, nie ein Hook-Ereignis.
+    if buf.contains("\"statusline\"") {
+        if let Some(m) = crate::statusline::parse_message(&buf, token) {
+            let _ = status_tx.send(m);
+            ctx.request_repaint();
+            return;
         }
-        if let IpcCmd::Open { origin, .. } = &mut cmd {
-            // Absender sofort bestimmen; ist er nicht zu ermitteln (schon beendet …), wird nichts geöffnet (#152).
-            match peer_chain(&s) {
-                Some(p) => *origin = Some(p),
-                None => {
-                    let _ = s.write_all(b"refused");
-                    return;
-                }
-            }
+    }
+    if let Some(mut cmd) = parse_cmd(&buf, ipc_token) {
+        if !attach_origin(&mut cmd, || peer_chain(&s)) {
+            let _ = s.write_all(b"refused");
+            return;
         }
         let _ = cmd_tx.send(cmd);
         let _ = s.write_all(b"ok");
@@ -924,6 +996,30 @@ fn handle_connection(mut s: TcpStream, token: &str, ipc_token: &str, tx: &std::s
     } else if let Some(msg) = parse_message(&buf, token) {
         let _ = tx.send(msg);
         ctx.request_repaint();
+    }
+}
+
+/// Absender eines Befehls eintragen (`peer` = Prozessbaum am anderen Ende der Verbindung). `false` = abweisen.
+/// * `Open` und `Ctx`: Absender sofort bestimmen; ist er nicht zu ermitteln (schon beendet …), wird nichts geöffnet
+///   (#152; für `--ctx` seit Security-Review 3.11.0, M1 – sonst entstünde über das Kontextmenü eine Sitzung ohne die
+///   Agenten-Kette des Absenders).
+/// * `Edit`: nur bei einem Linux-Pfad (`paneldeck --edit /home/u/x` aus WSL), um die Distribution zu kennen; nie abgewiesen.
+fn attach_origin(cmd: &mut IpcCmd, peer: impl FnOnce() -> Option<crate::platform::process::PeerChain>) -> bool {
+    match cmd {
+        IpcCmd::Open { origin, .. } | IpcCmd::Ctx { origin, .. } => match peer() {
+            Some(p) => {
+                *origin = Some(p);
+                true
+            }
+            None => false,
+        },
+        IpcCmd::Edit { path, origin } => {
+            if crate::wsl::looks_linux(path.trim()) {
+                *origin = peer();
+            }
+            true
+        }
+        IpcCmd::Show => true,
     }
 }
 
@@ -941,6 +1037,11 @@ fn parse_cmd(raw: &str, token: &str) -> Option<IpcCmd> {
         "show" => Some(IpcCmd::Show),
         "open" => Some(IpcCmd::Open { path: v.get("path")?.as_str()?.to_string(), claude: v.get("claude").and_then(|c| c.as_bool()).unwrap_or(false), origin: None }),
         "edit" => Some(IpcCmd::Edit { path: v.get("path")?.as_str()?.to_string(), origin: None }),
+        "ctx" => {
+            let call = crate::ctxmenu::Call::parse(v.get("action")?.as_str()?)?;
+            let paths: Vec<String> = v.get("paths")?.as_array()?.iter().filter_map(|p| p.as_str().map(str::to_string)).take(1000).collect();
+            (!paths.is_empty()).then_some(IpcCmd::Ctx { call, paths, origin: None })
+        }
         _ => None,
     }
 }
@@ -962,6 +1063,7 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
         IpcCmd::Show => json!({"token": token, "cmd": "show"}),
         IpcCmd::Open { path, claude, .. } => json!({"token": token, "cmd": "open", "path": path, "claude": claude}),
         IpcCmd::Edit { path, .. } => json!({"token": token, "cmd": "edit", "path": path}),
+        IpcCmd::Ctx { call, paths, .. } => json!({"token": token, "cmd": "ctx", "action": call.spec(), "paths": paths}),
     };
     if stream.write_all(body.to_string().as_bytes()).is_err() {
         return false;
@@ -974,7 +1076,26 @@ pub fn forward_to_running(dir: &Path, cmd: &IpcCmd) -> bool {
 }
 
 fn mcp_err(code: &str, message: &str) -> Value {
-    json!({"ok": false, "error": {"code": code, "message": message}})
+    // Grund (#460) als eigenes Feld, die Meldung ohne Markierung (ältere Brücken zeigen sie so unverändert an).
+    let (reason, message) = crate::mcp::errors::split(message);
+    let mut e = json!({"code": code, "message": message});
+    if let Some(r) = reason {
+        e["reason"] = json!(r);
+    }
+    json!({"ok": false, "error": e})
+}
+
+/// Fehler mit Grund (#460, `mcp::errors`).
+fn mcp_err_r(code: &str, reason: &str, message: &str) -> Value {
+    let (code, message) = crate::mcp::errors::er(code, reason, message);
+    mcp_err(&code, &message)
+}
+
+/// Antwort mit der Start-Kennung dieses Hubs (#460, Detail 8: `boot_id`, `boot_time`).
+fn with_boot(mut v: Value) -> Value {
+    let b = crate::mcp::hub_boot();
+    v["boot"] = json!({"id": b.id, "time": b.time});
+    v
 }
 
 /// Eine MCP-Anfrage entgegennehmen: Token und Stufe prüfen, an die UI weiterreichen, Antwort zurückschreiben.
@@ -983,67 +1104,124 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     use crate::mcp;
     // Absender sofort auf diesem Thread bestimmen (vor jeder Wartezeit), solange seine Verbindung besteht (#152).
     let peer = peer_chain(s);
-    let mut reply = |r: Value| {
-        let _ = s.write_all(r.to_string().as_bytes());
-    };
     if v.get("token").and_then(|t| t.as_str()) != Some(ipc_token) {
-        return reply(mcp_err("unauthorized", crate::state::t("Ungültiger Token", "Invalid token")));
+        // Ohne gültigen Token keine Start-Kennung (verrät nichts über den Hub).
+        let _ = s.write_all(mcp_err("unauthorized", crate::state::t("Ungültiger Token", "Invalid token")).to_string().as_bytes());
+        return;
     }
+    let reply = |s: &mut TcpStream, r: Value| {
+        let _ = s.write_all(with_boot(r).to_string().as_bytes());
+    };
     let Some(tool) = v.get("tool").and_then(|t| t.as_str()) else {
-        return reply(mcp_err("bad_args", crate::state::t("tool fehlt", "tool is missing")));
+        return reply(s, mcp_err_r("bad_args", "missing_tool", crate::state::t("tool fehlt", "tool is missing")));
     };
     let level = mcp::current_level();
     let expert = mcp::expert_mode();
     if tool == "_level" {
         // Ohne Aufrufer: die höchste erreichbare Stufe (#386); geprüft wird je Aufruf in der UI-Schleife.
-        return reply(json!({"ok": true, "result": {"level": mcp::reach_level().as_u8(), "expert": expert}}));
+        return reply(s, json!({"ok": true, "result": {"level": mcp::reach_level().as_u8(), "expert": expert}}));
     }
     // Stufe und Modus (einfache Todo-Liste / Tickets) prüft der Hub selbst; die UI-Schleife prüft nach dem Warten noch einmal.
     if let Err((code, message)) = mcp::check_access(tool, level, expert) {
-        return reply(mcp_err(&code, &message));
+        return reply(s, mcp_err(&code, &message));
+    }
+    let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
+    // `arguments` kein Objekt (#460, Detail 15): Werkzeugfehler statt JSON-RPC-Fehler – nach Stufe und Werkzeugname, damit
+    // bei „Aus“ weiter `mcp_disabled` kommt.
+    if !args.is_object() {
+        return reply(s, mcp_err_r("bad_args", "arguments_not_object", crate::state::t("arguments muss ein JSON-Objekt sein", "arguments must be a JSON object")));
     }
     if mcp::ACTIVE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= mcp::MAX_ACTIVE {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err("busy", crate::state::t("Zu viele gleichzeitige Anfragen", "Too many concurrent requests")));
+        return reply(s, mcp_err_r("busy", "too_many_requests", crate::state::t("Zu viele gleichzeitige Anfragen", "Too many concurrent requests")));
     }
-    let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
     // Werkzeuge mit lesender und schreibender Form (`format_file`, #381): Stufe nach den Argumenten.
     if let Err((code, message)) = mcp::check_call_level(tool, &args, level) {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err(&code, &message));
+        return reply(s, mcp_err(&code, &message));
     }
     // Wartezeit: bei Werkzeugen mit eigener Frist deren Wert (+ Reserve), sonst kurz.
-    let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
+    // Ohne Angabe die Standard-Frist des Werkzeugs (`mcp::default_wait_secs`, #460; `request_ownership` wartet 60 s auf den Nutzer).
+    let wait = args.get("timeout_secs").and_then(|t| t.as_u64()).or_else(|| mcp::default_wait_secs(tool)).map(|t| t.clamp(1, mcp::MAX_WAIT_SECS) + 10).unwrap_or(30);
     let caller = v.get("caller").and_then(|c| c.as_u64());
     let caller_key = v.get("caller_key").and_then(|c| c.as_str()).map(str::to_string);
+    let request_id = v.get("request_id").and_then(|c| c.as_str()).filter(|r| mcp::valid_request_id(r)).map(str::to_string);
+    // Werkzeug-Profil der Brücke (#460): nur gültige Angaben, sonst `full`. Keine Sicherheitsgrenze – der Hub nimmt jeden
+    // Aufruf an, den die Stufe erlaubt; das Profil dient nur `find_tool` (Grund `profile`) und `overview`.
+    let tools = v.get("tools").and_then(|c| c.as_str()).filter(|t| t.len() <= 4096).and_then(|t| mcp::profiles::ToolFilter::parse(t).ok()).filter(|f| !f.is_full()).map(|f| f.spec().to_string());
     // Nie die Angabe des Clients: der Prozessbaum am anderen Ende der Verbindung (#152). Nicht zu ermitteln → abweisen.
     let Some(peer) = peer else {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(mcp_err(
+        return reply(s, mcp_err_r(
             "forbidden",
+            "unidentified_caller",
             crate::state::t(
                 "Paneldeck kann den aufrufenden Prozess nicht bestimmen (schon beendet oder Verbindung weg) – die Anfrage wird abgewiesen.",
                 "Paneldeck cannot identify the calling process (it has exited or its connection is gone) – the request is refused.",
             ),
         ));
     };
+    // Startzeit des Brücken-Prozesses (#460), solange seine Verbindung besteht: mit der PID der Besitzer-Schlüssel.
+    let bridge_born = peer.chain.first().and_then(|pid| crate::platform::process::process_born(*pid));
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
-    let out = if mcp_tx.send(McpJob { tool: tool.to_string(), args, caller, peer, caller_key, reply: rtx }).is_err() {
-        mcp_err("internal", crate::state::t("Hub nicht bereit", "Hub not ready"))
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, bridge_born, tools, reply: rtx, cancel: cancel.clone() };
+    let out = if mcp_tx.send(job).is_err() {
+        mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready"))
     } else {
         ctx.request_repaint();
-        match rrx.recv_timeout(Duration::from_secs(wait)) {
-            Ok(Ok(result)) => json!({"ok": true, "result": result}),
-            Ok(Err((code, message))) => mcp_err(&code, &message),
-            Err(_) => mcp_err("timeout", crate::state::t("Der Hub hat nicht rechtzeitig geantwortet (läuft die Oberfläche noch?)", "The hub did not answer in time (is the UI still running?)")),
+        // In Scheiben warten und je Scheibe ein Leerzeichen als Lebenszeichen schreiben (#460, Detail 16): Hat die Brücke
+        // die Verbindung geschlossen (`notifications/cancelled`), scheitert das Schreiben – dann den Aufruf verwerfen und
+        // den Platz sofort freigeben. Leerzeichen vor dem JSON stören keinen Leser (`serde_json` überspringt sie).
+        let deadline = std::time::Instant::now() + Duration::from_secs(wait);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            match rrx.recv_timeout(left.min(HEARTBEAT)) {
+                Ok(Ok(result)) => break json!({"ok": true, "result": result}),
+                Ok(Err((code, message))) => break mcp_err(&code, &message),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if left <= HEARTBEAT => {
+                    break mcp_err_r("timeout", "hub_timeout", crate::state::t("Der Hub hat nicht rechtzeitig geantwortet (läuft die Oberfläche noch?)", "The hub did not answer in time (is the UI still running?)"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if s.write_all(b" ").and_then(|_| s.flush()).is_err() {
+                        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                        ctx.request_repaint();
+                        mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
         }
     };
     mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    reply(out);
+    reply(s, out);
 }
 
+/// Abstand der Lebenszeichen, während der Hub auf die UI-Schleife wartet (#460, Detail 16).
+const HEARTBEAT: Duration = Duration::from_secs(1);
+
 /// Werkzeugaufruf an die laufende Instanz (Brücke → Hub). Fehler als `(Code, Text)`.
+#[cfg(test)]
 pub fn call_mcp(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>) -> Result<Value, (String, String)> {
+    call_mcp_with(dir, tool, args, caller, key, None)
+}
+
+/// Wie [`call_mcp`], mit der Kennung des Aufrufs (`request_id`, #456), die der Hub ins Aufrufprotokoll schreibt.
+#[cfg(test)]
+pub fn call_mcp_with(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>) -> Result<Value, (String, String)> {
+    call_mcp_hub(dir, tool, args, caller, key, request_id, None).result
+}
+
+/// Werkzeugaufruf an den Hub mit dessen Start-Kennung (#460) und optionalem Abbruch (`ctl`, Detail 16).
+pub fn call_mcp_hub(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>, ctl: Option<&CallCtl>) -> HubReply {
+    let mut boot = None;
+    let result = call_mcp_inner(dir, tool, args, caller, key, request_id, ctl, &mut boot);
+    HubReply { result, boot }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn call_mcp_inner(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: Option<&str>, request_id: Option<&str>, ctl: Option<&CallCtl>, boot: &mut Option<(String, String)>) -> Result<Value, (String, String)> {
     let down = || {
         let msg = format!(
             "{} {} {}",
@@ -1061,18 +1239,41 @@ pub fn call_mcp(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key: 
     let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str()) else { return Err(down()) };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|_| down())?;
+    let cancelled = || crate::mcp::errors::er("cancelled", "cancelled", crate::state::t("Vom Client abgebrochen", "Cancelled by the client"));
+    if let Some(c) = ctl {
+        if !c.attach(&stream) {
+            return Err(cancelled());
+        }
+    }
     // `caller_pid` wertet der Hub seit 2.3.0 nicht mehr aus (er ermittelt den Absender selbst); `caller_key` belegt `caller`.
-    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key});
+    // `tools`: Werkzeug-Profil der Brücke (`mcp --tools`, #460) – nur Auskunft für `find_tool`/`overview`, keine Grenze.
+    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id, "tools": crate::mcp::profiles::active_spec()});
     stream.write_all(body.to_string().as_bytes()).map_err(|_| down())?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(crate::mcp::MAX_WAIT_SECS + 30)));
     let mut reply = String::new();
-    stream.read_to_string(&mut reply).map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
+    let read = stream.read_to_string(&mut reply);
+    if let Some(c) = ctl {
+        c.detach();
+        if c.is_cancelled() {
+            return Err(cancelled());
+        }
+    }
+    read.map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
     let r: Value = serde_json::from_str(&reply).map_err(|_| ("io".to_string(), crate::state::t("Ungültige Antwort des Hubs", "Invalid reply from the hub").to_string()))?;
+    if let (Some(id), Some(time)) = (r["boot"]["id"].as_str(), r["boot"]["time"].as_str()) {
+        *boot = Some((id.to_string(), time.to_string()));
+    }
     if r["ok"].as_bool() == Some(true) {
         Ok(r["result"].clone())
     } else {
-        Err((r["error"]["code"].as_str().unwrap_or("error").to_string(), r["error"]["message"].as_str().unwrap_or("error").to_string()))
+        let message = r["error"]["message"].as_str().unwrap_or("error");
+        // Grund (#460) wieder als Markierung an die Meldung (`mcp::errors::tag`), wie bei Fehlern aus der Brücke selbst.
+        let message = match r["error"]["reason"].as_str() {
+            Some(reason) => crate::mcp::errors::tag(reason, message),
+            None => message.to_string(),
+        };
+        Err((r["error"]["code"].as_str().unwrap_or("error").to_string(), message))
     }
 }
 
@@ -1196,10 +1397,19 @@ pub fn write_session_settings(dir: &Path, exe: &Path) -> Option<PathBuf> {
 /// Wie `write_session_settings`, aber mit WSL-Pfad zur .exe (Aufruf über WSL-Interop). Eine Datei je Distribution
 /// (#392: der Einhängepunkt der Laufwerke kann sich unterscheiden), der Pfad in POSIX-Quoting (`'…'`). Die frühere
 /// gemeinsame Datei `claude-hooks-wsl.json` wird weiter aktuell gehalten, solange es sie gibt (noch laufende
-/// Claude-Sitzungen eines älteren Starts lesen sie).
-pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str) -> Option<PathBuf> {
+/// Claude-Sitzungen eines älteren Starts lesen sie); sie bekommt nie eine `statusLine`.
+/// `statusline` (Schalter *Nutzung in der Seitenleiste*, #572): zusätzlich `statusLine` (Befehl [`crate::statusline::command_wsl`], nur mit brauchbarem Linux-Pfad der .exe),
+/// weil Claude in WSL nicht die Windows-`settings.json` liest; `--settings` überdeckt die Statuszeile des Nutzers, der
+/// Befehl führt sie deshalb selbst weiter aus.
+pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str, statusline: bool) -> Option<PathBuf> {
     let path = dir.join(wsl_hooks_file(shell_id));
-    let v = json!({ "hooks": hooks_value(&wsl_hook_command(&crate::pathfmt::convert(shell_id, &exe.to_string_lossy()))) });
+    let wsl_exe = crate::pathfmt::convert(shell_id, &exe.to_string_lossy());
+    let mut v = json!({ "hooks": hooks_value(&wsl_hook_command(&wsl_exe)) });
+    // Ohne brauchbaren Linux-Pfad (z. B. Paneldeck auf einem UNC-Pfad, die Umrechnung fällt auf `//server/…` zurück) keine
+    // `statusLine`: Sonst verschwände auch die eigene Zeile des Nutzers; die Hooks bleiben unverändert.
+    if statusline && crate::statusline::wsl_exe_usable(&wsl_exe) {
+        v["statusLine"] = json!({"type": "command", "command": crate::statusline::command_wsl(&wsl_exe, &exe.to_string_lossy())});
+    }
     std::fs::write(&path, serde_json::to_string_pretty(&v).ok()?).ok()?;
     let legacy = dir.join("claude-hooks-wsl.json");
     if legacy.is_file() {
@@ -1207,6 +1417,30 @@ pub fn write_session_settings_wsl(dir: &Path, exe: &Path, shell_id: &str) -> Opt
         let _ = std::fs::write(&legacy, serde_json::to_string_pretty(&old).unwrap_or_default());
     }
     Some(path)
+}
+
+/// Schalter *Nutzung in der Seitenleiste* aus (#572): den `statusLine`-Eintrag sofort aus allen vorhandenen
+/// `claude-hooks-wsl-*.json` entfernen. Sicher gilt das ab dem nächsten Start einer Sitzung; ob Claude die `--settings`-Datei
+/// zur Laufzeit neu liest, ist nicht belegt. Einschalten wirkt erst, wenn die Datei beim Start neu geschrieben wird. Gibt die Zahl der geänderten Dateien zurück; Fehler werden übergangen.
+pub fn remove_wsl_statusline(dir: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !(name.starts_with("claude-hooks-wsl-") && name.ends_with(".json")) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+        let Ok(mut v) = serde_json::from_str::<Value>(crate::state::strip_bom(&text)) else { continue };
+        if v.as_object_mut().and_then(|o| o.remove("statusLine")).is_some() {
+            if let Ok(t) = serde_json::to_string_pretty(&v) {
+                if std::fs::write(e.path(), t).is_ok() {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
 }
 
 /// Hook-Befehl für WSL: der Linux-Pfad der .exe in POSIX-Quoting.
@@ -1284,6 +1518,12 @@ pub fn global_incomplete(path: &Path) -> bool {
     EVENTS.iter().any(|ev| !v["hooks"][ev].as_array().is_some_and(|a| a.iter().any(is_hub_entry)))
 }
 
+/// Nur lesend: Schaltet diese settings.json alle Hooks ab (`disableAllHooks`)? Dann meldet Claude nie eine Konversation.
+pub fn all_disabled(path: &Path) -> bool {
+    let Ok(s) = std::fs::read_to_string(path) else { return false };
+    serde_json::from_str::<Value>(crate::state::strip_bom(&s)).is_ok_and(|v| v["disableAllHooks"].as_bool() == Some(true))
+}
+
 /// `CLAUDE_CONFIG_DIR` aus den Umgebungsvariablen eines Profils (Zeilen `NAME=Wert`), falls gesetzt und nicht leer.
 pub fn profile_config_dir(profile_env: &str) -> Option<&str> {
     profile_env.lines().filter_map(|l| l.split_once('=')).filter(|(k, _)| k.trim().eq_ignore_ascii_case("CLAUDE_CONFIG_DIR")).map(|(_, v)| v.trim()).rfind(|v| !v.is_empty())
@@ -1340,7 +1580,8 @@ pub fn global_foreign_exe(path: &Path, exe: &Path) -> Option<String> {
     foreign
 }
 
-fn load_settings(path: &Path) -> Result<Value, String> {
+/// Claude-`settings.json` lesen (auch für die Statuszeile, #457): fehlende/leere Datei = `{}`, BOM erlaubt.
+pub(crate) fn load_settings(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
         Ok(s) if crate::state::strip_bom(&s).trim().is_empty() => Ok(json!({})),
         Ok(s) => serde_json::from_str(crate::state::strip_bom(&s)).map_err(|e| format!("{}: {e}", path.display())),
@@ -1350,21 +1591,57 @@ fn load_settings(path: &Path) -> Result<Value, String> {
     }
 }
 
-fn store_settings(path: &Path, v: &Value) -> Result<(), String> {
-    // Original genau einmal sichern (nicht bei jeder Installation überschreiben); schlägt das Backup fehl, wird abgebrochen.
-    if path.exists() {
-        let backup = path.with_extension("json.paneldeck-backup");
-        if !backup.exists() {
-            std::fs::copy(path, &backup).map_err(|e| format!("Backup fehlgeschlagen ({}): {e}", backup.display()))?;
+/// Ziel einer Verknüpfung (z. B. `settings.json` aus einem dotfiles-Repository): geschrieben wird die Zieldatei, die
+/// Verknüpfung bleibt erhalten. Höchstens 8 Stufen; keine Verknüpfung = der Pfad selbst.
+fn resolve_link(path: &Path) -> PathBuf {
+    let mut p = path.to_path_buf();
+    for _ in 0..8 {
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => match std::fs::read_link(&p) {
+                Ok(t) if t.is_absolute() => p = t,
+                Ok(t) => p = p.parent().map(|d| d.join(&t)).unwrap_or(t),
+                Err(_) => break,
+            },
+            _ => break,
         }
     }
-    if let Some(p) = path.parent() {
+    p
+}
+
+/// Einmalige Sicherung des Originals einer Claude-`settings.json` (neben der Zieldatei einer Verknüpfung).
+pub(crate) fn settings_backup_path(path: &Path) -> PathBuf {
+    resolve_link(path).with_extension("json.paneldeck-backup")
+}
+
+/// Claude-`settings.json` schreiben (Hooks und Statuszeile, #457): Original genau einmal sichern (nicht bei jeder
+/// Installation überschreiben; schlägt das fehl, wird abgebrochen), dann atomar über eine temporäre Datei daneben. Eine
+/// Verknüpfung wird aufgelöst und ihr Ziel geschrieben; die temporäre Datei bleibt bei einem Fehler nicht liegen. Die
+/// Reihenfolge der Schlüssel folgt `serde_json` (alphabetisch, ohne `preserve_order`).
+pub(crate) fn store_settings(path: &Path, v: &Value) -> Result<(), String> {
+    let target = resolve_link(path);
+    if target.exists() {
+        let backup = target.with_extension("json.paneldeck-backup");
+        if !backup.exists() {
+            std::fs::copy(&target, &backup).map_err(|e| format!("{} ({}): {e}", crate::state::t("Sicherung fehlgeschlagen", "Backup failed"), backup.display()))?;
+        }
+    }
+    if let Some(p) = target.parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    // Atomar schreiben: erst temporäre Datei, dann umbenennen.
-    let tmp = path.with_extension("json.paneldeck-tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    let text = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    let tmp = target.with_extension("json.paneldeck-tmp");
+    let res = std::fs::write(&tmp, text).and_then(|()| {
+        // Linux/macOS: Rechte der bisherigen Datei übernehmen.
+        #[cfg(unix)]
+        if let Ok(m) = std::fs::metadata(&target) {
+            let _ = std::fs::set_permissions(&tmp, m.permissions());
+        }
+        std::fs::rename(&tmp, &target)
+    });
+    res.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", target.display())
+    })
 }
 
 /// Trägt die Hooks in die globale Claude-Konfiguration ein (bestehende Hooks bleiben erhalten).
@@ -1414,6 +1691,18 @@ pub fn uninstall_global(path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// #535: `disableAllHooks` in einer settings.json von Claude Code.
+    #[test]
+    fn disabled_hooks_are_recognised() {
+        let p = std::env::temp_dir().join(format!("pd-hooks-off-{}.json", std::process::id()));
+        for (text, off) in [("{\"disableAllHooks\":true}", true), ("\u{feff}{\"disableAllHooks\":true}", true), ("{\"disableAllHooks\":false}", false), ("{}", false), ("kaputt", false)] {
+            std::fs::write(&p, text).unwrap();
+            assert_eq!(all_disabled(&p), off, "{text}");
+        }
+        let _ = std::fs::remove_file(&p);
+        assert!(!all_disabled(&p), "fehlende Datei");
+    }
+
     /// #392: eine Hook-Datei je Distribution, der Pfad der .exe in POSIX-Quoting; die alte gemeinsame Datei bleibt aktuell.
     #[test]
     fn wsl_hook_files_per_distro_with_quoted_exe() {
@@ -1428,13 +1717,49 @@ mod tests {
         let legacy = dir.join("claude-hooks-wsl.json");
         std::fs::write(&legacy, "{}").unwrap();
         let exe = if cfg!(windows) { std::path::PathBuf::from(r"C:\Program Files\Paneldeck\paneldeck.exe") } else { std::path::PathBuf::from("/opt/p/paneldeck") };
-        let p = write_session_settings_wsl(&dir, &exe, "wsl:Hook-Distro").unwrap();
+        let p = write_session_settings_wsl(&dir, &exe, "wsl:Hook-Distro", false).unwrap();
         assert_eq!(p.file_name().unwrap().to_string_lossy(), "claude-hooks-wsl-Hook-Distro.json");
         let text = std::fs::read_to_string(&p).unwrap();
         if cfg!(windows) {
             assert!(text.contains("'/mnt/c/Program Files/Paneldeck/paneldeck.exe' --hook"), "{text}");
         }
         assert!(std::fs::read_to_string(&legacy).unwrap().contains("--hook"), "alte Datei aktuell gehalten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #572: `statusLine` nur mit eingeschaltetem Schalter, nie in der alten gemeinsamen Datei; Ausschalten entfernt sie sofort.
+    #[test]
+    fn wsl_settings_get_the_statusline_only_when_switched_on() {
+        let dir = std::env::temp_dir().join(format!("pd-wsl-sl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("claude-hooks-wsl.json");
+        std::fs::write(&legacy, "{}").unwrap();
+        let exe = if cfg!(windows) { std::path::PathBuf::from(r"C:\Program Files\Pane'ldeck\paneldeck.exe") } else { std::path::PathBuf::from("/opt/p'x/paneldeck") };
+        let read = |p: &Path| serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let off = write_session_settings_wsl(&dir, &exe, "wsl:Ubuntu", false).unwrap();
+        assert!(read(&off).get("statusLine").is_none() && read(&off)["hooks"].is_object());
+        let on = write_session_settings_wsl(&dir, &exe, "wsl:Ubuntu", true).unwrap();
+        assert_eq!(on, off);
+        let v = read(&on);
+        assert_eq!(v["statusLine"]["type"], "command");
+        let cmd = v["statusLine"]["command"].as_str().unwrap();
+        assert!(cmd.starts_with("sh -c '") && !cmd.contains('\n') && cmd.contains(" --statusline --wsl"), "{cmd}");
+        assert!(v["hooks"]["Stop"].is_array(), "Hooks bleiben");
+        assert!(read(&legacy).get("statusLine").is_none(), "alte gemeinsame Datei ohne statusLine");
+        // Ausschalten entfernt die `statusLine` aus beiden Distributionsdateien (2 Dateien); die Windows-Datei bleibt unberührt.
+        let other = write_session_settings_wsl(&dir, &exe, "wsl:Debian", true).unwrap();
+        std::fs::write(dir.join("claude-hooks.json"), "{\"statusLine\":1}").unwrap();
+        assert_eq!(remove_wsl_statusline(&dir), 2);
+        assert!(read(&on).get("statusLine").is_none() && read(&other).get("statusLine").is_none());
+        assert!(read(&on)["hooks"].is_object(), "Hooks bleiben");
+        assert_eq!(read(&dir.join("claude-hooks.json"))["statusLine"], 1, "Windows-Datei nicht angefasst");
+        assert_eq!(remove_wsl_statusline(&dir), 0);
+        // UNC-Pfad der .exe: Umrechnung scheitert, also keine statusLine (Hooks bleiben).
+        if cfg!(windows) {
+            let unc = write_session_settings_wsl(&dir, std::path::Path::new(r"\\server\share\paneldeck.exe"), "wsl:Ubuntu", true).unwrap();
+            assert!(read(&unc).get("statusLine").is_none() && read(&unc)["hooks"].is_object());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2247,6 +2572,16 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(parse_cmd(r#"{"token":"t","cmd":"edit"}"#, "t"), None, "ohne Pfad");
+        // Kontextmenü (#525): Aktion und Pfade; unbekannte Aktion oder keine Pfade = nichts
+        let call = crate::ctxmenu::Call::parse("terminal:3").unwrap();
+        assert!(forward_to_running(&dir, &IpcCmd::Ctx { call: call.clone(), paths: vec!["C:\\a".into(), "C:\\b".into()], origin: None }));
+        match srv.cmd_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+            IpcCmd::Ctx { call: c, paths, .. } => assert!(c == call && paths == ["C:\\a", "C:\\b"]),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"rm","paths":["x"]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"t","cmd":"ctx","action":"open","paths":[]}"#, "t"), None);
+        assert_eq!(parse_cmd(r#"{"token":"x","cmd":"ctx","action":"open","paths":["a"]}"#, "t"), None);
         assert_eq!(parse_cmd(r#"{"token":"u","cmd":"edit","path":"C:\\y"}"#, "t"), None, "falscher Token");
         // veraltete Datei (falscher Port) → keine Bestätigung
         write_ipc_file(&dir, 1, "x");
@@ -2279,6 +2614,39 @@ mod tests {
         assert_eq!(reply, "ok");
     }
 
+    /// Security-Review 3.11.0, M1: `--ctx` ohne ermittelbaren Absender wird abgewiesen wie `--open` (sonst entstünde über
+    /// das Kontextmenü eine Sitzung ohne die Agenten-Kette des Absenders); `--edit` und `show` nie.
+    #[test]
+    fn ctx_without_known_caller_is_refused() {
+        use crate::platform::process::PeerChain;
+        let call = crate::ctxmenu::Call::parse("claude").unwrap();
+        let mut ctx = IpcCmd::Ctx { call, paths: vec!["C:\\x".into()], origin: None };
+        assert!(!attach_origin(&mut ctx, || None), "Ctx ohne Absender");
+        let mut open = IpcCmd::Open { path: "C:\\x".into(), claude: true, origin: None };
+        assert!(!attach_origin(&mut open, || None), "Open ohne Absender");
+        let peer = PeerChain { chain: vec![7, 1], orphan: false, job: Some(3) };
+        assert!(attach_origin(&mut ctx, || Some(peer.clone())));
+        assert!(matches!(&ctx, IpcCmd::Ctx { origin: Some(p), .. } if *p == peer));
+        let mut edit = IpcCmd::Edit { path: "C:\\x\\a.txt".into(), origin: None };
+        assert!(attach_origin(&mut edit, || panic!("Windows-Pfad: Absender wird nicht gebraucht")));
+        let mut edit = IpcCmd::Edit { path: "/home/u/a.txt".into(), origin: None };
+        assert!(attach_origin(&mut edit, || None), "Edit wird nie abgewiesen");
+        assert!(attach_origin(&mut IpcCmd::Show, || None));
+    }
+
+    /// Wie [`unknown_open_caller_is_refused`] für `--ctx` (Security-Review 3.11.0, M1): über den echten Server.
+    #[cfg(unix)]
+    #[test]
+    fn unknown_ctx_caller_is_refused() {
+        let ctx = egui::Context::default();
+        let srv = HookServer::start(&ctx).unwrap();
+        let body = json!({"token": srv.ipc_token, "cmd": "ctx", "action": "claude", "paths": ["/tmp"]}).to_string();
+        let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, srv.port)).unwrap();
+        c.write_all(body.as_bytes()).unwrap();
+        drop(c);
+        assert!(srv.cmd_rx.recv_timeout(Duration::from_millis(1500)).is_err(), "unattributable caller must not reach the context menu");
+    }
+
     /// Zugriffsprüfung der Agenten-Schnittstelle im Hub (ohne UI): Token, Stufe, unbekanntes Werkzeug.
     /// Berührt die globale Stufe (`mcp::LEVEL`) – deshalb nur dieser eine Test.
     #[test]
@@ -2302,12 +2670,27 @@ mod tests {
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "mcp_disabled");
         assert_eq!(code(call_mcp(&dir, "send_text", &json!({"session": 1, "text": "x"}), None, None)), "mcp_disabled");
         english(msg(call_mcp(&dir, "send_text", &json!({"session": 1, "text": "x"}), None, None)));
+        // #460: Grund reist als eigenes Feld und kommt als Markierung an; die Antwort trägt die Start-Kennung des Hubs.
+        let reason = |r: Result<Value, (String, String)>| r.err().and_then(|e| crate::mcp::errors::split(&e.1).0.map(str::to_string));
+        assert_eq!(reason(call_mcp(&dir, "list_sessions", &json!({}), None, None)).as_deref(), Some("interface_off"));
+        let hr = call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None);
+        let (bid, btime) = hr.boot.clone().expect("boot vom Hub");
+        assert!(bid.len() == 8 && bid.bytes().all(|b| b.is_ascii_hexdigit()) && btime.contains('T'), "{bid} {btime}");
+        assert_eq!(bid, crate::mcp::hub_boot().id);
+        // arguments kein Objekt: bei Aus weiter mcp_disabled (#460, Detail 15)
+        assert_eq!(code(call_mcp(&dir, "list_sessions", &json!(5), None, None)), "mcp_disabled");
         // „Nur lesen“: Steuer-Werkzeuge sind verboten, unbekannte gibt es nicht.
         LEVEL.store(McpLevel::Read.as_u8(), Ordering::Relaxed);
         assert_eq!(call_mcp(&dir, "_level", &json!({}), None, None).unwrap()["level"], 1);
         assert_eq!(code(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)), "forbidden");
         assert_eq!(code(call_mcp(&dir, "close_session", &json!({"session": 1}), None, None)), "forbidden");
         assert_eq!(code(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)), "not_found");
+        assert_eq!(reason(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)).as_deref(), Some("unknown_tool"));
+        assert_eq!(reason(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)).as_deref(), Some("level"));
+        // #460, Detail 15: arguments kein Objekt → bad_args/arguments_not_object, ohne die UI-Schleife zu erreichen
+        let e = call_mcp(&dir, "list_sessions", &json!([1]), None, None).unwrap_err();
+        assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("bad_args", Some("arguments_not_object")));
+        assert!(srv.mcp_rx.try_recv().is_err());
         english(msg(call_mcp(&dir, "gibt_es_nicht", &json!({}), None, None)));
         english(msg(call_mcp(&dir, "run_command", &json!({"session": 1, "command": "dir"}), None, None)));
         // Modus: Ticket-Werkzeuge gibt es nur im Expertenmodus, das Schreiben der Todo-Liste nur im einfachen Modus.
@@ -2364,13 +2747,38 @@ mod tests {
             drop(c);
             assert!(srv.mcp_rx.recv_timeout(Duration::from_millis(1500)).is_err(), "unattributable MCP caller must be refused");
         }
+        // #460, Detail 16: Schließt die Brücke die Verbindung (`notifications/cancelled`), merkt der Hub es am nächsten
+        // Lebenszeichen, setzt `McpJob::cancel` und gibt den Platz frei; die Brücke liefert `cancelled`.
+        let ctl = std::sync::Arc::new(CallCtl::default());
+        let call = std::thread::spawn({
+            let (dir, ctl) = (dir.clone(), ctl.clone());
+            move || call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, Some("c-1"), Some(&ctl))
+        });
+        let job = srv.mcp_rx.recv_timeout(Duration::from_secs(3)).expect("Aufruf kommt an");
+        assert!(!job.cancel.load(Ordering::SeqCst));
+        ctl.cancel();
+        assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
+        // Üblich sind 1–2 s (`HEARTBEAT`); großzügige Frist, weil die Windows-Runner der CI unter Last deutlich länger brauchen.
+        let t0 = std::time::Instant::now();
+        while !job.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(job.cancel.load(Ordering::SeqCst), "Hub hat den Abbruch nicht bemerkt");
+        drop(job);
+        // ein schon abgebrochener Aufruf erreicht den Hub gar nicht erst
+        let ctl2 = CallCtl::default();
+        ctl2.cancel();
+        assert_eq!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, Some(&ctl2)).result.unwrap_err().0, "cancelled");
+        assert!(srv.mcp_rx.recv_timeout(Duration::from_millis(300)).is_err());
         // Falscher Token (der Hook-Token aus den Terminal-Umgebungen) wird abgewiesen.
         write_ipc_file(&dir, srv.port, &srv.token);
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "unauthorized");
+        assert!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None).boot.is_none(), "ohne Token keine Start-Kennung");
         english(msg(call_mcp(&dir, "list_sessions", &json!({}), None, None)));
         // Hub nicht erreichbar → verständlicher Fehler
         write_ipc_file(&dir, 1, "x");
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "hub_not_running");
+        assert!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, None).boot.is_none());
         english(msg(call_mcp(&dir, "list_sessions", &json!({}), None, None)));
         LEVEL.store(McpLevel::Off.as_u8(), Ordering::Relaxed);
         EXPERT.store(false, Ordering::Relaxed);

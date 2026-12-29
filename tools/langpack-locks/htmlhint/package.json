@@ -1,0 +1,7 @@
+{
+  "name": "paneldeck-langpack-htmlhint",
+  "private": true,
+  "dependencies": {
+    "htmlhint": "1.9.2"
+  }
+}

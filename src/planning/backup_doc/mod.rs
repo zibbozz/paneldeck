@@ -303,6 +303,12 @@ pub struct DocTicket {
     pub origin_detail: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// Import aus einem Fremdsystem (#554, optional – ältere Fassungen überlesen es): wann importiert wurde
+    /// (`created_at` ist dann das Originaldatum) und das Erledigt-Datum aus dem Fremdsystem.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
     /// Gesetzte Feldwerte nach Feld-Nummer; Ticket-Felder enthalten die Ticketnummer des Ziels.
     #[serde(default)]
     pub values: Vec<DocValue>,
@@ -333,6 +339,11 @@ pub struct DocComment {
     pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin_detail: Option<String>,
+    /// Originalautor und -datum aus einem Fremdsystem (#554, optional; Freitext, nur Anzeige).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_author: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_date: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

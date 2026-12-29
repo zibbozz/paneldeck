@@ -115,9 +115,11 @@ pub(super) fn list_editor(
                         let bad = issue(it);
                         let text = if bad.is_some() { RichText::new(it).color(red) } else { RichText::new(it) };
                         let sel = st.selected == Some(i);
+                        let cut_text = text.clone();
                         let r = ui.add(egui::Button::selectable(sel, text).truncate());
+                        let cut = crate::afford::button_clipped(ui, &r, cut_text, true);
                         let r = match &bad {
-                            Some(why) => r.on_hover_text(why),
+                            Some(why) => crate::afford::FullTip::full_tip(r, cut, it, why),
                             None => r.on_hover_text(it),
                         };
                         if i == 0 {
@@ -273,11 +275,16 @@ pub(super) fn pick_entry(kind: ListKind, target: &Target, lang: Lang, linux_ok: 
 
 /// Gewählten Pfad als Eintrag (mit Hinweis): `\\wsl.localhost\<D>\…` → Linux-Pfad – für eine WSL-Sitzung derselben
 /// Distribution; ist ihre Distribution die Standard-Distribution (unbekannt, welche), mit Hinweis; ohne WSL-Shell nur mit
-/// `linux_ok` und Hinweis. Sonst unverändert.
+/// `linux_ok` und Hinweis; in einer Windows- oder Git-Bash-Sitzung bleibt er die WSL-Freigabe (#421: Claude unter Windows
+/// liest die Daten über `\\wsl.localhost\…`; geprüft wird er wie jeder Eintrag, `claude_opts::check_path`). Sonst
+/// unverändert.
 pub(super) fn picked_to_entry(p: &str, target: &Target, lang: Lang, linux_ok: bool) -> Result<(String, Option<String>), String> {
     let Some((d, linux)) = crate::wsl::unc_to_linux(p) else {
         return Ok((p.to_string(), None));
     };
+    if !linux_ok && matches!(target, Target::Windows | Target::Msys { .. }) {
+        return Ok((p.to_string(), None));
+    }
     if !(crate::claude_opts::wsl_linux_path(&linux) || (!cfg!(windows) && crate::claude_opts::valid_path(&linux))) {
         return Err(format!("{}: {}", lang.q(&linux), lang.t("Pfad mit unerlaubten Zeichen (\" % ! ^ & | < > \\)", "path with characters that are not allowed (\" % ! ^ & | < > \\)")));
     }
@@ -297,8 +304,8 @@ pub(super) fn picked_to_entry(p: &str, target: &Target, lang: Lang, linux_ok: bo
                 format!("Applies only if {} is your default WSL distribution.", lang.q(&d))
             }),
         )),
-        Target::Windows | Target::Msys { .. } if linux_ok => Ok((linux, Some(lang.t("Linux-Pfad: gilt nur in WSL-Sitzungen.", "Linux path: applies only to WSL sessions.").to_string()))),
-        Target::Windows | Target::Msys { .. } => Err(lang.t("Ordner in WSL gibt es nur für WSL-Sitzungen.", "WSL folders are only available for WSL sessions.").to_string()),
+        // Ohne `linux_ok` schon oben als WSL-Freigabe übernommen.
+        Target::Windows | Target::Msys { .. } => Ok((linux, Some(lang.t("Linux-Pfad: gilt nur in WSL-Sitzungen.", "Linux path: applies only to WSL sessions.").to_string()))),
     }
 }
 
@@ -452,7 +459,9 @@ mod tests {
         assert_eq!(p, "/srv");
         assert!(note.is_some_and(|n| n.contains("Debian")));
         assert!(picked_to_entry(r"\\wsl.localhost\Debian\srv", &wsl, Lang::En, false).is_err(), "andere Distribution");
-        assert!(picked_to_entry(r"\\wsl.localhost\Ubuntu\srv", &Target::Windows, Lang::En, false).is_err(), "WSL-Pfad nur für WSL-Sitzungen");
+        // #421: Windows-/Git-Bash-Sitzung: die WSL-Freigabe bleibt (Claude unter Windows liest sie darüber).
+        assert_eq!(picked_to_entry(r"\\wsl.localhost\Ubuntu\srv", &Target::Windows, Lang::En, false), ok(r"\\wsl.localhost\Ubuntu\srv"));
+        assert_eq!(picked_to_entry(r"\\wsl$\Ubuntu\srv", &Target::Msys { root: None }, Lang::En, false), ok(r"\\wsl$\Ubuntu\srv"));
         // Standards/Vorlagen: als Linux-Pfad mit Hinweis.
         let (p, note) = picked_to_entry(r"\\wsl.localhost\Ubuntu\srv", &Target::Windows, Lang::En, true).unwrap();
         assert_eq!(p, "/srv");

@@ -60,7 +60,7 @@ impl BgHost for BgHub<'_> {
             }
             Out::Now(Ok(_)) => Err(er("internal", "run_command finished at once.")),
             Out::Now(Err(e)) => {
-                self.app.mcp_finish(&tx, "run_command", &args, Some(chat), "chat", Err(e.clone()));
+                self.app.mcp_finish(&tx, "run_command", &args, Some(chat), "chat", None, Err(e.clone()));
                 Err(e)
             }
         }

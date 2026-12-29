@@ -670,6 +670,10 @@ impl App {
         if self.sa_quit_guard(ctx) {
             return;
         }
+        // Ungespeicherte PDFs (#523): Hot Exit sichert sie nicht – erst fragen.
+        if self.pdf_quit_guard(ctx) {
+            return;
+        }
         let ids: Vec<u64> = self.entries.keys().copied().collect();
         let lingering = self.lingering_of(&ids);
         if lingering.is_empty() {

@@ -148,14 +148,15 @@ impl PlanUi {
     }
 
     /// Ticket aus dem Terminal Hub anfordern (Chips, Palette, Mini-Suche); geöffnet wird es im nächsten Bild von `header`.
-    pub(in crate::app) fn request_open_ticket(&mut self, ticket_id: i64) {
-        self.tickets.requested_open = Some(ticket_id);
+    /// `back`: „Zurück“ führt wieder in den Terminal Hub (nicht, wenn das Fenster schon die Todo-Liste zeigte, #574).
+    pub(in crate::app) fn request_open_ticket(&mut self, ticket_id: i64, back: bool) {
+        self.tickets.requested_open = Some((ticket_id, back));
     }
 
     /// Angefordertes Ticket jetzt öffnen (aus `header`, sobald Projekte und Datenbank bereit sind).
     pub(super) fn run_requested_open(&mut self, cx: &Cx) {
-        if let Some(id) = self.tickets.requested_open.take() {
-            if self.open_ticket(cx, id) {
+        if let Some((id, back)) = self.tickets.requested_open.take() {
+            if self.open_ticket(cx, id) && back {
                 self.tickets.from_terminal = true;
             }
         }

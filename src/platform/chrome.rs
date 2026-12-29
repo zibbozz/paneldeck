@@ -30,6 +30,8 @@ static HOVER: AtomicBool = AtomicBool::new(false);
 static PRESSED: AtomicBool = AtomicBool::new(false);
 /// Fensterecken sind tatsächlich rund (DWM hat das Attribut angenommen; unter Windows 10 nicht).
 static ROUNDED: AtomicBool = AtomicBool::new(false);
+/// #480: Rahmen-Abhilfe aktiv (Titelleisten-Stile entfernt, maximiert auf den Arbeitsbereich begrenzt).
+static FRAME_FIX: AtomicBool = AtomicBool::new(false);
 
 // ------------------------------------------------------------------ reine Hilfsfunktionen
 
@@ -62,6 +64,38 @@ pub fn corner_radius_pts(zoom: f32, rounded: bool, maximized: bool) -> f32 {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn point_from_lparam(lp: isize) -> (i32, i32) {
     ((lp & 0xffff) as u16 as i16 as i32, ((lp >> 16) & 0xffff) as u16 as i16 as i32)
+}
+
+/// #480: Lage und Größe eines maximierten Fensters ohne Titelleisten-Stil, relativ zum Monitor (`MINMAXINFO.ptMaxPosition`/
+/// `ptMaxSize`): der Arbeitsbereich, damit die Taskleiste frei bleibt. Rechtecke als `[links, oben, rechts, unten]`.
+/// `autohide` = an diesem Rand (links, oben, rechts, unten) liegt eine automatisch ausgeblendete Taskleiste: dort 2 Pixel
+/// frei lassen, sonst ließe sie sich mit der Maus nicht mehr einblenden.
+pub fn max_rect(monitor: [i32; 4], work: [i32; 4], autohide: [bool; 4]) -> ((i32, i32), (i32, i32)) {
+    let mut w = work;
+    if autohide[0] {
+        w[0] += 2;
+    }
+    if autohide[1] {
+        w[1] += 2;
+    }
+    if autohide[2] {
+        w[2] -= 2;
+    }
+    if autohide[3] {
+        w[3] -= 2;
+    }
+    ((w[0] - monitor[0], w[1] - monitor[1]), ((w[2] - w[0]).max(1), (w[3] - w[1]).max(1)))
+}
+
+/// #480: Rahmen-Abhilfe einschalten? `env` = `PANELDECK_FRAME_FIX` (nur zum Testen: `1` erzwingt, `0` schaltet ab); sonst
+/// nur, wenn das System keine runden Ecken kennt (Windows 10 – dort tritt der Versatz auf, Windows 11 braucht die Stile
+/// für Snap-Layouts und Animationen).
+pub fn frame_fix_wanted(env: Option<&str>, rounded: bool) -> bool {
+    match env {
+        Some("1") => true,
+        Some("0") => false,
+        _ => !rounded,
+    }
 }
 
 // ------------------------------------------------------------------ Schnittstelle zur Fensterleiste
@@ -170,6 +204,19 @@ mod imp {
                     }
                     return 0;
                 }
+                WM_GETMINMAXINFO if FRAME_FIX.load(Relaxed) => {
+                    // Erst winit (Mindest-/Höchstgröße), dann die maximierte Lage auf den Arbeitsbereich setzen: ohne
+                    // `WS_CAPTION` würde Windows sonst über den ganzen Monitor maximieren und die Taskleiste verdecken.
+                    let r = CallWindowProcW(old_fn, hwnd, msg, wp, lp);
+                    let mmi = lp as *mut MINMAXINFO;
+                    if !mmi.is_null() {
+                        if let Some((pos, size)) = max_placement(hwnd) {
+                            (*mmi).ptMaxPosition = POINT { x: pos.0, y: pos.1 };
+                            (*mmi).ptMaxSize = POINT { x: size.0, y: size.1 };
+                        }
+                    }
+                    return r;
+                }
                 WM_NCDESTROY => {
                     reset_state();
                     if old != 0 {
@@ -221,6 +268,82 @@ mod imp {
         ROUNDED.store(hr >= 0, Relaxed);
     }
 
+    /// #480: winit gibt einem rahmenlosen Fenster trotzdem `WS_CAPTION | WS_BORDER` (rust-windowing/winit#2419). Auf
+    /// manchen Windows-10-Systemen reserviert DWM diesen Rahmen für die Zeichenfläche: der Inhalt erscheint um Titel- und
+    /// Randhöhe nach unten verschoben (oben ein durchsichtiger Streifen), die Mauskoordinaten bleiben aber am
+    /// Client-Bereich – Klicks landen über den Knöpfen. Abhilfe: beide Stile entfernen und den Rahmen neu berechnen lassen.
+    /// winit setzt sie bei Maximieren/Wiederherstellen erneut, darum jedes Frame aufrufen (kostet nur ein `GetWindowLongPtrW`).
+    pub fn frame_guard() {
+        static WANTED: OnceLock<bool> = OnceLock::new();
+        let hw = HWND_MAIN.load(Relaxed);
+        if hw == 0 || OLD_PROC.load(Relaxed) == 0 {
+            return;
+        }
+        let wanted = *WANTED.get_or_init(|| frame_fix_wanted(std::env::var("PANELDECK_FRAME_FIX").ok().as_deref(), ROUNDED.load(Relaxed)));
+        if !wanted {
+            return;
+        }
+        FRAME_FIX.store(true, Relaxed);
+        let h = hw as HWND;
+        // SAFETY: Abfrage und Änderung der Stile des eigenen Hauptfensters im UI-Thread; `SetWindowPos` ändert nur den Rahmen.
+        unsafe {
+            let style = GetWindowLongPtrW(h, GWL_STYLE);
+            let bad = WS_CAPTION as isize; // = WS_BORDER | WS_DLGFRAME
+            if style & bad != 0 {
+                SetWindowLongPtrW(h, GWL_STYLE, style & !bad);
+                SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                // Schon maximiert: Lage neu setzen lassen (sonst bliebe es bis zum nächsten Maximieren über der Taskleiste).
+                if IsZoomed(h) != 0 {
+                    if let Some(mon) = monitor_of(h) {
+                        let (pos, size) = max_rect_now(&mon);
+                        SetWindowPos(h, std::ptr::null_mut(), mon.rcMonitor.left + pos.0, mon.rcMonitor.top + pos.1, size.0, size.1, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe fn monitor_of(h: HWND) -> Option<windows_sys::Win32::Graphics::Gdi::MONITORINFO> {
+        use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        // SAFETY: `mi` ist ein lokaler, richtig dimensionierter Wert.
+        unsafe {
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi) != 0).then_some(mi)
+        }
+    }
+
+    fn rect4(r: &windows_sys::Win32::Foundation::RECT) -> [i32; 4] {
+        [r.left, r.top, r.right, r.bottom]
+    }
+
+    /// Ränder des Monitors mit automatisch ausgeblendeter Taskleiste (links, oben, rechts, unten).
+    fn autohide_edges(mon: &windows_sys::Win32::Graphics::Gdi::MONITORINFO) -> [bool; 4] {
+        use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA};
+        let mut out = [false; 4];
+        for (i, edge) in [ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM].into_iter().enumerate() {
+            // SAFETY: `abd` ist lokal und vollständig initialisiert; die Abfrage ändert nichts.
+            let hit = unsafe {
+                let mut abd: APPBARDATA = std::mem::zeroed();
+                abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+                abd.uEdge = edge;
+                abd.rc = mon.rcMonitor;
+                SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut abd) != 0
+            };
+            out[i] = hit;
+        }
+        out
+    }
+
+    fn max_rect_now(mon: &windows_sys::Win32::Graphics::Gdi::MONITORINFO) -> ((i32, i32), (i32, i32)) {
+        max_rect(rect4(&mon.rcMonitor), rect4(&mon.rcWork), autohide_edges(mon))
+    }
+
+    unsafe fn max_placement(h: HWND) -> Option<((i32, i32), (i32, i32))> {
+        // SAFETY: siehe `monitor_of`.
+        unsafe { monitor_of(h) }.map(|m| max_rect_now(&m))
+    }
+
     pub fn shutdown() {
         let hwnd = HWND_MAIN.load(Relaxed);
         let old = OLD_PROC.load(Relaxed);
@@ -241,7 +364,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{apply_corners, init, shutdown};
+pub use imp::{apply_corners, frame_guard, init, shutdown};
 
 #[cfg(not(windows))]
 pub fn init(_hwnd: isize, _ctx: &egui::Context) {}
@@ -249,6 +372,8 @@ pub fn init(_hwnd: isize, _ctx: &egui::Context) {}
 pub fn apply_corners(_hwnd: isize) {}
 #[cfg(not(windows))]
 pub fn shutdown() {}
+#[cfg(not(windows))]
+pub fn frame_guard() {}
 
 #[cfg(test)]
 mod tests {
@@ -281,6 +406,27 @@ mod tests {
         assert_eq!(point_from_lparam((20 << 16) | 10), (10, 20));
         // negative Koordinaten (Monitor links/oberhalb des Hauptmonitors)
         assert_eq!(point_from_lparam(((-5i16 as u16 as isize) << 16) | (-300i16 as u16 as isize)), (-300, -5));
+    }
+
+    #[test]
+    fn maximized_window_keeps_the_taskbar_free() {
+        // Taskleiste unten (40 px), Hauptmonitor
+        assert_eq!(max_rect([0, 0, 1920, 1080], [0, 0, 1920, 1040], [false; 4]), ((0, 0), (1920, 1040)));
+        // zweiter Monitor rechts, Taskleiste links: Lage relativ zum Monitor
+        assert_eq!(max_rect([1920, 0, 3840, 1080], [1980, 0, 3840, 1080], [false; 4]), ((60, 0), (1860, 1080)));
+        // automatisch ausgeblendete Taskleiste unten: 2 px frei
+        assert_eq!(max_rect([0, 0, 1920, 1080], [0, 0, 1920, 1080], [false, false, false, true]), ((0, 0), (1920, 1078)));
+        // Monitor mit negativen Koordinaten (links vom Hauptmonitor)
+        assert_eq!(max_rect([-2560, 0, 0, 1440], [-2560, 0, 0, 1400], [false; 4]), ((0, 0), (2560, 1400)));
+    }
+
+    #[test]
+    fn frame_fix_only_on_windows_10_unless_forced() {
+        assert!(frame_fix_wanted(None, false), "Windows 10 (keine runden Ecken)");
+        assert!(!frame_fix_wanted(None, true), "Windows 11");
+        assert!(frame_fix_wanted(Some("1"), true));
+        assert!(!frame_fix_wanted(Some("0"), false));
+        assert!(!frame_fix_wanted(Some("x"), true));
     }
 
     #[test]

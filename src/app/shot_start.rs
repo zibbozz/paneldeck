@@ -358,7 +358,7 @@ impl App {
             "You want an order to be cancellable only once. `cancel_order` in `src/orders.rs` now returns `false` when it is already cancelled; `cargo test` passes. Still open: a test for cancelling twice.",
         );
         let mut summary = msg(chatmod::Role::System, &compact::summary_content(text, &files, &todos, None));
-        summary.summary = Some(SummaryInfo { messages: 6, files, text: text.into(), omitted: 0 });
+        summary.summary = Some(SummaryInfo { messages: 6, files, text: text.into(), omitted: 0, tokens_before: 1260, tokens_after: 240 });
         let messages = vec![
             old(chatmod::Role::User, lang.t("Wie storniere ich eine Bestellung?", "How do I cancel an order?")),
             call,
@@ -513,7 +513,7 @@ impl App {
                 self.set_mode(titlebar::Mode::Editor);
                 self.ed.set_root(&demo);
                 for f in ["README.md", "src/orders.rs"] {
-                    let _ = self.editor_open(&demo.join(f), true, false);
+                    let _ = self.editor_open(&demo.join(f), Some(0), false);
                 }
                 if view == "editor" {
                     self.ed.open_path(&demo.join("src/main.rs"), true);
@@ -539,7 +539,7 @@ impl App {
                 write_demo_project(&demo);
                 self.set_mode(titlebar::Mode::Editor);
                 self.ed.set_root(&demo);
-                let _ = self.editor_open(&demo.join("config/shop.json"), true, false);
+                let _ = self.editor_open(&demo.join("config/shop.json"), Some(0), false);
                 self.ed.open_path(&demo.join("config/orders.json"), true);
             }
             // Aktionen beim Speichern (#383): Regel-Dialog über dem Editor.
@@ -547,7 +547,7 @@ impl App {
                 write_demo_project(&demo);
                 self.set_mode(titlebar::Mode::Editor);
                 self.ed.set_root(&demo);
-                let _ = self.editor_open(&demo.join("src/orders.rs"), true, false);
+                let _ = self.editor_open(&demo.join("src/orders.rs"), Some(0), false);
                 self.shot_save_actions_demo(&demo);
             }
             // Vergleich und Änderungsmarken (#385): ungespeicherte Änderungen in orders.rs gegen die gespeicherte Datei.
@@ -560,7 +560,7 @@ impl App {
                     self.settings.editor.marker_base = crate::editor_svc::settings::MarkerBase::Disk;
                 }
                 let p = demo.join("src/orders.rs");
-                if let Ok(id) = self.editor_open(&p, true, false) {
+                if let Ok(id) = self.editor_open(&p, Some(0), false) {
                     self.editor_shot_edits(id);
                     if view == "editor-diff" {
                         let prefs = self.editor_prefs();
@@ -598,6 +598,35 @@ impl App {
             "theme-checks" => self.shot_theme_editor("ansi8", true),
             // ---- Chats
             "chat-plan" => self.shot_chat_plan(ctx),
+            // ---- Reiter „Local AI“ (#482): Chats (wie chat-plan), Modelle und Prompt-Bibliothek
+            "local-ai-chats" => {
+                self.shot_chat_plan(ctx);
+                self.set_mode(titlebar::Mode::LocalAi);
+                self.local_ai.view = super::local_ai::View::Chats;
+            }
+            "local-ai-models" | "local-ai-prompts" => {
+                self.shot_chat_plan(ctx);
+                let lang = self.settings.language;
+                let now = crate::usage::today_secs();
+                let demo = [
+                    (lang.t("Knapp und auf Deutsch", "Brief and precise"), lang.t("Antworte knapp und sachlich. Nenne Dateien und Zeilen.", "Answer briefly and to the point. Name files and lines.")),
+                    (lang.t("Code-Review", "Code review"), lang.t("Du prüfst Änderungen im Projekt {{project}}: erst Fehler, dann Stil.", "You review changes in the project {{project}}: bugs first, then style.")),
+                ];
+                for (i, (name, text)) in demo.into_iter().enumerate() {
+                    let id = format!("shot-{i}");
+                    if !self.sys_prompts.iter().any(|e| e.id == id) {
+                        self.sys_prompts.push(crate::user_prompts::Entry { id, name: name.into(), text: text.into(), description: String::new(), tags: vec!["demo".into()], created: now, updated: now });
+                    }
+                }
+                self.set_mode(titlebar::Mode::LocalAi);
+                if view == "local-ai-models" {
+                    self.local_ai.view = super::local_ai::View::Models;
+                    self.local_ai.model = Some(("shot-ollama".into(), "qwen3:14b".into()));
+                } else {
+                    self.local_ai.view = super::local_ai::View::Prompts;
+                    self.sysprompt_ui.want("shot-1");
+                }
+            }
             "chat-compacted" => self.shot_chat_compacted(ctx),
             // ---- Tutorial
             "chat-images" => self.shot_chat_images(ctx),

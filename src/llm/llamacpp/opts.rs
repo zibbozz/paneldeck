@@ -31,6 +31,10 @@ pub const MAX_LOADED: u32 = 4;
 /// Standard: nach so vielen Minuten ohne Anfrage entladen (0 = nie).
 pub const DEFAULT_IDLE_MINUTES: u32 = 10;
 pub const MAX_IDLE_MINUTES: u32 = 24 * 60;
+/// Sicherheitsabstand für `llama-fit-params` (`-fitt`, MiB je Gerät): Standard und Grenzen (#409).
+pub const DEFAULT_FIT_MARGIN_MIB: u32 = 1024;
+pub const MIN_FIT_MARGIN_MIB: u32 = 256;
+pub const MAX_FIT_MARGIN_MIB: u32 = 16384;
 /// Stufen des Reglers für `-n` (höchstens so viele Tokens je Antwort).
 pub const PREDICT_STEPS: [u32; 8] = [256, 512, 1024, 2048, 4096, 8192, 16384, 32768];
 /// Erlaubte KV-Cache-Typen (`-ctk`/`-ctv`, laut `--help` von b12835).
@@ -54,12 +58,14 @@ fn get<T: DeserializeOwned>(o: &serde_json::Map<String, Value>, k: &str, default
 /// Welche Variante von llama.cpp ein Modell nutzt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 pub enum Backend {
-    /// Vulkan, wenn `--list-devices` ein Vulkan-Gerät meldet, sonst CPU.
+    /// Wie die Build-Wahl des Servers ([`LlamaServerCfg::build`], Standard CPU; #482). Bis 3.8 hieß das „Automatisch“
+    /// (Vulkan, wenn `--list-devices` ein Vulkan-Gerät meldete) – der gespeicherte Wert `auto` bleibt derselbe.
     #[default]
     Auto,
     Cpu,
     Vulkan,
-    /// Von Hand ausgepackter CUDA-Build (Ordner `llamacpp\cuda13` bzw. `cuda12`); nicht mitgeliefert.
+    /// CUDA-Build: das CUDA-Paket (`llamacpp\cuda`, nur Windows, #482) oder ein selbst ausgepackter (`llamacpp\cuda13`
+    /// bzw. `cuda12`).
     Cuda,
 }
 
@@ -81,6 +87,25 @@ impl Backend {
 
     pub fn is_auto(&self) -> bool {
         *self == Backend::Auto
+    }
+
+    /// Variante zur Build-Wahl des Servers (#482).
+    pub fn from_build(b: crate::llm::gpu::Build) -> Backend {
+        match b.effective() {
+            crate::llm::gpu::Build::Cpu => Backend::Cpu,
+            crate::llm::gpu::Build::Vulkan => Backend::Vulkan,
+            crate::llm::gpu::Build::Cuda => Backend::Cuda,
+        }
+    }
+
+    /// Wirksame Variante eines Modells: eigene, sonst („wie der Server“) die Build-Wahl des Servers (#482). CUDA außerhalb
+    /// von Windows gibt es nicht (dann CPU).
+    pub fn effective(self, build: crate::llm::gpu::Build) -> Backend {
+        match self {
+            Backend::Auto => Backend::from_build(build),
+            Backend::Cuda if !cfg!(windows) => Backend::Cpu,
+            b => b,
+        }
     }
 }
 
@@ -135,6 +160,27 @@ impl GpuLayers {
     }
 }
 
+/// Experten (MoE) im Arbeitsspeicher (#409): `-ncmoe N` (die ersten N Schichten) oder `-cmoe` (alle). Fehlt der Wert,
+/// rechnet `llama-fit-params` es aus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoeCpu {
+    N(u32),
+    All,
+}
+
+impl MoeCpu {
+    fn from_value(v: &Value) -> Option<MoeCpu> {
+        match v {
+            Value::Number(n) => n.as_u64().map(|n| MoeCpu::N(n.min(9999) as u32)),
+            Value::String(s) => match s.trim() {
+                "all" => Some(MoeCpu::All),
+                t => t.parse::<u32>().ok().map(|n| MoeCpu::N(n.min(9999))),
+            },
+            _ => None,
+        }
+    }
+}
+
 /// `-fa on|off|auto`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlashAttn {
@@ -171,6 +217,9 @@ pub struct LlamaOpts {
     pub flash_attn: FlashAttn,
     /// `--fit on|off` (Standard an).
     pub fit: bool,
+    /// MoE-Experten im Arbeitsspeicher (`-ncmoe`/`-cmoe`); `None` = nicht übergeben (bei MoE-Modellen rechnet
+    /// `llama-fit-params` es aus, #409).
+    pub n_cpu_moe: Option<MoeCpu>,
     /// `-np` (Standard 1).
     pub parallel: Option<u32>,
     pub cache_type_k: Option<String>,
@@ -204,6 +253,9 @@ pub struct LlamaOpts {
     pub chat_template: String,
     /// Eigene Leerlaufzeit in Minuten (`None` = die des Servers, 0 = nie entladen).
     pub idle_minutes: Option<u32>,
+    /// Einbettungs-Server (`--embedding`, #458): nur für die eigene Instanz der Wissensdatenbank, nie aus den
+    /// Modell-Einstellungen.
+    pub embedding: bool,
 }
 
 impl LlamaOpts {
@@ -269,6 +321,11 @@ impl Serialize for LlamaOpts {
         if !self.fit {
             m.serialize_entry("fit", &false)?;
         }
+        match self.n_cpu_moe {
+            Some(MoeCpu::N(n)) => m.serialize_entry("n_cpu_moe", &n)?,
+            Some(MoeCpu::All) => m.serialize_entry("n_cpu_moe", "all")?,
+            None => {}
+        }
         macro_rules! opt {
             ($k:literal, $v:expr) => {
                 if let Some(v) = &$v {
@@ -329,6 +386,9 @@ impl<'de> Deserialize<'de> for LlamaOpts {
             gpu_layers: o.get("gpu_layers").and_then(GpuLayers::from_value).unwrap_or_default(),
             flash_attn: o.get("flash_attn").and_then(|v| v.as_str()).and_then(FlashAttn::parse).unwrap_or_default(),
             fit: get(o, "fit", true),
+            // nie aus den gespeicherten Einstellungen (nur die eigene Einbettungs-Instanz, #458)
+            embedding: false,
+            n_cpu_moe: o.get("n_cpu_moe").and_then(MoeCpu::from_value),
             parallel: get(o, "parallel", None),
             cache_type_k: get(o, "cache_type_k", None),
             cache_type_v: get(o, "cache_type_v", None),
@@ -358,7 +418,7 @@ impl<'de> Deserialize<'de> for LlamaOpts {
 }
 
 /// Einstellungen eines llama.cpp-Servers (Programm, Modellordner, Grenzen).
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LlamaServerCfg {
     /// Eigener Pfad zu `llama-server(.exe)`; leer = mitgelieferte Komponente, sonst PATH.
     pub program: String,
@@ -368,9 +428,29 @@ pub struct LlamaServerCfg {
     pub max_loaded: Option<u32>,
     /// Leerlaufzeit in Minuten (`None` = 10, 0 = nie).
     pub idle_minutes: Option<u32>,
+    /// Sicherheitsabstand je Gerät für die genaue Speicher-Vorschau in MiB (`None` = 1024; 256–16384, #409).
+    pub fit_margin_mib: Option<u32>,
+    /// Genaue Speicher-Vorschau mit `llama-fit-params` (Standard an; nur `false` wird geschrieben, #409).
+    pub fit_preview: bool,
+    /// Vorschau rechnet nach 3 s Ruhe von selbst neu (Standard aus: nur auf „Neu berechnen“; nur `true` wird geschrieben, #515).
+    pub fit_auto: bool,
+    /// Build-Wahl (#482): CPU (Standard), Vulkan oder CUDA (nur Windows). Gilt für Modelle mit Variante „wie der Server“;
+    /// fehlt der gewählte Build, startet der CPU-Build mit Hinweis. Nur geschrieben, wenn nicht CPU (`"build": "cuda"`).
+    pub build: crate::llm::gpu::Build,
+}
+
+impl Default for LlamaServerCfg {
+    fn default() -> Self {
+        LlamaServerCfg { program: String::new(), model_dirs: Vec::new(), max_loaded: None, idle_minutes: None, fit_margin_mib: None, fit_preview: true, fit_auto: false, build: crate::llm::gpu::Build::default() }
+    }
 }
 
 impl LlamaServerCfg {
+    /// Sicherheitsabstand in MiB (gesetzt oder Standard, begrenzt).
+    pub fn fit_margin(&self) -> u32 {
+        self.fit_margin_mib.unwrap_or(DEFAULT_FIT_MARGIN_MIB).clamp(MIN_FIT_MARGIN_MIB, MAX_FIT_MARGIN_MIB)
+    }
+
     pub fn max_loaded(&self) -> u32 {
         self.max_loaded.unwrap_or(DEFAULT_MAX_LOADED).clamp(1, MAX_LOADED)
     }
@@ -385,6 +465,7 @@ impl LlamaServerCfg {
         self.model_dirs = std::mem::take(&mut self.model_dirs).into_iter().map(|d| d.trim().to_string()).filter(|d| !d.is_empty() && seen.insert(d.to_lowercase())).take(64).collect();
         self.max_loaded = self.max_loaded.map(|n| n.clamp(1, MAX_LOADED));
         self.idle_minutes = self.idle_minutes.map(|m| m.min(MAX_IDLE_MINUTES));
+        self.fit_margin_mib = self.fit_margin_mib.map(|m| m.clamp(MIN_FIT_MARGIN_MIB, MAX_FIT_MARGIN_MIB)).filter(|m| *m != DEFAULT_FIT_MARGIN_MIB);
     }
 
     pub fn is_default(&self) -> bool {
@@ -408,6 +489,18 @@ impl Serialize for LlamaServerCfg {
         if let Some(n) = self.idle_minutes {
             m.serialize_entry("idle_minutes", &n)?;
         }
+        if let Some(n) = self.fit_margin_mib {
+            m.serialize_entry("fit_margin_mib", &n)?;
+        }
+        if !self.fit_preview {
+            m.serialize_entry("fit_preview", &false)?;
+        }
+        if self.fit_auto {
+            m.serialize_entry("fit_auto", &true)?;
+        }
+        if self.build != crate::llm::gpu::Build::default() {
+            m.serialize_entry("build", &self.build)?;
+        }
         m.end()
     }
 }
@@ -417,7 +510,7 @@ impl<'de> Deserialize<'de> for LlamaServerCfg {
         let v = Value::deserialize(d)?;
         let Some(o) = v.as_object() else { return Ok(LlamaServerCfg::default()) };
         let dirs: Vec<String> = o.get("model_dirs").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        let mut c = LlamaServerCfg { program: get(o, "program", String::new()), model_dirs: dirs, max_loaded: get(o, "max_loaded", None), idle_minutes: get(o, "idle_minutes", None) };
+        let mut c = LlamaServerCfg { program: get(o, "program", String::new()), model_dirs: dirs, max_loaded: get(o, "max_loaded", None), idle_minutes: get(o, "idle_minutes", None), fit_margin_mib: get(o, "fit_margin_mib", None), fit_preview: get(o, "fit_preview", true), fit_auto: get(o, "fit_auto", false), build: get(o, "build", crate::llm::gpu::Build::default()) };
         c.sanitize();
         Ok(c)
     }
@@ -527,6 +620,9 @@ pub fn build_args(input: &ArgInput, f: &Features) -> Vec<String> {
     push("--host", Some(if o.host_all { "0.0.0.0" } else { "127.0.0.1" }.into()));
     push("--port", Some(input.port.to_string()));
     push("--offline", None);
+    if o.embedding {
+        push("--embedding", None);
+    }
     push(if f.has("--no-webui") { "--no-webui" } else { "--no-ui" }, None);
     push("--log-colors", Some("off".into()));
     // Prompts anderer Programme auf diesem Rechner nicht über `/slots` lesbar machen.
@@ -551,6 +647,12 @@ pub fn build_args(input: &ArgInput, f: &Features) -> Vec<String> {
     push("-ngl", Some(if input.cpu_only { "0".into() } else { o.gpu_layers.arg() }));
     if input.cpu_only && f.has("--device") {
         push("-dev", Some("none".into()));
+    }
+    // MoE-Experten im Arbeitsspeicher (#409): nur, was das Programm kennt.
+    match o.n_cpu_moe {
+        Some(MoeCpu::All) if f.has("--cpu-moe") => push("-cmoe", None),
+        Some(MoeCpu::N(n)) if f.has("--n-cpu-moe") => push("-ncmoe", Some(n.to_string())),
+        _ => {}
     }
     if f.fa_value {
         push("-fa", Some(o.flash_attn.as_str().into()));
@@ -779,6 +881,23 @@ mod tests {
         let c: LlamaServerCfg = serde_json::from_value(serde_json::json!({"program": " C:\\llama\\llama-server.exe ", "model_dirs": ["D:\\m", "d:\\M", 5, ""], "max_loaded": 9, "idle_minutes": "x"})).unwrap();
         assert_eq!((c.program.as_str(), c.model_dirs.len(), c.max_loaded(), c.idle_minutes()), (r"C:\llama\llama-server.exe", 1, 4, 10));
         assert_eq!(serde_json::to_value(LlamaServerCfg::default()).unwrap(), serde_json::json!({}));
+        // Build-Wahl (#482): Standard CPU (nicht geschrieben), Unbekanntes = CPU, andere Werte bleiben erhalten
+        use crate::llm::gpu::Build;
+        assert_eq!(c.build, Build::Cpu);
+        for b in [Build::Vulkan, Build::Cuda] {
+            let x = LlamaServerCfg { build: b, ..Default::default() };
+            let j = serde_json::to_value(&x).unwrap();
+            assert_eq!(j, serde_json::json!({ "build": b.as_str() }));
+            assert_eq!(serde_json::from_value::<LlamaServerCfg>(j).unwrap().build, b);
+        }
+        assert_eq!(serde_json::from_value::<LlamaServerCfg>(serde_json::json!({"build": "rocm"})).unwrap().build, Build::Cpu);
+        // Variante „wie der Server“ folgt der Build-Wahl, eine eigene Variante gilt
+        assert_eq!(Backend::Auto.effective(Build::Cpu), Backend::Cpu);
+        assert_eq!(Backend::Auto.effective(Build::Vulkan), Backend::Vulkan);
+        assert_eq!(Backend::Auto.effective(Build::Cuda), if cfg!(windows) { Backend::Cuda } else { Backend::Cpu });
+        assert_eq!(Backend::Vulkan.effective(Build::Cuda), Backend::Vulkan);
+        assert_eq!(Backend::Cpu.effective(Build::Vulkan), Backend::Cpu);
+        assert_eq!(Backend::Cuda.effective(Build::Cpu), if cfg!(windows) { Backend::Cuda } else { Backend::Cpu });
     }
 
     #[test]

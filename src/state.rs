@@ -140,8 +140,8 @@ pub fn lang_from_disk(dir: &std::path::Path) -> Option<Lang> {
 
 /// Sprache aus `settings.json` des Datenordners übernehmen (für Prozesse ohne Oberfläche, z. B. die MCP-Brücke).
 pub fn init_lang_from_disk(dir: &std::path::Path) {
-    let l = load_json::<Settings>(&dir.join("settings.json")).map(|s| s.language).unwrap_or(Lang::En);
-    set_lang(l);
+    // Nur lesen (#470): Eine unlesbare Datei legt allein der Hub beiseite und meldet sie, nie die Brücke.
+    set_lang(lang_from_disk(dir).unwrap_or(Lang::En));
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -192,6 +192,10 @@ pub struct Settings {
     pub daily_budget: f64,
     /// Budget je Sitzung in USD (0 = aus): Hinweis, sobald eine einzelne Sitzung es überschreitet (einmal je Sitzung).
     pub session_budget: f64,
+    /// Kontextauslastung der Claude-Sitzungen in der Seitenleiste als Token (`123.456 / 1.000.000`) statt als Prozent
+    /// (seit 3.6.0, #457, Standard aus = Prozent). Lässt sich auch per Klick auf den Wert umschalten. Fehlt in älteren Dateien (aus).
+    #[serde(deserialize_with = "lenient_false")]
+    pub claude_context_tokens: bool,
     /// Agenten-Schnittstelle (MCP): Aus / Nur lesen / Steuern. Standard: Aus.
     pub mcp_level: crate::mcp::McpLevel,
     /// Agenten dürfen auch Sitzungen schließen, die sie nicht selbst angelegt haben.
@@ -285,6 +289,15 @@ pub struct Settings {
     /// begrenzt (`wsl::RECENT_MAX`). Fehlt in älteren Dateien; Unlesbares/Ungültiges wird beim Laden verworfen.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_wsl_recent")]
     pub wsl_recent: std::collections::BTreeMap<String, Vec<String>>,
+    /// Gemerkte Größen ziehbarer Bereiche in Punkten (seit 3.5.1, #452): Schlüssel wie `files_w`, `ticket_side_w`,
+    /// `time_detail_w`, `ed_problems_h`, `ed_references_h`. Fehlt in älteren Dateien (dann die Standardgrößen); Unlesbares
+    /// und Unsinniges wird beim Laden verworfen. Gilt auch mit „Sitzungen merken“ aus (reine Darstellung).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty", deserialize_with = "lenient_panel_sizes")]
+    pub panel_sizes: std::collections::BTreeMap<String, f32>,
+    /// Lage und Größe des Hauptfensters (seit 3.5.1, #452). Fehlt in älteren Dateien (dann die Standardgröße); Unlesbares
+    /// ergibt ebenfalls die Standardgröße. Beim Start an die angeschlossenen Monitore angepasst.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_main_window")]
+    pub main_window: Option<crate::panelsize::MainWindow>,
     /// Umgebung von Paneldeck erben (seit 2.3.0, #175, Standard aus): Terminals starten mit der Umgebung des
     /// Paneldeck-Prozesses statt mit der frisch aus der Registry gelesenen (portable-pty: Prozessumgebung, darüber System-
     /// und Benutzervariablen aus der Registry – so wirkt `setx` sofort). An: genau die Prozessumgebung, z. B. für einen Start
@@ -321,6 +334,24 @@ pub struct Settings {
     /// je Wert den Standard, Zahlen werden auf ihre Grenzen gesetzt.
     #[serde(skip_serializing_if = "crate::chat::compact::CompactSettings::is_default")]
     pub chat_compact: crate::chat::compact::CompactSettings,
+    /// Dein Name für den Platzhalter `{{user}}` in den Systemprompts der Chats (seit 3.6.0, #479). Leer = „user“.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chat_user_name: String,
+    /// Agentenmodus der Chats (seit 3.8.0, #328): `claude_md` (CLAUDE.md zusätzlich lesen, Standard aus), `parallel`
+    /// (Subagenten gleichzeitig, 1–4, Standard 2) und `models` (anderes Modell je Art `explore`/`plan`/`general`). Fehlt
+    /// das Feld, gelten die Standards; Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::agent_mode::AgentSettings::is_default")]
+    pub chat_agent: crate::chat::agent_mode::AgentSettings,
+    /// Gedächtnis über Chats hinweg (seit 3.11.0, #510): `enabled` (Standard aus), `agent_write` (Agenten dürfen Notizen
+    /// anlegen, Standard aus), `confirm` (jede Notiz bestätigen, Standard an). Fehlt das Feld, gelten die Standards;
+    /// Unlesbares ergibt je Wert den Standard.
+    #[serde(skip_serializing_if = "crate::chat::memory::MemorySettings::is_default")]
+    pub chat_memory: crate::chat::memory::MemorySettings,
+    /// Hooks vor und nach Werkzeugaufrufen lokaler Chats (seit 3.11.0, #511): `enabled` (Hauptschalter, Standard aus) und
+    /// `hooks` (`event` `pre_tool_use`/`post_tool_use`, `matcher`, `command`, `timeout_secs`, `enabled`). Nur der Nutzer
+    /// legt sie an. Unlesbare Einträge fallen weg.
+    #[serde(skip_serializing_if = "crate::chat::hooks::HookSettings::is_default")]
+    pub chat_hooks: crate::chat::hooks::HookSettings,
     /// Editor-Reiter (seit 3.0.0, #54): Schrift, große Dateien, automatisch speichern, Suche in Dateien und die drei
     /// Agenten-Schalter (`editor_svc::settings`). Fehlt in älteren Dateien (dann die Standards, Agenten-Schalter aus);
     /// Unlesbares ergibt je Wert den Standard.
@@ -338,6 +369,25 @@ pub struct Settings {
     /// Sekunden der Weltuhren (`time::settings`). Fehlt in älteren Dateien (dann die Standards); Unlesbares je Wert der Standard.
     #[serde(deserialize_with = "crate::time::settings::TimeSettings::lenient", skip_serializing_if = "crate::time::settings::TimeSettings::is_default")]
     pub time: crate::time::settings::TimeSettings,
+    /// Komplett-Sicherung des Datenordners (seit 3.5.2, #468, `full_backup`): `enabled` (Standard an), `dir` (leer =
+    /// `Paneldeck-Backups` neben den Benutzerdaten), `interval_hours` (24, 1–720), `keep` (7, 1–60). Fehlt = Standard;
+    /// Unlesbares je Wert der Standard. Die Datenbank-Sicherung (`backup_*`) bleibt davon unberührt.
+    #[serde(deserialize_with = "crate::full_backup::DataBackupSettings::lenient", skip_serializing_if = "crate::full_backup::DataBackupSettings::is_default")]
+    pub data_backup: crate::full_backup::DataBackupSettings,
+    /// Wissensdatenbank (seit 3.8.0, #458, `knowledge::settings`): `enabled` (Standard aus), `notice_seen`, `embedding`
+    /// (Server, Modell bzw. GGUF-Datei), `auto_chunks` (5, 1–10), `paused`. Fehlt = Standard; Unlesbares je Wert der Standard.
+    #[serde(deserialize_with = "crate::knowledge::KnowledgeSettings::lenient", skip_serializing_if = "crate::knowledge::KnowledgeSettings::is_default")]
+    pub knowledge: crate::knowledge::KnowledgeSettings,
+    /// Lokale Bildgenerierung (seit 3.10.0, #483, `imagegen::settings`): eigenes sd-server-Programm, Build-Wahl (CPU
+    /// Standard), Leerlauf (10 min, 0 = aus, 1–60), Modellordner, weitere Modellordner, Speicherkonflikt prüfen,
+    /// Sprachmodell danach wieder laden, Galerie sichern. Fehlt = Standard; Unlesbares je Wert der Standard.
+    #[serde(deserialize_with = "crate::imagegen::settings::ImageGenSettings::lenient", skip_serializing_if = "crate::imagegen::settings::ImageGenSettings::is_default")]
+    pub image_gen: crate::imagegen::settings::ImageGenSettings,
+    /// Kontextmenü im Dateimanager (seit 3.11.0, #525, `ctxmenu::Settings`): `adopted` (Zustand des Systems schon
+    /// übernommen), `on` (eingeschaltete Einträge), `profile_submenu`, `win11`. Fehlt = beim nächsten Start vom System
+    /// übernehmen (bisherige Einträge an, alles Neue aus); Unlesbares ebenso.
+    #[serde(deserialize_with = "crate::ctxmenu::Settings::lenient")]
+    pub context_menu: crate::ctxmenu::Settings,
 }
 
 /// Liste von Texten tolerant lesen: Einträge mit falschem Typ fallen weg, ein falscher Typ insgesamt ergibt eine leere Liste.
@@ -373,6 +423,27 @@ fn lenient_wsl_recent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::col
     }
     crate::wsl::sanitize_recent(&mut m);
     Ok(m)
+}
+
+/// `panel_sizes` tolerant lesen (#452): kein Objekt oder ein Eintrag mit falschem Typ/Wert wird verworfen.
+fn lenient_panel_sizes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, f32>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let mut m = std::collections::BTreeMap::new();
+    if let serde_json::Value::Object(o) = v {
+        for (k, x) in o {
+            if let Some(n) = x.as_f64() {
+                m.insert(k, n as f32);
+            }
+        }
+    }
+    crate::panelsize::sanitize(&mut m);
+    Ok(m)
+}
+
+/// `main_window` tolerant lesen (#452): Unlesbares oder Unsinniges ergibt `None` (Standardgröße).
+fn lenient_main_window<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<crate::panelsize::MainWindow>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<crate::panelsize::MainWindow>(v).ok().filter(|w| w.valid()))
 }
 
 /// Was das Mausrad in einem Vollbildprogramm (alternativer Bildschirm) tut, das keine Mausereignisse angefordert hat.
@@ -426,6 +497,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             daily_budget: 0.0,
             session_budget: 0.0,
+            claude_context_tokens: false,
             mcp_level: crate::mcp::McpLevel::Off,
             mcp_close_any: false,
             mcp_session_env: false,
@@ -457,6 +529,8 @@ impl Default for Settings {
             claude_bypass_dropped: false,
             bundled_conpty: true,
             wsl_recent: Default::default(),
+            panel_sizes: Default::default(),
+            main_window: None,
             inherit_env: false,
             program_notify: true,
             bell_toast: false,
@@ -465,10 +539,19 @@ impl Default for Settings {
             theme_checks_off: Vec::new(),
             chat_prompt_parts: Default::default(),
             chat_compact: Default::default(),
+            chat_user_name: String::new(),
+            chat_agent: Default::default(),
+            chat_memory: Default::default(),
+            chat_hooks: Default::default(),
             editor: Default::default(),
+
             tutorial_whats_new: false,
             llamacpp_hint_dismissed: false,
             time: Default::default(),
+            data_backup: Default::default(),
+            knowledge: Default::default(),
+            image_gen: Default::default(),
+            context_menu: Default::default(),
         }
     }
 }
@@ -494,7 +577,8 @@ pub struct SessionMeta {
     pub claude: bool,
     /// Zusätzliche claude-Optionen (Modell, Permission-Mode).
     pub claude_args: String,
-    /// Konversations-ID der Claude-Sitzung (aus den Hooks).
+    /// Konversations-ID der Claude-Sitzung (aus den Hooks); leer = keine bekannt, [`CONV_PENDING`] = neu begonnen, aber noch
+    /// nicht gemeldet.
     pub claude_session: String,
     /// Es wurde bereits ein Prompt gesendet, also gibt es etwas zum Fortsetzen.
     pub claude_started: bool,
@@ -541,6 +625,12 @@ pub struct SessionMeta {
     /// leer (vom Nutzer gestartet und nie von einem Agenten beschrieben). Ungültige Werte laden als leer.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_chain")]
     pub agent_chain: Vec<u64>,
+    /// Von einem Chat abgeleitet (seit 3.12.0, #527): ein Chat (oder eine so markierte Sitzung) hat diese Sitzung über
+    /// MCP angelegt oder in sie geschrieben. Agenten darin bekommen höchstens die Stufe Steuern – wie Chats selbst –,
+    /// damit ein Chat nicht über eine Claude-Sitzung zu „Verwalten“ kommt. Fehlt in der Datei, solange `false`; ältere
+    /// Versionen übergehen das Feld.
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
+    pub chat_rooted: bool,
     /// Claude-Sitzung (seit 2.3.0): „Neu laden“/„Neu starten“ setzt die Konversation fort (`--resume`) statt eine neue
     /// zu beginnen. Standard an (so verhielt sich der Neustart bisher); fehlt in der Datei, solange es an ist.
     /// Ab 2.4.1 (#302) nur noch Spiegel von `claude_resume_mode` für ältere Versionen: `false` = „Aus“, sonst an.
@@ -558,6 +648,209 @@ pub struct SessionMeta {
     /// unlesbare oder geschützte Einträge laden nicht.
     #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "crate::session_env::lenient_list")]
     pub env: Vec<crate::session_env::EnvVar>,
+    /// Eigener Startbefehl der Sitzung (seit 3.4.1, #422): eine oder mehrere Zeilen, die bei jedem Start der Shell
+    /// (Anlegen, Programmstart, Neu laden/Neustart) nach dem Startbefehl des Profils eingegeben werden – jede Zeile mit
+    /// Enter. Nur für Terminals ohne Claude; nur der Nutzer setzt ihn (Dialog „Neue Sitzung“, Einstellungen der
+    /// Sitzung, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ lädt als leer.
+    #[serde(skip_serializing_if = "String::is_empty", deserialize_with = "lenient_startup")]
+    pub startup: String,
+    /// Herkunft einer von einem Agenten per MCP angelegten Sitzung (seit 3.5.1, #450): `"external"` (Agent ohne
+    /// Paneldeck-Sitzung), die Kennung der anlegenden Paneldeck-Sitzung (Zahl) oder `"closed"` (die anlegende Sitzung ist
+    /// geschlossen, das Kind gehört keinem Agenten mehr). Fehlt bei vom Nutzer angelegten Sitzungen. Nur beim Speichern
+    /// aus `McpState::created` gefüllt und beim Laden dorthin übernommen (danach im Speicher leer); Unlesbares lädt als
+    /// fehlend (= vom Nutzer angelegt, das Engste).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentCreator::lenient")]
+    pub agent_creator: Option<AgentCreator>,
+    /// Besitzer der Sitzung für die Agenten-Schnittstelle (seit 3.7.0, #460), nur wenn er vom Anleger abweicht:
+    /// `"user"` (der Nutzer hat den Besitz zurückgenommen), `"none"` (zurückgegeben, gehört keinem Agenten),
+    /// `"external"` (alle Agenten außerhalb von Paneldeck), die Kennung einer Paneldeck-Sitzung (Zahl) oder
+    /// `{"bridge": "<16 Hex>", "pid": <Zahl>}` (eine bestimmte MCP-Brücke außerhalb von Paneldeck; der Schlüssel ist ein
+    /// Hash aus PID und Startzeit des Brücken-Prozesses, vom Hub selbst gebildet). Fehlt: Besitzer = Anleger
+    /// (`agent_creator`) bzw. der Nutzer. Wie `agent_creator` nur beim Speichern gefüllt und beim Laden in den Speicher
+    /// übernommen; Unlesbares lädt als fehlend. Ältere Versionen ignorieren das Feld.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "AgentOwner::lenient")]
+    pub agent_owner: Option<AgentOwner>,
+    /// Kurzer, eindeutiger Name der Sitzung für Agenten (seit 3.7.0, #460, `handle` in den MCP-Antworten), aus dem
+    /// Sitzungsnamen gebildet und für die Lebensdauer der Sitzung fest. Nur beim Speichern gefüllt und beim Laden in den
+    /// Speicher übernommen; Unlesbares (falscher Typ, ungültige Zeichen) lädt als fehlend und wird neu vergeben.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_handle")]
+    pub handle: Option<String>,
+    /// Zusatzordner eines Chats (seit 3.10.0, #508, wie `--add-dir`): weitere Ordner, in denen die Agenten-Werkzeuge
+    /// dieselben Rechte haben wie im Arbeitsordner (`cwd`). Nur der Nutzer setzt sie (Dialog „Neuer Chat“, Einstellungen
+    /// des Chats, Duplizieren), nie ein Agent. Fehlt in der Datei, wenn leer; ein falscher Typ oder Einträge, die keine
+    /// Texte sind, laden als leer bzw. fallen weg.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "lenient_extra_dirs")]
+    pub extra_dirs: Vec<String>,
+    /// Terminal als Administrator starten (seit 3.11.0, #533), unabhängig vom Profil: externes Fenster nach der
+    /// UAC-Abfrage wie bei einem Administrator-Profil. Nur der Nutzer setzt es (Dialog „Neue Sitzung“, Kontextmenü
+    /// „Als Administrator neu starten“), nie ein Agent, keine Vorlage, kein Duplikat. Fehlt in der Datei, wenn aus; nur ein
+    /// echtes `true` schaltet es ein (falscher Typ lädt als aus).
+    #[serde(skip_serializing_if = "std::ops::Not::not", deserialize_with = "lenient_bool_false")]
+    pub admin: bool,
+}
+
+impl SessionMeta {
+    /// Startet die Sitzung als Administrator (#533)? Eigene Wahl der Sitzung oder ein Administrator-Profil; Chats nie.
+    pub fn runs_as_admin(&self, profile: Option<&Profile>) -> bool {
+        self.kind == SessionKind::Terminal && (self.admin || profile.is_some_and(|p| p.admin))
+    }
+}
+
+/// Nur ein echtes `true` schaltet ein; ein falscher Typ lädt als aus (das Engere).
+fn lenient_bool_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_bool().unwrap_or(false))
+}
+
+/// Höchstzahl der Zusatzordner eines Chats (#508).
+pub const MAX_CHAT_EXTRA_DIRS: usize = 20;
+/// Längster Pfad eines Zusatzordners in Zeichen (längere Einträge fallen weg).
+pub const MAX_EXTRA_DIR_LEN: usize = 1024;
+
+/// Zusatzordner bereinigen (#508): ohne Rand, ohne leere und doppelte Einträge (Groß-/Kleinschreibung und Trenner am
+/// Ende egal), höchstens [`MAX_CHAT_EXTRA_DIRS`].
+pub fn clean_extra_dirs(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    // Review 3.10.0: überlange Einträge verwerfen; sobald die Liste voll ist, nichts mehr prüfen
+    for d in list.iter().map(|d| d.trim()).filter(|d| !d.is_empty() && d.chars().count() <= MAX_EXTRA_DIR_LEN) {
+        if out.len() >= MAX_CHAT_EXTRA_DIRS {
+            break;
+        }
+        let key = crate::claude_opts::path_key(d);
+        if !out.iter().any(|o| crate::claude_opts::path_key(o) == key) {
+            out.push(d.to_string());
+        }
+    }
+    out
+}
+
+fn lenient_extra_dirs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    let list: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    Ok(clean_extra_dirs(&list))
+}
+
+/// Wem eine Sitzung für die Agenten-Schnittstelle gehört, so wie es in `state.json` steht (#460).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AgentOwner {
+    /// Der Nutzer (Besitz zurückgenommen).
+    User,
+    /// Kein Agent (Besitz zurückgegeben).
+    Nobody,
+    /// Alle Agenten außerhalb von Paneldeck (wie vor 3.7.0).
+    External,
+    /// Der Agent in dieser Paneldeck-Sitzung.
+    Session(u64),
+    /// Eine bestimmte MCP-Brücke außerhalb von Paneldeck: Schlüssel (16 Hex-Zeichen) und PID ihres Prozesses.
+    Bridge { key: String, pid: u32 },
+}
+
+/// Gültiger Brücken-Schlüssel: genau 16 Kleinbuchstaben-Hex-Zeichen.
+pub fn valid_bridge_key(k: &str) -> bool {
+    k.len() == 16 && k.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Gültiger Kurzname einer Sitzung (#460): 1–32 Zeichen aus `a-z`, `0-9` und `-`, beginnt mit einem Buchstaben.
+pub fn valid_handle(h: &str) -> bool {
+    (1..=32).contains(&h.len()) && h.starts_with(|c: char| c.is_ascii_lowercase()) && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn lenient_handle<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().filter(|h| valid_handle(h)).map(str::to_string))
+}
+
+impl AgentOwner {
+    /// Nachsichtig lesen: `"user"`, `"none"`, `"external"`, eine Sitzungskennung > 0 oder `{"bridge", "pid"}` mit
+    /// gültigem Schlüssel und PID > 0; alles andere zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match &v {
+            serde_json::Value::String(s) if s == "user" => Some(AgentOwner::User),
+            serde_json::Value::String(s) if s == "none" => Some(AgentOwner::Nobody),
+            serde_json::Value::String(s) if s == "external" => Some(AgentOwner::External),
+            serde_json::Value::Number(n) => n.as_u64().filter(|n| *n > 0).map(AgentOwner::Session),
+            serde_json::Value::Object(o) => match (o.get("bridge").and_then(|k| k.as_str()), o.get("pid").and_then(|p| p.as_u64())) {
+                (Some(k), Some(pid)) if valid_bridge_key(k) && pid > 0 && pid <= u32::MAX as u64 => Some(AgentOwner::Bridge { key: k.to_string(), pid: pid as u32 }),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+}
+
+impl Serialize for AgentOwner {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            AgentOwner::User => s.serialize_str("user"),
+            AgentOwner::Nobody => s.serialize_str("none"),
+            AgentOwner::External => s.serialize_str("external"),
+            AgentOwner::Session(id) => s.serialize_u64(*id),
+            AgentOwner::Bridge { key, pid } => serde_json::json!({"bridge": key, "pid": pid}).serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentOwner {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AgentOwner::lenient(d)?.ok_or_else(|| serde::de::Error::custom("agent_owner: \"user\", \"none\", \"external\", a session id or {\"bridge\", \"pid\"}"))
+    }
+}
+
+/// Wer eine Sitzung per MCP angelegt hat, so wie es in `state.json` steht (#450).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentCreator {
+    /// Ein Agent ohne Paneldeck-Sitzung.
+    External,
+    /// Der Agent in dieser Paneldeck-Sitzung (Kennungen werden nie wiederverwendet).
+    Session(u64),
+    /// Die anlegende Sitzung ist geschlossen.
+    Closed,
+}
+
+impl AgentCreator {
+    /// Nachsichtig lesen: `"external"`, `"closed"` oder eine Sitzungskennung > 0; alles andere zählt als fehlend.
+    fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        Ok(match &v {
+            serde_json::Value::String(s) if s == "external" => Some(AgentCreator::External),
+            serde_json::Value::String(s) if s == "closed" => Some(AgentCreator::Closed),
+            serde_json::Value::Number(n) => n.as_u64().filter(|n| *n > 0).map(AgentCreator::Session),
+            _ => None,
+        })
+    }
+}
+
+impl Serialize for AgentCreator {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            AgentCreator::External => s.serialize_str("external"),
+            AgentCreator::Closed => s.serialize_str("closed"),
+            AgentCreator::Session(id) => s.serialize_u64(*id),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentCreator {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        AgentCreator::lenient(d)?.ok_or_else(|| serde::de::Error::custom("agent_creator: \"external\", \"closed\" or a session id"))
+    }
+}
+
+/// Höchstlänge des Startbefehls einer Sitzung (Zeichen).
+pub const MAX_SESSION_STARTUP: usize = 4000;
+
+/// Startbefehl einer Sitzung bereinigen (#422): Zeilenenden vereinheitlicht (`\n`), Steuerzeichen außer Tab entfernt,
+/// Leerzeichen am Zeilenende und leere Zeilen weg, höchstens [`MAX_SESSION_STARTUP`] Zeichen.
+pub fn clean_session_startup(s: &str) -> String {
+    let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).take(MAX_SESSION_STARTUP).collect();
+    s.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// `startup` nachsichtig lesen: nur ein Text zählt (bereinigt), alles andere lädt als leer (auch `templates.json`, #534).
+pub(crate) fn lenient_startup<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_str().map(clean_session_startup).unwrap_or_default())
 }
 
 /// „Fortsetzen nach Neustart“ einer Claude-Sitzung (#302).
@@ -571,7 +864,16 @@ pub enum ResumeMode {
     Continue,
     /// Bei jedem Neu laden/Neustart die Konversation aus der Liste des Arbeitsordners auswählen.
     Pick,
+    /// Erster Start neu, ab dem ersten Neu laden/Neustart `claude --resume <eigene Konversation der Sitzung>` (#535).
+    /// Ältere Versionen kennen den Wert nicht und lesen ihn als `Continue` (`claude_continue` bleibt an).
+    Own,
 }
+
+/// Platzhalter in [`SessionMeta::claude_session`], nur im Modus [`ResumeMode::Own`] (#535): Die Sitzung soll eine neue
+/// Konversation beginnen bzw. hat es getan, aber der erste SessionStart fehlt noch. Ein weiterer Start (auch nach einem
+/// Programmstart) beginnt dann wieder neu – anders als bei leerer ID (Hooks aus), die `--continue` bedeutet und hier eine
+/// fremde Konversation des Ordners übernähme. Nie die ID einer echten Konversation (Nil-UUID).
+pub const CONV_PENDING: &str = "00000000-0000-0000-0000-000000000000";
 
 impl ResumeMode {
     /// Aus `claude_continue` (Dateien vor 2.4.1).
@@ -719,7 +1021,14 @@ impl Default for SessionMeta {
             claude_resume_mode: None,
             claude_opts: Default::default(),
             agent_chain: Vec::new(),
+            chat_rooted: false,
             env: Vec::new(),
+            startup: String::new(),
+            agent_creator: None,
+            agent_owner: None,
+            handle: None,
+            extra_dirs: Vec::new(),
+            admin: false,
         }
     }
 }
@@ -1018,15 +1327,10 @@ pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
+/// JSON-Datendatei laden. `None` = fehlt oder unlesbar; eine unlesbare Datei (Lese-/UTF-8-/JSON-Fehler) wird zu
+/// `<name>.unlesbar-<zeit>.json` umbenannt und beim Start gemeldet (#470, `datafile`).
 pub fn load_json<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> Option<T> {
-    let s = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(strip_bom(&s)) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            backup_corrupt(path);
-            None
-        }
-    }
+    crate::datafile::load_json(path)
 }
 
 /// Atomar schreiben (erst temporäre Datei, dann umbenennen).
@@ -1039,6 +1343,10 @@ pub fn save_json<T: Serialize>(path: &std::path::Path, value: &T) {
 /// Schreibt über eine temporäre Datei daneben und benennt sie dann um – ein Absturz mitten im
 /// Schreiben hinterlässt nie eine halb geschriebene Zieldatei.
 pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    // Unlesbar und nicht beiseitezulegen (#470): in diesem Lauf nie überschreiben.
+    if crate::datafile::is_blocked(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {}", path.display(), t("nicht gespeichert (beim Start unlesbar)", "not saved (unreadable at start)"))));
+    }
     let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
     name.push(".tmp");
     let tmp = path.with_file_name(name);
@@ -1092,13 +1400,20 @@ pub fn backup_corrupt(path: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// Zustand tolerant laden: eine einzelne ungültige Sitzung verwirft nicht alles. Gibt (Zustand, Hinweistext) zurück.
+/// Ganz unlesbar (Lesefehler, kein UTF-8, kein JSON-Objekt): umbenannt zu `state.unlesbar-<zeit>.json` und im
+/// Startdialog gemeldet (#470, `datafile`); einzelne ungültige Teile: übersprungen, Kopie `state.defekt-<sek>.json`.
 pub fn load_saved(path: &std::path::Path) -> (SavedState, Option<String>) {
-    let Ok(text) = std::fs::read_to_string(path) else { return (SavedState::default(), None) };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(strip_bom(&text)) else {
-        let b = backup_corrupt(path);
-        let bk = b.map(|p| p.display().to_string()).unwrap_or_default();
-        let msg = if lang() == Lang::De { format!("Zustandsdatei war beschädigt – Sicherung: {bk}") } else { format!("State file was corrupt – backup: {bk}") };
-        return (SavedState::default(), Some(msg));
+    let crate::datafile::Text::Ok(text) = crate::datafile::read_text(path) else { return (SavedState::default(), None) };
+    let mut v = match serde_json::from_str::<serde_json::Value>(strip_bom(&text)) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::NotObject);
+            return (SavedState::default(), None);
+        }
+        Err(e) => {
+            crate::datafile::quarantine(path, crate::datafile::Reason::Invalid(e.to_string()));
+            return (SavedState::default(), None);
+        }
     };
     let sessions_v = v.as_object_mut().and_then(|o| o.remove("sessions"));
     let mut note: Option<String> = None;
@@ -1156,6 +1471,8 @@ impl Settings {
         self.cmd_notify_secs = self.cmd_notify_secs.min(3600);
         self.backup_interval_hours = self.backup_interval_hours.min(720);
         self.backup_keep = self.backup_keep.clamp(1, 50);
+        self.data_backup.sanitize();
+        self.image_gen.sanitize();
         // auf den nächsten erlaubten Wert einrasten (0 aus einer alten/handbearbeiteten Datei → Standard 25)
         self.undo_steps = if self.undo_steps == 0 { 25 } else { *UNDO_STEP_CHOICES.iter().min_by_key(|c| c.abs_diff(self.undo_steps)).unwrap_or(&25) };
         for p in &mut self.profiles {
@@ -1526,6 +1843,27 @@ mod tests {
     }
 
     #[test]
+    fn panel_sizes_and_main_window_back_compat_and_roundtrip() {
+        // Alte Datei ohne die Felder: Standard, und die Felder werden nicht geschrieben.
+        let s: Settings = serde_json::from_str(r#"{"language":"De"}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none());
+        let j = serde_json::to_value(&s).unwrap();
+        assert!(j.get("panel_sizes").is_none() && j.get("main_window").is_none());
+        // Kaputte Werte: Standard statt Ladefehler, brauchbare Einträge bleiben.
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": 5, "main_window": "x", "confirm_close": false}"#).unwrap();
+        assert!(s.panel_sizes.is_empty() && s.main_window.is_none() && !s.confirm_close);
+        let s: Settings = serde_json::from_str(r#"{"panel_sizes": {"files_w": 320.5, "bad": "x", "huge": 1e9, "tiny": 1}, "main_window": {"x": -32000, "y": -32000, "w": 160, "h": 28}}"#).unwrap();
+        assert_eq!(s.panel_sizes.len(), 1);
+        assert_eq!(s.panel_sizes["files_w"], 320.5);
+        assert!(s.main_window.is_none(), "minimiertes Fenster wird nicht gemerkt");
+        let mut s = s;
+        s.main_window = Some(crate::panelsize::MainWindow { x: 40.0, y: 30.0, w: 1300.0, h: 800.0, maximized: true, ppp: 1.25 });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.panel_sizes, s.panel_sizes);
+        assert_eq!(back.main_window, s.main_window);
+    }
+
+    #[test]
     fn wsl_recent_back_compat_and_roundtrip() {
         // settings.json von 2.2.0 (ohne das Feld) lädt mit leerer Liste und schreibt das Feld nicht.
         let old = r#"{"language":"De","remember_sessions":false}"#;
@@ -1790,6 +2128,57 @@ mod kind_tests {
     }
 
     #[test]
+    fn agent_creator_roundtrip_and_lenient_loading() {
+        // Ohne Feld (vom Nutzer angelegt, Dateien vor 3.5.1): fehlt, und es wird auch nicht geschrieben.
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!(m.agent_creator, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("agent_creator"));
+        for (c, json) in [(AgentCreator::External, r#""agent_creator":"external""#), (AgentCreator::Closed, r#""agent_creator":"closed""#), (AgentCreator::Session(7), r#""agent_creator":7"#)] {
+            let s = serde_json::to_string(&SessionMeta { id: 9, agent_creator: Some(c), ..SessionMeta::default() }).unwrap();
+            assert!(s.contains(json), "{s}");
+            let back: SessionMeta = serde_json::from_str(&s).unwrap();
+            assert_eq!(back.agent_creator, Some(c));
+        }
+        // Fremdes lädt als fehlend (= vom Nutzer angelegt: kein Agent darf sie deshalb schließen), die Sitzung bleibt.
+        for bad in [r#"0"#, r#"-4"#, r#"1.5"#, r#""External""#, r#""session""#, r#"true"#, r#"null"#, r#"[5]"#, r#"{"session":5}"#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_creator":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!(m.agent_creator, None, "{bad}");
+            assert_eq!(m.id, 4);
+        }
+    }
+
+    /// #460: Besitzer und Kurzname sind optionale Felder – ohne sie (ältere Dateien) fehlen sie und werden nicht
+    /// geschrieben; Unlesbares lädt als fehlend, die Sitzung bleibt.
+    #[test]
+    fn agent_owner_and_handle_roundtrip_and_lenient_loading() {
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert_eq!((m.agent_owner.clone(), m.handle.clone()), (None, None));
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(!s.contains("agent_owner") && !s.contains("handle"), "{s}");
+        let key = "0123456789abcdef".to_string();
+        for (o, json) in [
+            (AgentOwner::User, r#""agent_owner":"user""#.to_string()),
+            (AgentOwner::Nobody, r#""agent_owner":"none""#.to_string()),
+            (AgentOwner::External, r#""agent_owner":"external""#.to_string()),
+            (AgentOwner::Session(7), r#""agent_owner":7"#.to_string()),
+            (AgentOwner::Bridge { key: key.clone(), pid: 4242 }, format!(r#""agent_owner":{{"bridge":"{key}","pid":4242}}"#)),
+        ] {
+            let s = serde_json::to_string(&SessionMeta { id: 9, agent_owner: Some(o.clone()), handle: Some("api-2".into()), ..SessionMeta::default() }).unwrap();
+            assert!(s.contains(&json) && s.contains(r#""handle":"api-2""#), "{s}");
+            let back: SessionMeta = serde_json::from_str(&s).unwrap();
+            assert_eq!((back.agent_owner, back.handle.as_deref()), (Some(o), Some("api-2")));
+        }
+        for bad in [r#"0"#, r#""User""#, r#""closed""#, r#"true"#, r#"null"#, r#"{"bridge":"xyz","pid":1}"#, r#"{"bridge":"0123456789abcdef","pid":0}"#, r#"{"bridge":"0123456789ABCDEF","pid":3}"#, r#"{"pid":3}"#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"agent_owner":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!((m.agent_owner, m.id), (None, 4), "{bad}");
+        }
+        for bad in [r#""""#, r#""API""#, r#""2api""#, r#""a b""#, r#"5"#, r#""-a""#, r#""abcdefghijklmnopqrstuvwxyzabcdefg""#] {
+            let m: SessionMeta = serde_json::from_str(&format!(r#"{{"id":4,"handle":{bad}}}"#)).unwrap_or_else(|e| panic!("{bad}: {e}"));
+            assert_eq!((m.handle, m.id), (None, 4), "{bad}");
+        }
+    }
+
+    #[test]
     fn chat_kind_roundtrip_and_unknown_kind_is_terminal() {
         let m = SessionMeta { id: 7, kind: SessionKind::Chat, chat: Some(ChatMeta { server: "echo".into(), model: "m1".into() }), ..SessionMeta::default() };
         let s = serde_json::to_string(&m).unwrap();
@@ -1892,6 +2281,7 @@ mod kind_tests {
             (ResumeMode::Off, false, Some(r#""claude_resume_mode":"off""#)),
             (ResumeMode::Continue, true, None),
             (ResumeMode::Pick, true, Some(r#""claude_resume_mode":"pick""#)),
+            (ResumeMode::Own, true, Some(r#""claude_resume_mode":"own""#)),
         ] {
             let mut meta = SessionMeta { id: 2, claude: true, ..SessionMeta::default() };
             meta.set_resume_mode(m);
@@ -1912,6 +2302,90 @@ mod kind_tests {
         assert_eq!((m.id, m.resume_mode()), (3, ResumeMode::Off));
         let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_resume_mode":7}"#).unwrap();
         assert_eq!(m.resume_mode(), ResumeMode::Continue);
+        // #535: „own“ lesen wie „pick“; eine ältere Version kennt den Wert nicht und fällt mit `claude_continue: true`
+        // auf „Fortsetzen“ zurück (hier nachgestellt: unbekannter Wert + `claude_continue`)
+        let m: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"own"}"#).unwrap();
+        assert_eq!(m.resume_mode(), ResumeMode::Own);
+        let old_reader: SessionMeta = serde_json::from_str(r#"{"id":3,"claude_continue":true,"claude_resume_mode":"unbekannt"}"#).unwrap();
+        assert_eq!(old_reader.resume_mode(), ResumeMode::Continue);
+    }
+
+    /// #508: Zusatzordner eines Chats – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen laden als
+    /// leer, doppelte und leere Einträge fallen weg, höchstens [`MAX_CHAT_EXTRA_DIRS`].
+    #[test]
+    fn chat_extra_dirs_are_optional_and_round_trip() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","kind":"chat"}"#).unwrap();
+        assert!(old.extra_dirs.is_empty());
+        assert!(!serde_json::to_string(&old).unwrap().contains("extra_dirs"), "leer wird nicht geschrieben");
+        let m = SessionMeta { id: 2, extra_dirs: vec![r"D:\lib".into(), "/srv/x".into()], ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""extra_dirs":["D:\\lib","/srv/x"]"#), "{s}");
+        assert_eq!(serde_json::from_str::<SessionMeta>(&s).unwrap().extra_dirs, m.extra_dirs);
+        for bad in [r#"{"id":3,"extra_dirs":"D:\\lib"}"#, r#"{"id":3,"extra_dirs":7}"#, r#"{"id":3,"extra_dirs":null}"#, r#"{"id":3,"extra_dirs":{"a":1}}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert!(m.id == 3 && m.extra_dirs.is_empty(), "{bad}");
+        }
+        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"extra_dirs":[" D:\\lib ", 5, "", "d:/LIB/", "E:\\x"]}"#).unwrap();
+        assert_eq!(m.extra_dirs, [r"D:\lib", r"E:\x"], "ohne Rand, ohne Nicht-Texte, leere und doppelte");
+        let many: Vec<String> = (0..30).map(|i| format!(r"C:\d{i}")).collect();
+        assert_eq!(clean_extra_dirs(&many).len(), MAX_CHAT_EXTRA_DIRS);
+        // Review 3.10.0: überlange Pfade fallen weg
+        let long = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN));
+        assert_eq!(clean_extra_dirs(&[long, r"D:\ok".into()]), [r"D:\ok"]);
+        let edge = format!(r"D:\{}", "x".repeat(MAX_EXTRA_DIR_LEN - 3));
+        assert_eq!(clean_extra_dirs(std::slice::from_ref(&edge)), [edge]);
+    }
+
+    /// #533: „Als Administrator“ je Sitzung – alte Dateien ohne Feld laden als aus, aus wird nicht geschrieben, nur ein
+    /// echtes `true` schaltet ein; wirksam ist die Wahl der Sitzung oder ein Administrator-Profil, bei Chats nie.
+    #[test]
+    fn session_admin_is_optional_strict_and_combines_with_the_profile() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","shell_id":"pwsh"}"#).unwrap();
+        assert!(!old.admin);
+        assert!(!serde_json::to_string(&old).unwrap().contains("admin"), "aus wird nicht geschrieben");
+        let m = SessionMeta { id: 2, admin: true, ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""admin":true"#), "{s}");
+        assert!(serde_json::from_str::<SessionMeta>(&s).unwrap().admin);
+        for bad in [r#"{"id":3,"admin":"true"}"#, r#"{"id":3,"admin":1}"#, r#"{"id":3,"admin":null}"#, r#"{"id":3,"admin":[true]}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert!(m.id == 3 && !m.admin, "{bad}");
+        }
+        let admin_profile = Profile { id: 7, admin: true, ..Profile::default() };
+        let plain_profile = Profile { id: 8, ..Profile::default() };
+        let plain = SessionMeta::default();
+        assert!(!plain.runs_as_admin(None));
+        assert!(!plain.runs_as_admin(Some(&plain_profile)));
+        assert!(plain.runs_as_admin(Some(&admin_profile)), "Administrator-Profil");
+        assert!(m.runs_as_admin(None), "eigene Wahl der Sitzung ohne Profil");
+        assert!(m.runs_as_admin(Some(&plain_profile)), "eigene Wahl schlägt ein normales Profil");
+        let chat = SessionMeta { kind: SessionKind::Chat, admin: true, ..SessionMeta::default() };
+        assert!(!chat.runs_as_admin(Some(&admin_profile)), "Chats nie");
+    }
+
+    /// #422: eigener Startbefehl der Sitzung – alte Dateien ohne Feld laden, leer wird nicht geschrieben, falsche Typen
+    /// laden als leer, der Wert übersteht die Rundreise bereinigt.
+    #[test]
+    fn session_startup_is_optional_and_round_trips() {
+        let old: SessionMeta = serde_json::from_str(r#"{"id":1,"name":"a","shell_id":"pwsh"}"#).unwrap();
+        assert_eq!((old.id, old.startup.as_str()), (1, ""));
+        let s = serde_json::to_string(&old).unwrap();
+        assert!(!s.contains("startup"), "leer wird nicht geschrieben: {s}");
+        let m = SessionMeta { id: 2, startup: "cd src\nnpm run dev".into(), ..SessionMeta::default() };
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""startup":"cd src\nnpm run dev""#), "{s}");
+        let back: SessionMeta = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.startup, "cd src\nnpm run dev");
+        for bad in [r#"{"id":3,"startup":7}"#, r#"{"id":3,"startup":["x"]}"#, r#"{"id":3,"startup":null}"#] {
+            let m: SessionMeta = serde_json::from_str(bad).unwrap();
+            assert_eq!((m.id, m.startup.as_str()), (3, ""), "{bad}");
+        }
+        // Von Hand geschrieben: CRLF, Steuerzeichen, Leerzeilen werden bereinigt.
+        let m: SessionMeta = serde_json::from_str(r#"{"id":4,"startup":"echo a  \r\n\r\n\u001b[31mecho b\u0003"}"#).unwrap();
+        assert_eq!(m.startup, "echo a\n[31mecho b");
+        assert_eq!(clean_session_startup(&"x".repeat(MAX_SESSION_STARTUP + 10)).chars().count(), MAX_SESSION_STARTUP);
+        assert_eq!(clean_session_startup("  \n\t\n"), "");
+        assert_eq!(clean_session_startup("\tgo run ."), "\tgo run .", "Einrückung bleibt");
     }
 
     #[test]

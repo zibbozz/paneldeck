@@ -1,0 +1,7 @@
+{
+  "name": "paneldeck-langpack-tsgo",
+  "private": true,
+  "dependencies": {
+    "@typescript/native-preview-win32-x64": "7.0.0-dev.20260707.2"
+  }
+}

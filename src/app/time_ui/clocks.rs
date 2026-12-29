@@ -1,18 +1,28 @@
 //! Unterreiter „Weltuhren“: Stadt/Zeitzone, Uhrzeit, Datum, Abstand zur lokalen Zeit; analog oder digital.
+//! Seit 3.5.0 (#412) mit Zeitzonen-Kürzel („14:05 PST“, abschaltbar in den Optionen) und Kürzel-Suche in der Zonensuche.
 
-use super::{row, rows, Env, Sub, TimeUi};
+use super::{row_ext, rows, Env, Sub, TimeUi};
 use crate::state::Lang;
 use crate::style;
 use crate::time::settings::TimeSettings;
+use crate::time::tzabbr;
 use crate::time::worldclock::{self, ClockView, WorldClock};
 use crate::time::store;
-use eframe::egui::{self, Color32, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 impl TimeUi {
     pub(super) fn clock_list(&mut self, ui: &mut Ui, env: &Env, settings: &TimeSettings) {
         let lang = env.lang;
-        let idx: Vec<usize> = (0..self.data.clocks.len()).filter(|&i| self.matches(4, &format!("{} {}", self.data.clocks[i].label, self.data.clocks[i].zone))).collect();
+        let now = env.now_ms;
+        // der Filter links findet auch das gerade gültige Kürzel einer Uhr („pst“)
+        let idx: Vec<usize> = (0..self.data.clocks.len())
+            .filter(|&i| {
+                let c = &self.data.clocks[i];
+                let abbr = c.tz().and_then(|z| tzabbr::abbreviation(z, now)).unwrap_or_default();
+                self.matches(4, &format!("{} {} {abbr}", c.label, c.zone))
+            })
+            .collect();
         if self.list_head(ui, 4, lang.t("Neue Weltuhr", "New clock"), self.data.clocks.len(), lang)
             && let Some(conn) = env.conn {
                 let mut c = WorldClock::new("", "UTC");
@@ -24,22 +34,30 @@ impl TimeUi {
             }
         // lokale Zeit als feste erste Zeile
         let local = chrono::Local::now().naive_local();
-        ui.label(RichText::new(format!("{} {}  {}", lang.t("Hier:", "Here:"), local.format(if settings.clock_seconds { "%H:%M:%S" } else { "%H:%M" }), local.format("%Y-%m-%d"))).color(style::dim(ui)));
+        let abbr_on = settings.clock_abbreviations;
+        // Kürzel der Systemzone („Hier: 14:05 CET“); entfällt, wenn die Zone unbekannt ist oder keins hat
+        let here = if abbr_on { crate::time::system_tz().and_then(|z| tzabbr::abbreviation(z, now)).map(|a| format!(" {a}")).unwrap_or_default() } else { String::new() };
+        ui.label(RichText::new(format!("{} {}{here}  {}", lang.t("Hier:", "Here:"), local.format(if settings.clock_seconds { "%H:%M:%S" } else { "%H:%M" }), local.format("%Y-%m-%d"))).color(style::dim(ui)));
         if self.data.clocks.is_empty() {
             ui.add_space(20.0);
             ui.label(RichText::new(lang.t("Noch keine Weltuhren.", "No world clocks yet.")).color(style::dim(ui)));
             return;
         }
         let secs = settings.clock_seconds;
+        let index = abbr_on.then(|| tzabbr::index_for(now));
         rows(ui, "time_clock_rows", idx.len(), |ui, i| {
             let c = &self.data.clocks[idx[i]];
             let id = c.id;
-            let v = c.tz().and_then(|z| worldclock::view(z, env.now_ms, &chrono::Local));
+            let v = c.tz().and_then(|z| worldclock::view(z, now, &chrono::Local));
             let (value, sub) = match &v {
                 Some(v) => (v.local.format(if secs { "%H:%M:%S" } else { "%H:%M" }).to_string(), clock_sub(c, v, lang)),
                 None => ("--:--".into(), lang.t("Unbekannte Zeitzone", "Unknown time zone").into()),
             };
-            if row(ui, self.sel_clock == Some(id), &c.title(), &sub, &value, None, 0.0, |_| {}) {
+            // klein und gedimmt direkt hinter der Uhrzeit, mit Erklärung als Tooltip
+            let abbr = v.as_ref().and_then(|v| v.abbrev.clone()).filter(|_| abbr_on);
+            let tip = abbr.as_ref().and_then(|_| index.as_ref().zip(c.tz()).and_then(|(ix, z)| ix.describe(z, now, lang)));
+            let suffix = abbr.as_deref().map(|a| (a, tip.as_deref()));
+            if row_ext(ui, self.sel_clock == Some(id), &c.title(), &sub, &value, None, suffix, 0.0, |_| {}) {
                 self.sel_clock = Some(id);
                 self.zone_query.clear();
                 self.confirm_delete = None;
@@ -55,14 +73,32 @@ impl TimeUi {
         };
         let id = c.id;
         ui.heading(c.title());
-        let v = c.tz().and_then(|z| worldclock::view(z, env.now_ms, &chrono::Local));
+        let now = env.now_ms;
+        let v = c.tz().and_then(|z| worldclock::view(z, now, &chrono::Local));
         if let Some(v) = &v {
+            let abbr = v.abbrev.clone().filter(|_| settings.clock_abbreviations);
+            let tip = abbr.as_ref().and_then(|_| c.tz()).and_then(|z| tzabbr::index_for(now).describe(z, now, lang));
             if c.analog {
-                analog(ui, v, 150.0, settings.clock_seconds);
+                if let (Some(r), Some(t)) = (analog(ui, v, 150.0, settings.clock_seconds, abbr.as_deref()), &tip) {
+                    ui.interact(r, Id::new("time_clock_abbr_analog"), Sense::hover()).on_hover_text(t);
+                }
             } else {
-                super::big_time(ui, &v.local.format(if settings.clock_seconds { "%H:%M:%S" } else { "%H:%M" }).to_string(), None);
+                ui.horizontal(|ui| {
+                    super::big_time(ui, &v.local.format(if settings.clock_seconds { "%H:%M:%S" } else { "%H:%M" }).to_string(), None);
+                    if let Some(a) = &abbr {
+                        let r = ui.label(RichText::new(a).font(FontId::monospace(15.0)).color(style::dim(ui)));
+                        if let Some(t) = &tip {
+                            r.on_hover_text(t);
+                        }
+                    }
+                });
             }
-            ui.label(RichText::new(format!("{} · {} · {}", day_line(v, lang), worldclock::fmt_utc(v.utc_offset_min), worldclock::fmt_offset(v.offset_to_local_min, lang))).color(style::dim(ui)));
+            let abbr_part = abbr.as_ref().map(|a| format!(" · {a}")).unwrap_or_default();
+            ui.label(RichText::new(format!("{}{abbr_part} · {} · {}", day_line(v, lang), worldclock::fmt_utc(v.utc_offset_min), worldclock::fmt_offset(v.offset_to_local_min, lang))).color(style::dim(ui)));
+            // die Erklärung des Tooltips auch als Text (ohne Maus erreichbar)
+            if let Some(t) = &tip {
+                ui.label(RichText::new(t).small().color(style::dim(ui)));
+            }
         }
         ui.add_space(8.0);
         let mut e = c.clone();
@@ -77,20 +113,69 @@ impl TimeUi {
             ui.label(RichText::new(&e.zone).monospace());
             ui.end_row();
         });
-        ui.add(egui::TextEdit::singleline(&mut self.zone_query).hint_text(lang.t("Zone suchen, z. B. Tokyo", "Search a zone, e.g. Tokyo")).desired_width(260.0));
+        ui.add(egui::TextEdit::singleline(&mut self.zone_query).hint_text(lang.t("Zone oder Kürzel suchen, z. B. Tokyo, PST", "Search a zone or abbreviation, e.g. Tokyo, PST")).desired_width(260.0));
         if !self.zone_query.trim().is_empty() {
             let hits = worldclock::search_zones(&self.zone_query, 50);
-            egui::ScrollArea::vertical().id_salt("time_zone_hits").max_height(220.0).show(ui, |ui| {
-                if hits.is_empty() {
+            // Abschnitt „Kürzel“ oben (#412): je Bedeutung eine Zeile mit vertretender Stadt, „▸ weitere Städte“ klappt die
+            // übrigen Zonen dieser Bedeutung auf; die Namenstreffer darunter wie bisher
+            let index = tzabbr::index_for(now);
+            let ahits = index.search(&self.zone_query);
+            let mut pick: Option<String> = None;
+            let more = &mut self.zone_more;
+            egui::ScrollArea::vertical().id_salt("time_zone_hits").max_height(260.0).show(ui, |ui| {
+                if hits.is_empty() && ahits.is_empty() {
                     ui.label(RichText::new(lang.t("Keine Zone gefunden.", "No zone found.")).color(style::dim(ui)));
+                }
+                if !ahits.is_empty() {
+                    ui.label(RichText::new(lang.t("Kürzel", "Abbreviations")).small().strong().color(style::dim(ui)));
+                    for h in &ahits {
+                        let m = h.meaning;
+                        let rep = m.rep();
+                        ui.horizontal(|ui| {
+                            let mut r = ui.selectable_label(rep.name() == e.zone, m.line(lang));
+                            if let Some(t) = index.describe(rep, now, lang) {
+                                r = r.on_hover_text(t);
+                            }
+                            if r.clicked() {
+                                pick = Some(rep.name().to_string());
+                            }
+                            if let Some(cur) = m.currently(now, lang) {
+                                ui.label(RichText::new(cur).small().color(style::dim(ui)));
+                            }
+                        });
+                        if m.zones.len() > 1 {
+                            let key = m.key();
+                            let open = more.as_deref() == Some(key.as_str());
+                            let label = if open { format!("▾ {}", lang.t("weniger Städte", "fewer cities")) } else { format!("▸ {} ({})", lang.t("weitere Städte", "more cities"), m.zones.len() - 1) };
+                            ui.indent(("time_zone_more", key.as_str()), |ui| {
+                                if ui.add(egui::Button::new(RichText::new(label).small()).frame(false)).clicked() {
+                                    *more = if open { None } else { Some(key.clone()) };
+                                }
+                                if open {
+                                    for z in &m.zones[1..] {
+                                        if ui.selectable_label(z.name() == e.zone, z.name()).clicked() {
+                                            pick = Some(z.name().to_string());
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if !hits.is_empty() {
+                        ui.separator();
+                    }
                 }
                 for z in hits {
                     if ui.selectable_label(z.name() == e.zone, z.name()).clicked() {
-                        e.zone = z.name().to_string();
-                        self.zone_query.clear();
+                        pick = Some(z.name().to_string());
                     }
                 }
             });
+            if let Some(z) = pick {
+                e.zone = z;
+                self.zone_query.clear();
+                self.zone_more = None;
+            }
         }
         if e != c {
             e.label = worldclock::clean_label(&e.label);
@@ -128,14 +213,14 @@ mod day_line_tests {
     fn the_weekday_follows_the_language() {
         // 2026-11-28 ist ein Samstag
         let local = chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap().and_hms_opt(9, 0, 0).unwrap();
-        let v = ClockView { local, utc_offset_min: 540, offset_to_local_min: 480, abbrev: "JST".into() };
+        let v = ClockView { local, utc_offset_min: 540, offset_to_local_min: 480, abbrev: Some("JST".into()) };
         assert_eq!(day_line(&v, Lang::De), "Samstag, 2026-11-28");
         assert_eq!(day_line(&v, Lang::En), "Saturday, 2026-11-28");
     }
 }
 
-/// Analoges Zifferblatt.
-pub(super) fn analog(ui: &mut Ui, v: &ClockView, size: f32, seconds: bool) {
+/// Analoges Zifferblatt; `abbr` klein und gedimmt in der unteren Hälfte (#412). Liefert die Fläche des Kürzels (Tooltip).
+pub(super) fn analog(ui: &mut Ui, v: &ClockView, size: f32, seconds: bool, abbr: Option<&str>) -> Option<Rect> {
     use chrono::Timelike;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
@@ -148,6 +233,8 @@ pub(super) fn analog(ui: &mut Ui, v: &ClockView, size: f32, seconds: bool) {
         let (inner, w) = if i % 3 == 0 { (r * 0.82, 2.5_f32) } else { (r * 0.9, 1.5_f32) };
         p.line_segment([c + Vec2::angled(a) * inner, c + Vec2::angled(a) * (r - 2.0)], Stroke::new(w, fg.gamma_multiply(0.8)));
     }
+    // vor den Zeigern gezeichnet: die Zeiger laufen darüber, statt vom Kürzel verdeckt zu werden
+    let abbr_rect = abbr.map(|a| p.text(c + Vec2::new(0.0, r * 0.45), Align2::CENTER_CENTER, a, FontId::proportional((size * 0.08).clamp(10.0, 14.0)), style::dim(ui)));
     let t = v.local.time();
     let (h, m, s) = (t.hour() as f32, t.minute() as f32, t.second() as f32);
     let hand = |frac: f32, len: f32, w: f32, col: Color32| {
@@ -160,4 +247,5 @@ pub(super) fn analog(ui: &mut Ui, v: &ClockView, size: f32, seconds: bool) {
         hand(s / 60.0, r * 0.85, 1.2, style::accent());
     }
     p.circle_filled(c, 3.5, style::accent());
+    abbr_rect
 }

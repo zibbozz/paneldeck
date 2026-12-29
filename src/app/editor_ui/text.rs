@@ -121,6 +121,13 @@ impl View {
         self.restore_top.unwrap_or(self.top_line as f32)
     }
 
+    /// Oberste Zeile setzen (geteilte Markdown-Ansicht, #526); das Zeichnen begrenzt sie auf das Dokument.
+    pub fn set_top(&mut self, line: f32) {
+        self.restore_top = None;
+        self.top_line = line.max(0.0) as usize;
+        self.top_off = 0.0;
+    }
+
     /// Cursor (Zeile, Spalte) zum Merken.
     pub fn cursor_linecol(&self, d: &DocEntry) -> (usize, usize) {
         match (&self.sels, d.doc.as_ref()) {
@@ -313,6 +320,41 @@ pub(super) struct TextCx<'a> {
     pub popup_line: Option<usize>,
     /// Diagnosen des Smart-Modus (#367): Wellenlinien und Meldung beim Überfahren.
     pub diags: Option<&'a [super::smart::Shown]>,
+    /// KI-Vorschlag (#397): (Zeichen, hinter dem er steht, Text). Gezeichnet nur bei einem leeren Cursor genau dort;
+    /// weitere Zeilen bekommen eigene Bildschirmzeilen unter der Cursorzeile (der Text darunter rückt nach unten).
+    pub ghost: Option<(usize, &'a str)>,
+    /// Glühbirne der Quick-Fixes auf der Cursorzeile (#397; `Some(true)` = ein Quick-Fix ist anwendbar).
+    pub bulb: Option<bool>,
+    /// Einträge des Smart-Modus im Kontextmenü (#397; `None` = nicht im Smart-Modus).
+    pub smart_menu: Option<&'a SmartMenu>,
+    /// Wort, das bei gedrückter Strg-Taste als Link gilt (#428): Unterstreichung und Hand.
+    pub link: Option<std::ops::Range<usize>>,
+    /// Vorkommen des Symbols am Cursor (#434): Zeichenbereiche (nach Anfang sortiert) und Art, nur zum aktuellen Stand.
+    pub occurrences: Option<&'a [(std::ops::Range<usize>, crate::lsp::features::HighlightKind)]>,
+    /// Farbwerte im Text (#437): je ein Farbkästchen davor.
+    pub swatches: Option<&'a [super::smart_extra::Swatch]>,
+}
+
+/// Einträge des Smart-Modus im Kontextmenü (#397): Umbenennen, Quick-Fix, die Code-Aktionen der Cursorzeile.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SmartMenu {
+    /// (Titel, Grund für ausgegraut).
+    pub fixes: Vec<(String, Option<String>)>,
+    /// Code-Aktionen werden noch geladen.
+    pub waiting: bool,
+    pub rename_key: String,
+    pub fix_key: String,
+    /// „In allen Dateien rückgängig“ (nach einer Änderung über mehrere Dateien).
+    pub undo_multi: bool,
+}
+
+/// Gewählter Eintrag des Smart-Modus im Kontextmenü.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SmartPick {
+    Rename,
+    QuickFix,
+    Fix(usize),
+    UndoMulti,
 }
 
 /// Ergebnis eines Bildes.
@@ -322,6 +364,9 @@ pub(super) struct TextOut {
     pub clicked: bool,
     /// Der Text wurde über diese Ansicht geändert.
     pub edited: bool,
+    /// Alle Änderungen dieses Bildes waren Tippen (Zeichen, IME, Rücktaste/Entf) – nicht Rückgängig, Einfügen,
+    /// Ausschneiden, Zeilenbefehle oder Maus. Nur dann öffnet bzw. filtert die Vervollständigung (Klicktest 3.5.0).
+    pub typed: bool,
     /// Klick auf eine Änderungsmarke in dieser Zeile (#385).
     pub strip_click: Option<usize>,
     /// Unterkante der Zeile [`TextCx::popup_line`] (links am Text) und Breite des Textfelds, wenn sie sichtbar ist.
@@ -330,6 +375,25 @@ pub(super) struct TextOut {
     pub caret: Option<Pos2>,
     /// Hinweis für die Statuszeile (z. B. „Nur die ersten 10 000 Cursor.“, #394).
     pub hint: Option<String>,
+    /// Strg+Klick in den Text (#397: Gehe zu Definition; der Cursor steht schon an der Stelle).
+    pub ctrl_click: bool,
+    /// Zeichen unter der Maus und der Punkt (#397: Hover), solange die Maus über dem Text ist.
+    pub pointer_char: Option<(usize, Pos2)>,
+    /// Zeichen genau unter der Maus (nicht die nächste Zeichengrenze; #428: Strg+Klick als Link).
+    pub pointer_under: Option<usize>,
+    /// Oberkante des Hauptcursors (#397: Signaturhilfe über der Zeile).
+    pub caret_top: Option<Pos2>,
+    /// Klick auf die Glühbirne (#397): Unterkante links der Glühbirne (Anker des Menüs).
+    pub bulb_click: Option<Pos2>,
+    /// Eintrag des Smart-Modus im Kontextmenü (#397).
+    pub smart_pick: Option<SmartPick>,
+    /// Kontextmenü geöffnet (Rechtsklick; #397: Code-Aktionen holen).
+    pub context_opened: bool,
+    /// Klick auf ein Farbkästchen (#437): Index in [`TextCx::swatches`] und Unterkante des Kästchens (Anker des Farbwählers).
+    pub swatch_click: Option<(usize, Pos2)>,
+    /// Länge des Texts (Zeichen) vor den Eingaben dieses Bildes und ob Enter den Text geändert hat (#436).
+    pub len_before: usize,
+    pub newline: bool,
 }
 
 /// Eine sichtbare Bildschirmzeile.
@@ -389,6 +453,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         return out;
     };
     view.sync(doc);
+    out.len_before = doc.len_chars();
     // Für *Cursor/Auswahl zurücknehmen* (#394): Stand vor diesem Bild; Ziehen zählt nur beim Drücken. Nur kopieren,
     // wenn eine Eingabe die Auswahl ändern kann (nicht in jedem Bild – bei vielen Cursorn teuer).
     let was_dragging = view.drag.is_some();
@@ -412,8 +477,12 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
 
     // ---- Eingaben ----
     let mut edited = false;
+    let mut typed = false;
     if focused {
-        edited |= keyboard(ui, doc, view, &geo, cx);
+        let (e, t, nl) = keyboard(ui, doc, view, &geo, cx);
+        edited |= e;
+        typed = t;
+        out.newline = nl;
     }
     // Mausrad
     if resp.hovered() || ui.rect_contains_pointer(rect) {
@@ -437,19 +506,51 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     hbar_clamp(doc, view, tab, hbar.as_mut());
 
     // ---- sichtbare Zeilen ----
-    let rows = visible_rows(doc, view, &geo);
+    // KI-Vorschlag (#397): nur bei einem leeren Cursor an seiner Stelle; Zeile 2 ff. als Lücke unter der Cursorzeile.
+    let ghost = cx.ghost.filter(|(at, t)| !t.is_empty() && view.sels.as_ref().is_some_and(|s| !s.is_multi() && s.primary().is_empty() && s.primary().head == *at));
+    let gap = ghost.map(|(at, t)| (doc.char_to_line(at.min(doc.len_chars())), t.matches('\n').count())).filter(|(_, n)| *n > 0);
+    let rows = visible_rows(doc, view, &geo, gap);
     out.strip_click = strip_click(ui, &resp, &geo, &rows, cx);
-    if out.strip_click.is_none() {
+    // Glühbirne der Quick-Fixes (#397) links im Rand der Cursorzeile; ein Klick darauf öffnet das Menü.
+    let bulb = cx.bulb.and_then(|full| {
+        let line = doc.char_to_line(view.sels.as_ref()?.primary().head.min(doc.len_chars()));
+        let r = rows.iter().find(|r| r.line == line && r.first)?;
+        Some((Rect::from_min_size(Pos2::new(geo.gutter.left() + 1.0, r.y), Vec2::new((geo.cw * 1.4).max(9.0), geo.row_h)), full))
+    });
+    if let Some((b, _)) = bulb {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed && resp.hovered() && pos.is_some_and(|p| b.expand(1.0).contains(p)) {
+            out.bulb_click = Some(b.left_bottom());
+        }
+    }
+    // Farbkästchen (#437): ein Klick darauf öffnet den Farbwähler, statt den Cursor zu setzen.
+    let x_scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    let swatch_boxes = cx.swatches.map(|s| swatch_rects(doc, &geo, &rows, x_scroll, s)).unwrap_or_default();
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && resp.hovered()
+            && let Some(p) = pos
+            && let Some((i, r)) = swatch_boxes.iter().find(|(_, r)| r.expand(1.0).contains(p))
+        {
+            out.swatch_click = Some((*i, r.left_bottom()));
+        }
+    }
+    if out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() {
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
+            typed &= !e;
             (edited | e, f)
         };
         if full {
             out.hint = Some(cx.lang.t("Nur die ersten 10 000 Cursor.", "Only the first 10 000 cursors.").to_string());
         }
+        // Strg+Klick in den Text (#397): Gehe zu Definition (der Klick hat den Cursor schon gesetzt).
+        let (pressed, mods, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos()));
+        out.ctrl_click = pressed && mods.ctrl && !mods.shift && !mods.alt && resp.hovered() && pos.is_some_and(|p| geo.text.contains(p));
     }
-    let rows = if edited { visible_rows(doc, view, &geo) } else { rows };
+    let rows = if edited { visible_rows(doc, view, &geo, gap) } else { rows };
     // Syntaxfarben der sichtbaren Zeilen (gemeinsam für alle Ansichten des Dokuments).
     let mut hl = d.syntax.hl.as_mut();
     if let (Some(h), Some(first), Some(last)) = (hl.as_deref_mut(), rows.first(), rows.last())
@@ -459,8 +560,32 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     }
     hbar_clamp(doc, view, tab, hbar.as_mut()); // nach dem Rollen beim Ziehen
     paint(ui, rect, doc, view, &geo, &rows, cx, focused, hl.as_deref());
+    if let Some((b, full)) = bulb {
+        super::smart_edit_ui::paint_bulb(ui.painter(), b, full);
+        if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| b.contains(p)) {
+            let key = cx.smart_menu.map(|m| m.fix_key.clone()).filter(|k| !k.is_empty()).map(|k| format!(" ({k})")).unwrap_or_default();
+            resp.clone().on_hover_text(format!("{}{key}", cx.lang.t("Quick-Fixes", "Quick fixes")));
+        }
+    }
+    if let Some((at, t)) = ghost
+        && view.sels.as_ref().is_some_and(|s| !s.is_multi() && s.primary().is_empty() && s.primary().head == at)
+    {
+        paint_ghost(ui, rect, doc, &geo, &rows, at, t, if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x }, cx);
+    }
     // Smart-Modus (#367): Wellenlinien der Diagnosen, Meldung beim Überfahren.
     let scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    // Strg+Klick als Link (#428): das Wort wie einen Link unterstreichen.
+    if let Some(r) = cx.link.clone().filter(|r| !r.is_empty() && r.end <= doc.len_chars()) {
+        let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
+        paint_underline(&p, doc, &geo, &rows, r, scroll, style::accent());
+    }
+    // Farbkästchen (#437) über dem Text
+    let mut swatch_hover = false;
+    if let Some(list) = cx.swatches {
+        let boxes = swatch_rects(doc, &geo, &rows, scroll, list);
+        paint_swatches(ui, &geo, cx, list, &boxes);
+        swatch_hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| resp.hovered() && boxes.iter().any(|(_, r)| r.expand(1.0).contains(p)));
+    }
     if let Some(list) = cx.diags.filter(|l| !l.is_empty()) {
         let u = style::ui();
         let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
@@ -481,7 +606,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
                 hover = Some(&dgn.message);
             }
         }
-        if let Some(m) = hover {
+        // Mit Hover (#397) zeigt das gemeinsame Popup die Diagnose; sonst wie bisher als Tooltip.
+        if let Some(m) = hover
+            && cx.prefs.smart_hover.is_none()
+        {
             resp.clone().on_hover_text(m);
         }
     }
@@ -489,6 +617,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         && let Some(cp) = caret_pos(doc, &geo, &rows, s.primary().head, scroll)
     {
         out.caret = Some(cp + Vec2::new(0.0, geo.row_h));
+        out.caret_top = Some(cp);
+    }
+    if let Some(pp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p))
+        && resp.hovered()
+    {
+        out.pointer_char = Some((pos_at(doc, view, &geo, &rows, pp).0, pp));
+        out.pointer_under = Some(pos_at(doc, view, &geo, &rows, pp - Vec2::new(geo.cw * 0.5, 0.0)).0);
     }
     if let Some(line) = cx.popup_line
         && let Some(r) = rows.iter().rfind(|r| r.line == line)
@@ -529,8 +664,40 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             menu_op = Some(Op::Redo);
             ui.close();
         }
+        // Smart-Modus (#397): Umbenennen, Quick-Fix und die Code-Aktionen der Cursorzeile.
+        if let Some(m) = cx.smart_menu {
+            ui.separator();
+            if ui.add(egui::Button::new(l.t("Symbol umbenennen …", "Rename symbol …")).shortcut_text(m.rename_key.as_str())).clicked() {
+                out.smart_pick = Some(SmartPick::Rename);
+                ui.close();
+            }
+            if ui.add(egui::Button::new(l.t("Quick-Fix …", "Quick fix …")).shortcut_text(m.fix_key.as_str())).clicked() {
+                out.smart_pick = Some(SmartPick::QuickFix);
+                ui.close();
+            }
+            if m.waiting {
+                ui.label(egui::RichText::new(l.t("Code-Aktionen werden geladen …", "Loading code actions …")).small().color(style::dim(ui)));
+            }
+            for (i, (title, why)) in m.fixes.iter().enumerate().take(30) {
+                let b = ui.add_enabled(why.is_none(), egui::Button::new(format!("· {title}")));
+                let b = match why {
+                    Some(w) => b.on_disabled_hover_text(w.as_str()),
+                    None => b,
+                };
+                if b.clicked() {
+                    out.smart_pick = Some(SmartPick::Fix(i));
+                    ui.close();
+                }
+            }
+            if m.undo_multi && ui.button(l.t("In allen Dateien rückgängig", "Undo in all files")).clicked() {
+                out.smart_pick = Some(SmartPick::UndoMulti);
+                ui.close();
+            }
+        }
     });
+    out.context_opened = resp.secondary_clicked();
     if let Some(op) = menu_op {
+        typed = false;
         if let Some(sels) = view.sels.as_mut() {
             match op {
                 Op::Copy => {
@@ -556,8 +723,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         view.note_selection_change(b);
     }
     out.edited = edited;
+    out.typed = edited && typed;
     if resp.hovered() && view.drag.is_none() && !ui.rect_contains_pointer(gutter) && !ui.rect_contains_pointer(scrollbar) && minimap.is_none_or(|m| !ui.rect_contains_pointer(m)) {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        // Strg über einem Link (#428) oder Zeiger über einem Farbkästchen (#437): Hand statt Textcursor.
+        let hand = swatch_hover || (ui.input(|i| i.modifiers.ctrl) && out.pointer_under.is_some_and(|c| cx.link.as_ref().is_some_and(|r| c >= r.start && c < r.end)));
+        ui.ctx().set_cursor_icon(if hand { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Text });
     }
     out
 }
@@ -592,8 +762,9 @@ fn normalize_scroll(doc: &Document, view: &mut View, g: &Geo) {
     }
 }
 
-/// Bildschirmzeilen, die in das Textfeld passen.
-fn visible_rows(doc: &Document, view: &View, g: &Geo) -> Vec<Row> {
+/// Bildschirmzeilen, die in das Textfeld passen. `gap` = (Zeile, Anzahl): unter dieser Zeile so viele leere
+/// Bildschirmzeilen (weitere Zeilen eines KI-Vorschlags, #397).
+fn visible_rows(doc: &Document, view: &View, g: &Geo, gap: Option<(usize, usize)>) -> Vec<Row> {
     let mut rows = Vec::new();
     let n = doc.len_lines();
     let mut y = g.text.top() - view.top_off;
@@ -609,9 +780,74 @@ fn visible_rows(doc: &Document, view: &View, g: &Geo) -> Vec<Row> {
             }
             y += g.row_h;
         }
+        if let Some((gl, n)) = gap
+            && gl == line
+        {
+            y += n as f32 * g.row_h;
+        }
         line += 1;
     }
     rows
+}
+
+/// Visuelle Breite (Spalten) von `s` ab Spalte `v0` und der Text mit Tabs als Leerzeichen.
+fn expand_tabs(s: &str, v0: usize, tab: usize) -> (String, usize) {
+    let mut out = String::with_capacity(s.len());
+    let mut v = v0;
+    for c in s.chars() {
+        let w = et::char_width(c, v, tab);
+        if c == '\t' {
+            out.extend(std::iter::repeat_n(' ', w));
+        } else {
+            out.push(c);
+        }
+        v += w;
+    }
+    (out, v - v0)
+}
+
+/// KI-Vorschlag (#397) als gedimmter Text hinter dem Cursor: die erste Zeile in der Cursorzeile (der Rest der Zeile
+/// rückt sichtbar dahinter bzw. ans Ende der letzten Vorschlagszeile, wie nach dem Übernehmen), weitere Zeilen in der
+/// Lücke darunter ([`visible_rows`]). Der Text selbst ändert sich erst beim Übernehmen.
+#[allow(clippy::too_many_arguments)]
+fn paint_ghost(ui: &Ui, rect: Rect, doc: &Document, g: &Geo, rows: &[Row], at: usize, text: &str, scroll: f32, cx: &TextCx) {
+    let Some(p0) = caret_pos(doc, g, rows, at, scroll) else { return };
+    let lc = et::pos_to_linecol(doc.rope(), at);
+    let Some(row) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col).copied() else { return };
+    let painter = ui.painter_at(Rect::from_min_max(rect.min, Pos2::new(rect.right(), g.text.bottom()))).with_clip_rect(g.text.expand2(Vec2::new(2.0, 0.0)).intersect(rect));
+    let u = style::ui();
+    let ghost_col = style::dim(ui);
+    let fg = cx.theme.fg;
+    let line_start = doc.line_to_char(lc.line);
+    let suffix: String = doc.slice_string(at..(line_start + row.end).max(at)).trim_end_matches(['\n', '\r']).to_string();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let v_at = vcol(doc, lc.line, lc.col, g.tab);
+    let x0 = p0.x + 1.0;
+    // Rest der Bildschirmzeile verdecken (Hintergrund und Band der Cursorzeile), damit er verschoben erscheint.
+    if !suffix.is_empty() {
+        let cover = Rect::from_min_max(Pos2::new(p0.x + 2.0, row.y), Pos2::new(g.text.right() + 2.0, row.y + g.row_h));
+        painter.rect_filled(cover, 0.0, cx.theme.bg.to_opaque());
+        painter.rect_filled(cover, 0.0, u.hover_bg.gamma_multiply(0.55));
+    }
+    let (first, w) = expand_tabs(lines[0], v_at, g.tab);
+    painter.text(Pos2::new(x0, row.y), Align2::LEFT_TOP, first, cx.font.clone(), ghost_col);
+    let (suffix_shown, _) = expand_tabs(&suffix, 0, g.tab);
+    if lines.len() == 1 {
+        if !suffix.is_empty() {
+            painter.text(Pos2::new(x0 + w as f32 * g.cw, row.y), Align2::LEFT_TOP, suffix_shown, cx.font.clone(), fg);
+        }
+        return;
+    }
+    let last = rows.iter().rfind(|r| r.line == lc.line).map_or(row.y, |r| r.y);
+    let x_line = g.text.left() - scroll;
+    for (i, l) in lines.iter().enumerate().skip(1) {
+        let y = last + g.row_h * i as f32;
+        let (s, w) = expand_tabs(l, 0, g.tab);
+        painter.text(Pos2::new(x_line, y), Align2::LEFT_TOP, s, cx.font.clone(), ghost_col);
+        if i + 1 == lines.len() && !suffix.is_empty() {
+            painter.text(Pos2::new(x_line + w as f32 * g.cw, y), Align2::LEFT_TOP, suffix_shown.clone(), cx.font.clone(), fg);
+        }
+    }
 }
 
 /// Cursor (Kopf der Hauptauswahl) in den sichtbaren Bereich holen.
@@ -715,6 +951,8 @@ fn mouse(ui: &mut Ui, resp: &egui::Response, doc: &mut Document, view: &mut View
     let (pressed, down, pos, time, mods) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos(), i.time, i.modifiers));
     let (m_pressed, m_down) = ui.input(|i| (i.pointer.button_pressed(Middle), i.pointer.button_down(Middle)));
     let Some(p) = pos else { return (false, false) };
+    // Kommen Drücken und Bewegung im selben Bild an (langsames Bild), zählt die Stelle des Drückens, nicht die des Zeigers danach (#448).
+    let p = if pressed { ui.input(|i| i.pointer.press_origin()).unwrap_or(p) } else { p };
     let inside_text = Rect::from_min_max(Pos2::new(g.gutter.left(), g.text.top()), Pos2::new(g.text.right() + 4.0, g.text.bottom())).contains(p);
     if view.sels.is_none() {
         return (false, false);
@@ -732,7 +970,9 @@ fn mouse(ui: &mut Ui, resp: &egui::Response, doc: &mut Document, view: &mut View
         view.blink_epoch = time;
         return (false, false);
     }
-    if let Some(DragMode::Middle { line, row, v, press, base, moved, before }) = view.drag.take() {
+    // Nur ein laufendes Mittelklick-Ziehen herausnehmen: `take()` auf jedem Bild verwarf sonst das Ziehen mit links (#448).
+    let middle = if matches!(view.drag, Some(DragMode::Middle { .. })) { view.drag.take() } else { None };
+    if let Some(DragMode::Middle { line, row, v, press, base, moved, before }) = middle {
         if !m_down {
             let mut full = false;
             if !moved {
@@ -946,10 +1186,13 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
     full
 }
 
-/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde.
-fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> bool {
+/// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde, ob alle
+/// Änderungen Tippen waren ([`TextOut::typed`]) und ob Enter den Text geändert hat ([`TextOut::newline`]).
+fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> (bool, bool, bool) {
     let events = ui.input(|i| i.events.clone());
     let mut edited = false;
+    let mut other = false;
+    let mut newline = false;
     let tab = g.tab;
     for e in events {
         let Some(sels) = view.sels.as_mut() else { break };
@@ -961,12 +1204,12 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                 }
                 edited |= super::doc::run(doc, sels, Op::Type(t), tab);
             }
-            Event::Paste(t) => edited |= super::doc::run(doc, sels, Op::Paste(t), tab),
+            Event::Paste(t) => other |= super::doc::run(doc, sels, Op::Paste(t), tab),
             Event::Copy => {
                 copy(ui, doc, sels, false);
                 moved = false;
             }
-            Event::Cut => edited |= copy(ui, doc, sels, true),
+            Event::Cut => other |= copy(ui, doc, sels, true),
             Event::Ime(egui::ImeEvent::Preedit(t)) => {
                 view.preedit = t;
             }
@@ -980,7 +1223,17 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
             Event::Key { key, pressed: true, modifiers: m, .. } => {
                 let page = ((g.text.height() / g.row_h).floor() as usize).saturating_sub(1).max(1);
                 match key_op(key, m, page) {
-                    Some(KeyAct::Op(op)) => edited |= super::doc::run(doc, sels, op, tab),
+                    Some(KeyAct::Op(op)) => {
+                        let typing = matches!(op, Op::Backspace(_) | Op::Delete(_));
+                        let is_enter = matches!(op, Op::Newline);
+                        let e = super::doc::run(doc, sels, op, tab);
+                        newline |= is_enter && e;
+                        if typing {
+                            edited |= e;
+                        } else {
+                            other |= e;
+                        }
+                    }
                     Some(KeyAct::Move(mv, extend)) => move_cursors(doc, sels, mv, extend, g),
                     Some(KeyAct::ScrollLines(n)) => {
                         view.top_off += n as f32 * g.row_h;
@@ -1006,7 +1259,7 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
         }
     }
     let _ = cx;
-    edited
+    (edited || other, edited && !other, newline)
 }
 
 /// Bewegung des Cursors.
@@ -1377,6 +1630,22 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
             }
             paint_range(&text_p, doc, g, rows, m.clone(), scroll, u.info.gamma_multiply(0.16));
         }
+        // Vorkommen des Symbols am Cursor (#434): Lesen, Schreiben, Text in Farben des Themes; Schreiben zusätzlich unterstrichen
+        if let Some(occ) = cx.occurrences {
+            for (r, k) in occ {
+                if r.start > vis.end {
+                    break;
+                }
+                if r.end < vis.start {
+                    continue;
+                }
+                let (fill, tick) = occurrence_colors(*k, &u);
+                paint_range(&text_p, doc, g, rows, r.clone(), scroll, fill);
+                if *k == crate::lsp::features::HighlightKind::Write {
+                    paint_write_bar(&text_p, doc, g, rows, r.clone(), scroll, tick);
+                }
+            }
+        }
     }
     // Auswahlen
     if let Some(s) = sels {
@@ -1432,6 +1701,23 @@ fn caret_pos(doc: &Document, g: &Geo, rows: &[Row], pos: usize, scroll: f32) -> 
     Some(Pos2::new(g.x_of(r, v, scroll) - 1.0, r.y))
 }
 
+/// Gerade Unterstreichung (Link bei gedrückter Strg-Taste, #428) unter `range`.
+fn paint_underline(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
+    for r in rows {
+        let base = doc.line_to_char(r.line);
+        let (rs, re) = (base + r.start, base + r.end);
+        if range.end <= rs || range.start > re {
+            continue;
+        }
+        let a = range.start.max(rs) - base;
+        let b = range.end.min(re).max(range.start.max(rs)) - base;
+        let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll).max(x0 + g.cw * 0.6);
+        let y = r.y + g.row_h - 2.5;
+        p.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, col));
+    }
+}
+
 /// Wellenlinie (Diagnose, #367) unter `range`; `dotted` = Hinweis bzw. unnötiger Code (gepunktet), `strike` = veraltet
 /// (zusätzlich durchgestrichen).
 #[allow(clippy::too_many_arguments)]
@@ -1470,6 +1756,84 @@ fn paint_squiggle(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], rang
             let ym = r.y + g.row_h / 2.0;
             p.line_segment([Pos2::new(x0, ym), Pos2::new(x1, ym)], Stroke::new(1.0_f32, col.gamma_multiply(0.8)));
         }
+    }
+}
+
+/// Farben der Vorkommen (#434) aus den Farben des aktuellen Themes: (Fläche hinter dem Text, kräftige Farbe für
+/// Unterstreichung und Marken am Rand). Lesen = Information, Schreiben = Akzent, sonst gedämpfter Text – nur mit
+/// Deckkraft über dem Hintergrund, damit helle wie dunkle Themes lesbar bleiben.
+pub(super) fn occurrence_colors(kind: crate::lsp::features::HighlightKind, u: &crate::theme::tokens::UiColors) -> (Color32, Color32) {
+    use crate::lsp::features::HighlightKind as K;
+    match kind {
+        K::Text => (u.text_dim.gamma_multiply(0.2), u.text_dim),
+        K::Read => (u.info.gamma_multiply(0.24), u.info),
+        K::Write => (u.accent.gamma_multiply(0.38), u.accent),
+    }
+}
+
+/// Dünne Linie unter dem Bereich `range` (Schreibzugriff, #434).
+fn paint_write_bar(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], range: std::ops::Range<usize>, scroll: f32, col: Color32) {
+    for r in rows {
+        let base = doc.line_to_char(r.line);
+        let (rs, re) = (base + r.start, base + r.end);
+        if range.end <= rs || range.start >= re {
+            continue;
+        }
+        let a = range.start.max(rs) - base;
+        let b = range.end.min(re) - base;
+        let x0 = g.x_of(r, vcol(doc, r.line, a, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, b, g.tab), scroll);
+        if x1 > x0 {
+            p.rect_filled(Rect::from_min_max(Pos2::new(x0, r.y + g.row_h - 2.5), Pos2::new(x1, r.y + g.row_h - 1.0)), 0.0, col);
+        }
+    }
+}
+
+/// Flächen der Farbkästchen (#437) in den sichtbaren Zeilen: (Index in `list`, Fläche). Das Kästchen steht in der Zelle
+/// vor dem Farbwert, wenn dort ein Leerzeichen ist, sonst hinter dem Wert (Leerzeichen oder Zeilenende), sonst als
+/// dünner Balken unter dem Wert – es verdeckt nie ein Zeichen.
+fn swatch_rects(doc: &Document, g: &Geo, rows: &[Row], scroll: f32, list: &[super::smart_extra::Swatch]) -> Vec<(usize, Rect)> {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return Vec::new() };
+    let vis = doc.line_to_char(first.line)..doc.line_to_char(last.line) + last.end + 1;
+    let side = g.cw.min(g.row_h - 6.0).max(6.0);
+    let mut out = Vec::new();
+    for (i, s) in list.iter().enumerate() {
+        if s.range.end < vis.start || s.range.start > vis.end {
+            continue;
+        }
+        let lc = et::pos_to_linecol(doc.rope(), s.range.start);
+        let Some(r) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col && lc.col <= r.end) else { continue };
+        let end_col = lc.col + s.range.len();
+        let x0 = g.x_of(r, vcol(doc, r.line, lc.col, g.tab), scroll);
+        let x1 = g.x_of(r, vcol(doc, r.line, end_col.min(r.end), g.tab), scroll);
+        let y = r.y + (g.row_h - side) / 2.0;
+        let before_free = lc.col > r.start && doc.char_at(s.range.start - 1) == Some(' ');
+        let after = doc.char_at(s.range.end);
+        let after_free = end_col <= r.end && after.is_none_or(|c| c == ' ' || c == '\n' || c == '\r') && x1 + g.cw <= g.text.right();
+        let rect = if before_free {
+            Rect::from_min_size(Pos2::new(x0 - g.cw + (g.cw - side) / 2.0, y), Vec2::splat(side))
+        } else if after_free {
+            Rect::from_min_size(Pos2::new(x1 + (g.cw - side) / 2.0, y), Vec2::splat(side))
+        } else {
+            Rect::from_min_max(Pos2::new(x0, r.y + g.row_h - 4.0), Pos2::new(x1.max(x0 + g.cw), r.y + g.row_h - 1.0))
+        };
+        if rect.right() > g.text.left() && rect.left() < g.text.right() {
+            out.push((i, rect));
+        }
+    }
+    out
+}
+
+/// Farbkästchen zeichnen: die Farbe (bei Durchsichtigkeit über dem Hintergrund) mit dünnem Rahmen.
+fn paint_swatches(ui: &Ui, g: &Geo, cx: &TextCx, list: &[super::smart_extra::Swatch], boxes: &[(usize, Rect)]) {
+    let u = style::ui();
+    let p = ui.painter_at(g.text.expand2(Vec2::new(2.0, 0.0)));
+    for (i, r) in boxes {
+        let Some(s) = list.get(*i) else { continue };
+        let [red, green, blue, a] = s.color.bytes();
+        p.rect_filled(*r, 1.0, cx.theme.bg.to_opaque());
+        p.rect_filled(*r, 1.0, Color32::from_rgba_unmultiplied(red, green, blue, a));
+        p.rect_stroke(*r, 1.0, Stroke::new(1.0_f32, u.text_dim.gamma_multiply(0.7)), egui::StrokeKind::Inside);
     }
 }
 
@@ -1622,6 +1986,16 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
             painter.rect_filled(Rect::from_min_size(Pos2::new(m.left() + 1.0, y0), Vec2::new(2.5, hh)), 0.0, super::marks::color(hk, &u));
         }
     }
+    // Vorkommen des Symbols am Cursor (#434) am rechten Rand der Minimap
+    if let Some(occ) = cx.occurrences {
+        for (r, k) in occ.iter().take(2000) {
+            let line = doc.char_to_line(r.start.min(doc.len_chars()));
+            if line >= first && line < first + fit {
+                let y = m.top() + (line - first) as f32 * MINIMAP_ROW;
+                painter.rect_filled(Rect::from_min_size(Pos2::new(m.right() - 4.0, y), Vec2::new(3.0, MINIMAP_ROW)), 0.0, occurrence_colors(*k, &u).1);
+            }
+        }
+    }
     // Sichtbarer Ausschnitt
     let vy = m.top() + (view.top_line.saturating_sub(first)) as f32 * MINIMAP_ROW;
     let vr = Rect::from_min_size(Pos2::new(m.left() + 1.0, vy), Vec2::new(m.width() - 1.0, vis_lines as f32 * MINIMAP_ROW));
@@ -1652,7 +2026,7 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
     let u = style::ui();
     let n = doc.len_lines().max(1) as f32;
     let vis = rows.iter().map(|r| r.line).collect::<std::collections::BTreeSet<_>>().len().max(1) as f32;
-    if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) {
+    if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) && cx.occurrences.is_none() {
         return;
     }
     let track = g.scrollbar.shrink2(Vec2::new(2.0, 2.0));
@@ -1661,6 +2035,14 @@ fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[R
             let y = track.top() + hk.lines.start as f32 / n * track.height();
             let hh = (hk.lines.len() as f32 / n * track.height()).max(2.0);
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 1.0, y), Vec2::new(3.0, hh)), 0.0, super::marks::color(hk, &u));
+        }
+    }
+    // Vorkommen des Symbols am Cursor (#434) neben den Änderungsmarken
+    if let Some(occ) = cx.occurrences {
+        for (r, k) in occ.iter().take(2000) {
+            let line = doc.char_to_line(r.start.min(doc.len_chars()));
+            let y = track.top() + line as f32 / n * track.height();
+            ui.painter().rect_filled(Rect::from_min_size(Pos2::new(g.scrollbar.left() + 5.0, y), Vec2::new(3.0, 2.0)), 0.0, occurrence_colors(*k, &u).1);
         }
     }
     let h = (track.height() * (vis / n)).clamp(24.0, track.height());

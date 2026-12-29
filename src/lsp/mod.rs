@@ -3,13 +3,26 @@
 //! Kein egui – die Oberfläche (`app::editor_ui::smart`) fragt [`Servers::tick`] je Bild ab.
 //!
 //! Aufbau: [`proto`] (Rahmen, JSON-RPC, die nötigen LSP-Typen), [`client`] (ein Server: Prozess, Fäden, Dokumente),
-//! [`servers`] (eingebaute Liste, PATH-Suche), [`trust`] (`trust.json`), hier die Einstellungen ([`SmartSettings`],
-//! `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
+//! [`servers`] (eingebaute Liste, PATH-Suche), [`project`] (Server des Projekts in vertrauenswürdigen Ordnern, ab
+//! 3.5.0), [`trust`] (`trust.json`), [`features`] (Anfragen und Ergebnisse ab
+//! 3.5.0), [`edit`] (Bearbeitungen des Servers prüfen und im Puffer anwenden), [`formatting`] (wer formatiert, Warten
+//! mit Frist), hier die Einstellungen
+//! ([`SmartSettings`], `settings.json` → `editor.smart`) und die Verwaltung aller Server ([`Servers`]).
 //!
-//! Nicht in 3.3.0 (Folge-Issue für 3.4.0): Hover, Signaturhilfe, Gehe zu Definition/Verweisen, Umbenennen, Formatieren
-//! über den Server, Gliederung, Quick-Fixes, KI-Vervollständigung, MCP `get_diagnostics`/`fix_all`.
+//! 3.5.0 (#397), erst die Protokoll-Schicht: Hover, Signaturhilfe, Gehe zu Definition/Deklaration/Typ/Implementierung,
+//! Verweise, Umbenennen, Code-Aktionen, Formatieren über den Server, Gliederung. Oberfläche: Navigation, Hover,
+//! Signaturhilfe, Umbenennen, Quick-Fixes, Formatieren (`app::editor_ui::smart_nav`/`smart_info`/`smart_edit`).
+//! MCP `get_diagnostics`/`fix_all` und `format_file` über den Server: [`fixall`] (Auswahl), Ausführung in
+//! `app::editor_ui::smart_agent`. Weiterhin nicht: Befehle des Servers ausführen.
 
 pub mod client;
+pub mod edit;
+pub mod features;
+pub mod fixall;
+pub mod formatting;
+pub mod langpack;
+pub mod langtools;
+pub mod project;
 pub mod proto;
 pub mod servers;
 pub mod trust;
@@ -39,6 +52,21 @@ pub struct SmartSettings {
     pub auto_complete: bool,
     /// Mitschnitt der Nachrichten im Protokoll (nur im Speicher), Standard aus.
     pub trace: bool,
+    /// Hover nach einer Ruhe der Maus (#397), Standard an …
+    pub hover: bool,
+    /// … nach so vielen ms, Standard 300.
+    pub hover_delay_ms: u32,
+    /// Größe des Hover-Popups (#427, ab 3.5.1): Breite und Höhe der Fläche in Punkten, vom Nutzer mit der Maus
+    /// gezogen. Standard 560 × 320 (= die bisherige Obergrenze, das Popup schrumpft dann wie früher auf den Inhalt).
+    pub hover_width: u32,
+    pub hover_height: u32,
+    /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397), Standard an.
+    pub signature_auto: bool,
+    /// Strg+Klick und F12 auf der Deklaration zeigen deren Verwendungen (#429), Standard an; aus = sie springen
+    /// wie bisher nur zur Definition.
+    pub go_to_usages: bool,
+    /// Die Gliederung im linken Bereich folgt dem Cursor (hebt das Symbol hervor und rollt hin, #397), Standard an.
+    pub outline_follow: bool,
     /// Ein Server ohne offenes Dokument endet nach so vielen Minuten, Standard 10 (Grenze aus dem Issue).
     pub idle_minutes: u32,
     /// Tipp-Pause, nach der Diagnosen wieder gezeigt werden (ms), Standard 500.
@@ -56,6 +84,28 @@ pub struct SmartSettings {
     pub own_paths: BTreeMap<String, PathBuf>,
     /// Abgewählte eingebaute Server je Sprache (Kennungen aus [`servers::known`]).
     pub disabled: BTreeMap<String, Vec<String>>,
+    /// Glühbirne der Quick-Fixes am Rand (#397), Standard an …
+    pub quick_fix_bulb: bool,
+    /// … Code-Aktionen nach so vielen ms Ruhe des Cursors, Standard 250.
+    pub code_action_delay_ms: u32,
+    /// Beim Speichern höchstens so lange auf das Formatieren des Servers warten (ms), Standard 1000; danach wird
+    /// unformatiert gespeichert (Hinweis).
+    pub format_save_wait_ms: u32,
+    /// Vorkommen des Symbols am Cursor hervorheben (`textDocument/documentHighlight`, #434), Standard an.
+    pub document_highlight: bool,
+    /// Start- und End-Tag gemeinsam umbenennen (`textDocument/linkedEditingRange`, #436), Standard an.
+    pub linked_editing: bool,
+    /// Der Server formatiert beim Tippen (`textDocument/onTypeFormatting`, #436), Standard aus (greift in den Text ein).
+    pub on_type_formatting: bool,
+    /// Farbkästchen vor Farbwerten und Farbwähler (`textDocument/documentColor`, #437), Standard an.
+    pub color_preview: bool,
+    /// Formatierer je Sprache (`auto` = Server, außer JSON/XML; `server`; `builtin`). Fehlt = `auto`.
+    pub formatter: BTreeMap<String, formatting::Formatter>,
+    /// Sprachpaket (#368): eigener Pfad je Werkzeug, eingeschaltete Formatierer/Linter, Stilprüfungen.
+    pub langpack: langpack::PackSettings,
+    /// Emmet (#444, 3.5.1): Tab expandiert eine Abkürzung vor dem Cursor (nur Smart-Modus, nur mit dem Server aus dem
+    /// Sprachpaket); Standard aus.
+    pub emmet: bool,
 }
 
 pub const MAX_SERVERS_RANGE: (u32, u32) = (1, 32);
@@ -67,6 +117,14 @@ pub const IDLE_MINUTES_RANGE: (u32, u32) = (1, 1440);
 pub const TYPING_PAUSE_RANGE: (u32, u32) = (50, 10_000);
 pub const CRASH_MAX_RANGE: (u32, u32) = (1, 100);
 pub const CRASH_WINDOW_RANGE: (u32, u32) = (1, 1440);
+pub const HOVER_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const HOVER_WIDTH_RANGE: (u32, u32) = (200, 2000);
+pub const HOVER_HEIGHT_RANGE: (u32, u32) = (80, 1500);
+/// Standardgröße des Hover-Popups (#427).
+pub const HOVER_WIDTH_DEFAULT: u32 = 560;
+pub const HOVER_HEIGHT_DEFAULT: u32 = 320;
+pub const CODE_ACTION_DELAY_RANGE: (u32, u32) = (100, 3000);
+pub const FORMAT_SAVE_WAIT_RANGE: (u32, u32) = (100, 10_000);
 
 impl Default for SmartSettings {
     fn default() -> Self {
@@ -78,6 +136,13 @@ impl Default for SmartSettings {
             max_file_mb: 5,
             auto_complete: true,
             trace: false,
+            hover: true,
+            hover_delay_ms: 300,
+            hover_width: HOVER_WIDTH_DEFAULT,
+            hover_height: HOVER_HEIGHT_DEFAULT,
+            signature_auto: true,
+            go_to_usages: true,
+            outline_follow: true,
             idle_minutes: 10,
             typing_pause_ms: 500,
             crash_max: 3,
@@ -86,6 +151,16 @@ impl Default for SmartSettings {
             init_options: BTreeMap::new(),
             own_paths: BTreeMap::new(),
             disabled: BTreeMap::new(),
+            quick_fix_bulb: true,
+            code_action_delay_ms: 250,
+            format_save_wait_ms: 1000,
+            document_highlight: true,
+            linked_editing: true,
+            on_type_formatting: false,
+            color_preview: true,
+            formatter: BTreeMap::new(),
+            langpack: langpack::PackSettings::default(),
+            emmet: false,
         }
     }
 }
@@ -103,6 +178,13 @@ impl SmartSettings {
             max_file_mb: num("max_file_mb", d.max_file_mb, MAX_FILE_MB_RANGE),
             auto_complete: o.get("auto_complete").and_then(Value::as_bool) != Some(false),
             trace: o.get("trace").and_then(Value::as_bool) == Some(true),
+            hover: o.get("hover").and_then(Value::as_bool) != Some(false),
+            hover_delay_ms: num("hover_delay_ms", d.hover_delay_ms, HOVER_DELAY_RANGE),
+            hover_width: num("hover_width", d.hover_width, HOVER_WIDTH_RANGE),
+            hover_height: num("hover_height", d.hover_height, HOVER_HEIGHT_RANGE),
+            signature_auto: o.get("signature_auto").and_then(Value::as_bool) != Some(false),
+            go_to_usages: o.get("go_to_usages").and_then(Value::as_bool) != Some(false),
+            outline_follow: o.get("outline_follow").and_then(Value::as_bool) != Some(false),
             idle_minutes: num("idle_minutes", d.idle_minutes, IDLE_MINUTES_RANGE),
             typing_pause_ms: num("typing_pause_ms", d.typing_pause_ms, TYPING_PAUSE_RANGE),
             crash_max: num("crash_max", d.crash_max, CRASH_MAX_RANGE),
@@ -123,6 +205,22 @@ impl SmartSettings {
                 .and_then(Value::as_object)
                 .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), v.as_array()?.iter().filter_map(Value::as_str).map(str::to_string).take(50).collect()))).take(200).collect())
                 .unwrap_or_default(),
+            quick_fix_bulb: o.get("quick_fix_bulb").and_then(Value::as_bool) != Some(false),
+            code_action_delay_ms: num("code_action_delay_ms", d.code_action_delay_ms, CODE_ACTION_DELAY_RANGE),
+            format_save_wait_ms: num("format_save_wait_ms", d.format_save_wait_ms, FORMAT_SAVE_WAIT_RANGE),
+            document_highlight: o.get("document_highlight").and_then(Value::as_bool) != Some(false),
+            linked_editing: o.get("linked_editing").and_then(Value::as_bool) != Some(false),
+            on_type_formatting: o.get("on_type_formatting").and_then(Value::as_bool) == Some(true),
+            color_preview: o.get("color_preview").and_then(Value::as_bool) != Some(false),
+            // `auto` wird nicht gespeichert (fehlt = `auto`); unbekannte Werte fallen weg.
+            formatter: o
+                .get("formatter")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| Some((k.chars().take(100).collect::<String>(), formatting::Formatter::from_id(v.as_str()?)?))).filter(|(_, f)| *f != formatting::Formatter::Auto).take(200).collect())
+                .unwrap_or_default(),
+            langpack: langpack::PackSettings::from_value(o.get("langpack")),
+            // nur ein ausdrückliches `true` schaltet Emmet ein
+            emmet: o.get("emmet").and_then(Value::as_bool) == Some(true),
         }
     }
 
@@ -135,6 +233,13 @@ impl SmartSettings {
             "max_file_mb": self.max_file_mb,
             "auto_complete": self.auto_complete,
             "trace": self.trace,
+            "hover": self.hover,
+            "hover_delay_ms": self.hover_delay_ms,
+            "hover_width": self.hover_width,
+            "hover_height": self.hover_height,
+            "signature_auto": self.signature_auto,
+            "go_to_usages": self.go_to_usages,
+            "outline_follow": self.outline_follow,
             "idle_minutes": self.idle_minutes,
             "typing_pause_ms": self.typing_pause_ms,
             "crash_max": self.crash_max,
@@ -143,6 +248,16 @@ impl SmartSettings {
             "init_options": self.init_options.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>(),
             "own_paths": self.own_paths.iter().map(|(k, v)| (k.clone(), Value::String(v.to_string_lossy().to_string()))).collect::<serde_json::Map<_, _>>(),
             "disabled": self.disabled.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<_, _>>(),
+            "quick_fix_bulb": self.quick_fix_bulb,
+            "code_action_delay_ms": self.code_action_delay_ms,
+            "format_save_wait_ms": self.format_save_wait_ms,
+            "document_highlight": self.document_highlight,
+            "linked_editing": self.linked_editing,
+            "on_type_formatting": self.on_type_formatting,
+            "color_preview": self.color_preview,
+            "formatter": self.formatter.iter().filter(|(_, f)| **f != formatting::Formatter::Auto).map(|(k, f)| (k.clone(), Value::String(f.id().into()))).collect::<serde_json::Map<_, _>>(),
+            "langpack": self.langpack.to_value(),
+            "emmet": self.emmet,
         })
     }
 
@@ -153,6 +268,7 @@ impl SmartSettings {
             max_diagnostics: self.max_diagnostics as usize,
             trace: self.trace,
             init_timeout: client::INIT_TIMEOUT,
+            request_timeout: client::REQUEST_TIMEOUT.max(Duration::from_millis(self.completion_timeout_ms as u64)),
         }
     }
 
@@ -166,6 +282,11 @@ impl SmartSettings {
 
     pub fn idle(&self) -> Duration {
         Duration::from_secs(self.idle_minutes as u64 * 60)
+    }
+
+    /// Formatierer einer Sprache (fehlt = `auto`).
+    pub fn formatter_for(&self, lang: &str) -> formatting::Formatter {
+        self.formatter.get(lang).copied().unwrap_or_default()
     }
 
     pub fn crash_window(&self) -> Duration {
@@ -244,8 +365,17 @@ pub enum Ensure {
 impl Servers {
     /// Server für eine Datei sicherstellen (startet ihn bei Bedarf). `resolve` sucht den Server (Tests ersetzbar).
     pub fn ensure(&mut self, lang: &str, root: &Path, settings: &SmartSettings, resolve: &dyn Fn(&str) -> Option<(String, servers::Launch)>) -> Ensure {
+        self.ensure_at(lang, root, settings, resolve, langpack::swapping())
+    }
+
+    /// Wie [`Servers::ensure`]; `swapping` = das Sprachpaket wird gerade ersetzt (W1): dann startet nichts (die Server wurden vorher
+    /// beendet), die Datei wartet mit einem Hinweis, und der nächste Durchgang danach startet wieder normal.
+    fn ensure_at(&mut self, lang: &str, root: &Path, settings: &SmartSettings, resolve: &dyn Fn(&str) -> Option<(String, servers::Launch)>, swapping: bool) -> Ensure {
         if self.off.contains(lang) {
             return Ensure::CrashedOff;
+        }
+        if swapping {
+            return Ensure::Stopped(crate::state::t("Das Sprachpaket wird gerade ersetzt …", "The language pack is being replaced …").into());
         }
         let Some((server, launch)) = resolve(lang) else { return Ensure::NoServer };
         let key: Key = (server.clone(), root.to_path_buf());
@@ -282,8 +412,22 @@ impl Servers {
         }
         let lsp_root = e.launch.lsp_root.clone().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let cwd = if e.launch.lsp_root.is_some() { std::env::temp_dir() } else { root.to_path_buf() };
-        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), settings.init_options.get(lang).cloned()) {
-            Ok(c) => {
+        // paneldeck-ls (#368): Sprache der Texte, Stilprüfungen, Werkzeuge des Adapters; eigene init_options gehen darüber.
+        let init = match (e.server.as_str(), langpack::ls_options(), settings.init_options.get(lang).cloned()) {
+            (servers::PANELDECK_LS | servers::PANELDECK_LS_TOOLS, Some(base), own) => {
+                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt
+                let mut base = langtools::for_root(base, root);
+                if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), own) {
+                    b.extend(o);
+                }
+                Some(base)
+            }
+            (_, _, own) => own,
+        };
+        match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), init) {
+            Ok(mut c) => {
+                // Grenze für Bearbeitungen des Servers (#397): seine Projektwurzel, unter WSL als Linux-Pfad.
+                c.scope = Some(edit::EditScope::for_server(&e.root, &e.launch));
                 e.client = Some(c);
                 Ensure::Running(key)
             }
@@ -386,6 +530,34 @@ impl Servers {
         }
     }
 
+    /// Alle Server beenden (vor dem Ersetzen des Sprachpakets beim Update, #368: laufende Programme sperren ihre
+    /// Dateien). Liefert je Server den Faden, der ihn beendet (endet nach höchstens etwa einer Sekunde): wer danach
+    /// Dateien des Pakets ersetzt, wartet darauf (W1; nicht im UI-Thread). Neu starten sie, sobald keine
+    /// [`langpack::SwapGuard`] mehr lebt.
+    pub fn stop_all(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        let mut out = Vec::new();
+        for (_, mut e) in std::mem::take(&mut self.entries) {
+            if let Some(mut c) = e.client.take() {
+                out.extend(c.stop_handle());
+            }
+        }
+        out
+    }
+
+    /// Alle Server mit Projektwurzel in `folder` beenden (#397: Antwort zu den Servern des Projekts geändert – beim
+    /// nächsten Bild startet der Server neu aus der dann gültigen Quelle). Liefert die Zahl.
+    pub fn stop_in(&mut self, folder: &Path) -> usize {
+        let keys: Vec<Key> = self.entries.keys().filter(|(_, root)| trust::within(folder, root)).cloned().collect();
+        for k in &keys {
+            if let Some(mut e) = self.entries.remove(k)
+                && let Some(mut c) = e.client.take()
+            {
+                c.stop();
+            }
+        }
+        keys.len()
+    }
+
     pub fn running(&self) -> usize {
         self.entries.values().filter(|e| e.client.as_ref().is_some_and(|c| !matches!(c.state, client::State::Exited(_)))).count()
     }
@@ -394,6 +566,18 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_to_usages_is_optional_default_on_and_round_trips() {
+        assert!(SmartSettings::default().go_to_usages);
+        assert!(SmartSettings::from_value(None).go_to_usages, "fehlt = an (abwärtskompatibel)");
+        assert!(SmartSettings::from_value(Some(&json!({"hover": false}))).go_to_usages);
+        assert!(SmartSettings::from_value(Some(&json!({"go_to_usages": "x"}))).go_to_usages, "unlesbar = Standard");
+        let off = SmartSettings::from_value(Some(&json!({"go_to_usages": false})));
+        assert!(!off.go_to_usages);
+        assert_eq!(SmartSettings::from_value(Some(&off.to_value())), off);
+        assert_eq!(off.to_value()["go_to_usages"], json!(false));
+    }
 
     #[test]
     fn settings_are_lenient_clamped_and_round_trip() {
@@ -416,6 +600,44 @@ mod tests {
         assert_eq!((t.idle_minutes, t.typing_pause_ms, t.crash_max, t.crash_window_minutes), (1, TYPING_PAUSE_RANGE.1, 2, 7));
         assert_eq!(t.own_args["c"], vec!["--log=error".to_string()]);
         assert_eq!(SmartSettings::from_value(Some(&t.to_value())), t);
+        // #397: Hover und Signaturhilfe standardmäßig an, Ruhezeit begrenzt
+        assert!(d.hover && d.signature_auto && d.outline_follow && d.hover_delay_ms == 300);
+        let h = SmartSettings::from_value(Some(&json!({"hover": false, "hover_delay_ms": 5, "signature_auto": false})));
+        assert!(!h.hover && !h.signature_auto && h.hover_delay_ms == HOVER_DELAY_RANGE.0);
+        assert!(!SmartSettings::from_value(Some(&json!({"outline_follow": false}))).outline_follow);
+        assert_eq!(SmartSettings::from_value(Some(&h.to_value())), h);
+        // #427 (3.5.1): Größe des Hover-Popups – alte Dateien ohne die Felder = bisherige Größe, Werte begrenzt, Rundreise
+        assert_eq!((d.hover_width, d.hover_height), (560, 320));
+        let old = SmartSettings::from_value(Some(&json!({"hover": true, "hover_delay_ms": 300})));
+        assert_eq!((old.hover_width, old.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let big = SmartSettings::from_value(Some(&json!({"hover_width": 99999, "hover_height": 1})));
+        assert_eq!((big.hover_width, big.hover_height), (HOVER_WIDTH_RANGE.1, HOVER_HEIGHT_RANGE.0));
+        let bad = SmartSettings::from_value(Some(&json!({"hover_width": "breit", "hover_height": -5})));
+        assert_eq!((bad.hover_width, bad.hover_height), (HOVER_WIDTH_DEFAULT, HOVER_HEIGHT_DEFAULT));
+        let own = SmartSettings::from_value(Some(&json!({"hover_width": 700, "hover_height": 450})));
+        assert_eq!(SmartSettings::from_value(Some(&own.to_value())), own);
+        assert_eq!((own.to_value()["hover_width"].as_u64(), own.to_value()["hover_height"].as_u64()), (Some(700), Some(450)));
+        // #397: Glühbirne an, Code-Aktionen nach 250 ms, beim Speichern höchstens 1 s warten, Formatierer je Sprache
+        assert!(d.quick_fix_bulb && d.code_action_delay_ms == 250 && d.format_save_wait_ms == 1000 && d.formatter.is_empty());
+        let f = SmartSettings::from_value(Some(&json!({"quick_fix_bulb": false, "code_action_delay_ms": 1, "format_save_wait_ms": 999_999, "formatter": {"json": "server", "rust": "builtin", "go": "auto", "xml": "prettier", "c": 3}})));
+        assert!(!f.quick_fix_bulb && f.code_action_delay_ms == CODE_ACTION_DELAY_RANGE.0 && f.format_save_wait_ms == FORMAT_SAVE_WAIT_RANGE.1);
+        // 3.5.1 (#434, #436, #437): Hervorheben, Tags und Farben an, Formatieren beim Tippen aus; nur additiv
+        assert!(d.document_highlight && d.linked_editing && !d.on_type_formatting && d.color_preview);
+        let n = SmartSettings::from_value(Some(&json!({"document_highlight": false, "linked_editing": false, "on_type_formatting": true, "color_preview": false})));
+        assert!(!n.document_highlight && !n.linked_editing && n.on_type_formatting && !n.color_preview);
+        assert_eq!(SmartSettings::from_value(Some(&n.to_value())), n, "Rundreise");
+        assert!(!SmartSettings::from_value(Some(&json!({"on_type_formatting": "yes"}))).on_type_formatting, "nur ein ausdrückliches true schaltet ein");
+        assert_eq!(f.formatter.len(), 2, "auto und unbekannte Werte fallen weg: {:?}", f.formatter);
+        assert_eq!((f.formatter_for("json"), f.formatter_for("rust"), f.formatter_for("go")), (formatting::Formatter::Server, formatting::Formatter::Builtin, formatting::Formatter::Auto));
+        assert_eq!(SmartSettings::from_value(Some(&f.to_value())), f);
+        // #444: Emmet standardmäßig aus; nur ein ausdrückliches `true` schaltet es ein
+        assert!(!d.emmet);
+        for off in [json!({}), json!({"emmet": false}), json!({"emmet": 1}), json!({"emmet": "true"}), json!({"emmet": null})] {
+            assert!(!SmartSettings::from_value(Some(&off)).emmet, "{off}");
+        }
+        let on = SmartSettings::from_value(Some(&json!({"emmet": true})));
+        assert!(on.emmet);
+        assert_eq!(SmartSettings::from_value(Some(&on.to_value())), on);
     }
 
     #[test]
@@ -429,6 +651,22 @@ mod tests {
         // danach angehalten, kein Dauerversuch
         assert!(matches!(sv.ensure("rust", &std::env::temp_dir(), &set, &|_| Some(("rust-analyzer".into(), bad.clone()))), Ensure::Stopped(_)));
         assert_eq!(sv.running(), 0);
+    }
+
+    /// W1: Während das Sprachpaket ersetzt wird, startet kein Server (auch keiner, den es noch nicht gab); danach wieder normal.
+    #[test]
+    fn no_server_starts_while_the_pack_is_swapped() {
+        let mut sv = Servers::default();
+        let set = SmartSettings::default();
+        let bad = servers::Launch { program: PathBuf::from(r"C:\does\not\exist\srv.exe"), args: vec![], found: PathBuf::from("x"), rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None };
+        let res = |_: &str| Some(("pylsp".to_string(), bad.clone()));
+        let r = sv.ensure_at("python", &std::env::temp_dir(), &set, &res, true);
+        assert!(matches!(&r, Ensure::Stopped(m) if m.contains("language pack") || m.contains("Sprachpaket")), "{r:?}");
+        assert!(sv.entries.is_empty(), "nichts angelegt, nichts gestartet");
+        // nach dem Tausch: normaler Startversuch (hier scheitert er am fehlenden Programm)
+        assert!(matches!(sv.ensure_at("python", &std::env::temp_dir(), &set, &res, false), Ensure::Failed(_)));
+        assert_eq!(sv.entries.len(), 1);
+        // (die echte Sperre, langpack::SwapGuard, ist global: hier nicht setzen, sonst stört sie parallel laufende Tests)
     }
 
     /// Absturz-Regel (#367): nach `crash_max` Abstürzen im Zeitfenster ist die Sprache aus, *Erneut versuchen* hebt es

@@ -127,6 +127,10 @@ pub struct LlmModel {
     pub ask_write: bool,
     /// Höchstens so viele Werkzeugaufrufe je Antwort (1–100, Standard 10).
     pub max_steps: u32,
+    /// Höchstens so viele Werkzeugaufrufe je Aufgabe im Agentenmodus (seit 3.8.0, #328; 1–500, fehlt = 50). „Weiter“
+    /// gibt noch einmal so viele frei.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_max_steps: Option<u32>,
     /// Eigene Angabe, ob das Modell Werkzeuge aufrufen kann (fehlt = vom Server erkannt).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
@@ -146,6 +150,11 @@ pub struct LlmModel {
     /// `Some(false)` auch dann, wenn der Server ein Bild abgelehnt hat (Paneldeck merkt sich das hier).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
+    /// Standard-Systemprompt dieses Modells (#479, seit 3.6.0): Kennung eines Eintrags aus `system-prompts.json`. Fehlt =
+    /// keiner; ein unbekannter oder gelöschter Eintrag gilt wie fehlend. Neue Chats übernehmen ihn (Dialog „Neuer Chat“
+    /// kann abweichen).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
     /// Nur bei `kind: "llamacpp"` (#404, seit 3.4.0): GGUF-Datei und die festen Felder für `llama-server`
     /// (`llm::llamacpp::opts::LlamaOpts`, je Feld tolerant).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,12 +171,14 @@ impl Default for LlmModel {
             enabled_tools: Vec::new(),
             ask_write: true,
             max_steps: DEFAULT_MAX_STEPS,
+            agent_max_steps: None,
             tools: None,
             context_length: None,
             temperature: None,
             prompt_parts: PromptOverride::default(),
             prompt_family: None,
             vision: None,
+            system_prompt: None,
             llamacpp: None,
         }
     }
@@ -183,10 +194,12 @@ impl<'de> Deserialize<'de> for LlmModel {
         }
         let def = LlmModel::named(name);
         // Fehlt die Stufe: Standard „Aus“. Ist sie da, aber unlesbar: ebenfalls „Aus“ (`McpLevel` liest Unbekanntes als Aus).
+        // Chats erreichen höchstens Steuern (#527): „Verwalten“ gibt es nur für externe Agenten.
         let level = match o.get("level") {
             None => def.level,
             Some(v) => serde_json::from_value(v.clone()).unwrap_or(McpLevel::Off),
-        };
+        }
+        .min(McpLevel::Control);
         Ok(LlmModel {
             level,
             level_chosen: get(o, "level_chosen", false),
@@ -194,12 +207,14 @@ impl<'de> Deserialize<'de> for LlmModel {
             enabled_tools: get(o, "enabled_tools", def.enabled_tools.clone()),
             ask_write: get(o, "ask_write", def.ask_write),
             max_steps: get(o, "max_steps", def.max_steps),
+            agent_max_steps: get::<Option<u32>>(o, "agent_max_steps", None).map(|n| n.clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS)),
             tools: get(o, "tools", None),
             context_length: get(o, "context_length", None),
             temperature: get(o, "temperature", None),
             prompt_parts: get(o, "prompt_parts", PromptOverride::default()),
             prompt_family: get(o, "prompt_family", None),
             vision: get(o, "vision", None),
+            system_prompt: get::<Option<String>>(o, "system_prompt", None).filter(|s| !s.trim().is_empty()),
             llamacpp: o.get("llamacpp").filter(|v| v.is_object()).and_then(|v| serde_json::from_value(v.clone()).ok()),
             name: def.name,
         })
@@ -211,9 +226,16 @@ impl LlmModel {
         LlmModel { name: name.to_string(), ..LlmModel::default() }
     }
 
+    /// Höchstzahl der Werkzeugaufrufe je Aufgabe im Agentenmodus (#328): eigene Angabe, sonst 50.
+    pub fn agent_steps(&self) -> u32 {
+        self.agent_max_steps.unwrap_or(crate::chat::agent_mode::DEFAULT_MAX_STEPS).clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS)
+    }
+
     fn sanitize(&mut self) {
         self.name = self.name.trim().to_string();
         self.max_steps = self.max_steps.clamp(1, MAX_STEPS);
+        self.agent_max_steps = self.agent_max_steps.map(|n| n.clamp(crate::chat::agent_mode::MIN_MAX_STEPS, crate::chat::agent_mode::MAX_MAX_STEPS));
+
         self.context_length = self.context_length.filter(|c| *c > 0).map(|c| c.clamp(MIN_CONTEXT, MAX_CONTEXT));
         self.temperature = self.temperature.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 2.0));
         self.prompt_family = self.prompt_family.take().map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
@@ -430,6 +452,34 @@ impl LlmServer {
         }
     }
 
+    /// Kontext je Anfrage im Agentenmodus (#328) für die Sperre unter 64K, ohne laufenden Server: llama.cpp `-c / -np`;
+    /// Ollama das `num_ctx` des Agentenmodus (eigene Angabe, sonst die Länge des Modells bis 131072); OpenAI-kompatibel
+    /// eigene, sonst erkannte Länge. `None` = unbekannt (dann gesperrt mit „Kontextlänge eintragen“).
+    pub fn agent_context(&self, name: &str) -> Option<u32> {
+        let detected = self.info(name).and_then(|i| i.context_length).filter(|c| *c > 0);
+        match self.kind {
+            ServerKind::LlamaCpp => {
+                let par = self.model_cfg(name).llamacpp.and_then(|o| o.parallel).unwrap_or(1).max(1);
+                Some(self.llama_ctx_now(name) / par)
+            }
+            ServerKind::Ollama => self.user_context(name).or(detected.map(|d| d.min(crate::chat::agent_mode::AUTO_CONTEXT_MAX))),
+            ServerKind::OpenAi => self.user_context(name).or(detected),
+        }
+    }
+
+    /// llama.cpp: `-c`, mit dem der Server startet – ohne auf die Platte zu warten (der GGUF-Kopf wird im Hintergrund
+    /// gelesen; bis dahin gilt der Standard wie beim Start ohne bekannte Länge). Für Oberfläche und Prüfungen je Bild.
+    pub fn llama_ctx_now(&self, name: &str) -> u32 {
+        let max = self.info(name).and_then(|i| i.context_length).map(u64::from).or_else(|| super::llamacpp::file_info_now(self, name).and_then(|i| i.context_length));
+        super::llamacpp::opts::start_ctx(self.user_context(name), max)
+    }
+
+    /// Kontext (`num_ctx`), den Ollama im Agentenmodus bekommt (#328): eigene Angabe, sonst die Länge des Modells bis
+    /// 131072 (statt der 32768/65536 des Chat-Modus). `None` = nicht Ollama oder Länge unbekannt.
+    pub fn agent_num_ctx(&self, name: &str) -> Option<u32> {
+        (self.kind == ServerKind::Ollama).then(|| self.agent_context(name)).flatten()
+    }
+
     /// Eigene Kontextlänge des Nutzers (Einstellungen → Modelle → Server & Modelle), wenn gesetzt.
     pub fn user_context(&self, name: &str) -> Option<u32> {
         self.model_cfg(name).context_length.filter(|c| *c > 0)
@@ -548,6 +598,19 @@ mod tests {
     }
 
     #[test]
+    fn agent_max_steps_is_optional_lenient_and_clamped() {
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x"}"#).unwrap();
+        assert_eq!((m.agent_max_steps, m.agent_steps()), (None, 50));
+        assert!(serde_json::to_value(&m).unwrap().get("agent_max_steps").is_none());
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":9000}"#).unwrap();
+        assert_eq!(m.agent_steps(), 500);
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":"many","max_steps":7}"#).unwrap();
+        assert_eq!((m.agent_max_steps, m.max_steps), (None, 7), "Chat-Modus behält max_steps");
+        let m: LlmModel = serde_json::from_str(r#"{"name":"x","agent_max_steps":0}"#).unwrap();
+        assert_eq!(m.agent_steps(), 1);
+    }
+
+    #[test]
     fn server_roundtrip_and_defaults() {
         let s: LlmServer = serde_json::from_str(r#"{"id":"a","name":"N","kind":"openai","url":"http://10.0.0.2:1234/v1"}"#).unwrap();
         assert_eq!(s.kind, ServerKind::OpenAi);
@@ -586,6 +649,8 @@ mod tests {
             assert_eq!(m.level, McpLevel::Off, "{lvl}");
             assert!(m.disabled_tools.is_empty());
         }
+        // „manage“ (#527) gibt es für Chats nicht: höchstens Steuern.
+        assert_eq!(serde_json::from_str::<LlmModel>(r#"{"name":"x","level":"Manage"}"#).unwrap().level, McpLevel::Control);
         // Fehlende Stufe → Standard Aus; ohne Namen kein Eintrag.
         assert_eq!(serde_json::from_str::<LlmModel>(r#"{"name":"x"}"#).unwrap().level, McpLevel::Off);
         assert!(serde_json::from_str::<LlmModel>(r#"{"level":"Off"}"#).is_err());

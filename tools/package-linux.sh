@@ -50,6 +50,13 @@ OUT="dist/linux-$V"
 rm -rf "$OUT"; mkdir -p "$OUT"
 STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 
+# PDF-Engine (#523): gepinnte libpdfium.so. Das Archiv wird nur hier auf dem Build-Rechner geladen (Cache
+# ~/.cache/paneldeck-pdfium) und gegen den GitHub-Digest, die Bibliothek gegen files[].sha256 in tools/pdfium.json geprüft.
+# Paneldeck sucht sie in ../lib/paneldeck (Pakete, AppImage) bzw. neben dem Programm (Tarball); nie strippen (Pin).
+PDFIUM="$STAGE/pdfium"
+{ PYTHONUTF8=1 python3 -I tools/pdfium.py fetch linux-x64 >/dev/null && PYTHONUTF8=1 python3 -I tools/pdfium.py stage linux-x64 "$PDFIUM" >/dev/null; } \
+  || { echo "PDFium (linux-x64) konnte nicht geholt oder geprüft werden (tools/pdfium.py)"; exit 1; }
+
 DESKTOP_FILE="[Desktop Entry]
 Type=Application
 Name=Paneldeck
@@ -68,11 +75,13 @@ StartupWMClass=paneldeck
 install_tree() { # install_tree <root> <prefix-im-root>
   local root="$1" pre="$2"
   install -Dm755 "$BIN" "$root$pre/bin/paneldeck"
-  install -d "$root$pre/share/applications" "$root$pre/share/icons/hicolor/64x64/apps" "$root$pre/share/doc/paneldeck/licenses"
+  install -Dm644 "$PDFIUM/libpdfium.so" "$root$pre/lib/paneldeck/libpdfium.so"
+  install -d "$root$pre/share/applications" "$root$pre/share/icons/hicolor/64x64/apps" "$root$pre/share/icons/hicolor/256x256/apps" "$root$pre/share/doc/paneldeck/licenses"
   printf '%s' "$DESKTOP_FILE" > "$root$pre/share/applications/paneldeck.desktop"
   install -m644 assets/icon64.png "$root$pre/share/icons/hicolor/64x64/apps/paneldeck.png"
+  install -m644 assets/icon256.png "$root$pre/share/icons/hicolor/256x256/apps/paneldeck.png"
   install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$root$pre/share/doc/paneldeck/"
-  install -m644 assets/fonts/LICENSE-*.txt "$root$pre/share/doc/paneldeck/licenses/"
+  install -m644 assets/fonts/LICENSE-*.txt "$PDFIUM/LICENSE-PDFium.txt" "$root$pre/share/doc/paneldeck/licenses/"
 }
 
 # --- Tarball -------------------------------------------------------------------------------------------------------------
@@ -80,10 +89,11 @@ if ! skip tar; then
   T="$STAGE/tar/paneldeck-$V"
   mkdir -p "$T"
   install -m755 "$BIN" "$T/paneldeck"
+  install -m644 "$PDFIUM/libpdfium.so" "$T/libpdfium.so"
   printf '%s' "$DESKTOP_FILE" > "$T/paneldeck.desktop"
-  install -m644 assets/icon64.png "$T/paneldeck.png"
+  install -m644 assets/icon256.png "$T/paneldeck.png"
   install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$T/"
-  mkdir -p "$T/licenses" && install -m644 assets/fonts/LICENSE-*.txt "$T/licenses/"
+  mkdir -p "$T/licenses" && install -m644 assets/fonts/LICENSE-*.txt "$PDFIUM/LICENSE-PDFium.txt" "$T/licenses/"
   tar -C "$STAGE/tar" --owner=0 --group=0 --sort=name -czf "$OUT/paneldeck-$V-linux-x86_64.tar.gz" "paneldeck-$V"
 fi
 
@@ -142,8 +152,10 @@ cp -a $R/root/. %{buildroot}/
 
 %files
 /usr/bin/paneldeck
+/usr/lib/paneldeck/libpdfium.so
 /usr/share/applications/paneldeck.desktop
 /usr/share/icons/hicolor/64x64/apps/paneldeck.png
+/usr/share/icons/hicolor/256x256/apps/paneldeck.png
 %doc /usr/share/doc/paneldeck
 EOF
   rpmbuild --quiet --define "_topdir $R" --define "_build_id_links none" --define "__strip /bin/true" -bb "$R/SPECS/paneldeck.spec"
@@ -167,7 +179,7 @@ if ! skip appimage; then
   A="$STAGE/Paneldeck.AppDir"
   install_tree "$A" /usr
   printf '%s' "$DESKTOP_FILE" > "$A/paneldeck.desktop"
-  cp assets/icon64.png "$A/paneldeck.png"
+  cp assets/icon256.png "$A/paneldeck.png"
   cat > "$A/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"

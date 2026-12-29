@@ -8,6 +8,9 @@ Paneldeck works **offline**: it only contacts GitHub when you check for updates 
 
 > Independent open-source project – not affiliated with, endorsed by or reviewed by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic, PBC. See [Legal](#legal).
 
+> [!IMPORTANT]
+> **Reporting a bug or an idea?** [Open an issue](https://github.com/zibbozz/paneldeck/issues/new) – you don't need to set a label, I review new issues and label them myself.
+
 <p align="center"><img src="docs/images/app.png" alt="Paneldeck with split terminals, an approval prompt and the sidebar" width="100%"><br><sub>Several sessions in projects and folders, split panes, a "Waiting for you" inbox – all in one window.</sub></p>
 
 ## Features
@@ -20,7 +23,7 @@ Paneldeck works **offline**: it only contacts GitHub when you check for updates 
 - **Clean up:** see what Paneldeck stores and delete what you no longer need – backups, histories, logs, content, settings – up to a complete reset ([Clean up](docs/en/data-and-backups.md#clean-up)).
 - **Editor:** a plain text editor tab with folder tree, tabs, free splits, multiple cursors, minimap, find/replace (regex) and search in files (respects `.gitignore`); keeps encoding and line endings, saves atomically, keeps unsaved changes across restarts and stays smooth with files of several hundred MB. Agents can read it and – only with your switches – open, edit and save files.
 - **Time:** alarms (weekdays or once, snooze, own sounds), several timers with presets, a calendar (month/week/day, recurring events via cron, due dates and sprints of your projects, iCal import/export), stopwatches with laps, world clocks and birthdays with age and countdown in a tab of their own – timers and stopwatches survive restarts, missed alarms are reported, and time can be booked on tickets ([Time](docs/en/time.md)).
-- **Chats with local models:** talk to Ollama, LM Studio, llama.cpp or vLLM on this computer or in your network, right next to your terminals – the model can use Paneldeck's tools within limits you set per model.
+- **Local AI:** a tab of its own for local models – chats with Ollama, LM Studio, llama.cpp or vLLM on this computer or in your network, models with a memory meter and start values, a system prompt library and the knowledge base. The model can use Paneldeck's tools within limits you set per model ([Local AI](docs/en/local-ai.md)).
 - **Agent interface (MCP):** AI agents can see sessions, read terminals, run commands and work with your to-do list and tickets – off by default, with a configurable system prompt.
 - **Command line and profiles:** separate data folders and profiles that run side by side, each with its own autostart and MCP entry.
 - **Self-update** from GitHub Releases on request, checked against `SHA256SUMS.txt`.
@@ -31,7 +34,9 @@ Paneldeck works **offline**: it only contacts GitHub when you check for updates 
 <p align="center"><img src="docs/images/kosten.png" alt="Cost overview" width="85%"><br><sub>Cost overview: today, 7 days, total, daily budget and most expensive sessions.</sub></p>
 
 ## Download
-Paneldeck is distributed only through **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – each release has an installer (`Paneldeck-Setup-<version>.exe`), a portable ZIP (`paneldeck-<version>-windows-x64.zip`) and, from 2.1.0 on, `SHA256SUMS.txt` with the checksums of both, all built from this repository.
+Paneldeck is distributed only through **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – each release has an installer (`Paneldeck-Setup-<version>.exe`, with llama.cpp as an optional component, unchecked by default), a portable ZIP (`paneldeck-<version>-windows-x64.zip`, with llama.cpp) and, from 2.1.0 on, `SHA256SUMS.txt` with the checksums; from 3.5.0 on also the **Full installer** (`Paneldeck-Setup-<version>-full.exe`: llama.cpp and the language pack for the editor, both checked by default) and the **Full ZIP** (`paneldeck-<version>-windows-x64-full.zip`: everything), all built from this repository. Paneldeck's own language server `paneldeck-ls.exe` is part of all four Windows files (next to `paneldeck.exe`).
+
+**Portable copies up to 3.4.0:** the portable ZIP of 3.5.0 is larger than the 64 MiB these versions accept in their self-update, so they only announce 3.5.0. Update them **once by hand**: download the ZIP, quit Paneldeck and unpack the folder `paneldeck-3.5.0/` over the portable folder (settings and data stay) – from then on the self-update works again. Installed copies update as usual. Details: [Updates](docs/en/updates.md).
 
 **Linux** (from 2.5.0, x86_64; Ubuntu 22.04 / Debian 12 / Fedora 39 or newer): an AppImage (updates itself), a `.deb`, an `.rpm` and a tarball, built by GitHub Actions; their checksums are in the same `SHA256SUMS.txt`. Installation, data folder and desktop integration: [Linux](docs/en/linux.md).
 
@@ -46,7 +51,7 @@ The installer and `paneldeck.exe` are **not code-signed**. A certificate costs m
 1. Run the **installer** `Paneldeck-Setup-<version>.exe` – or unpack the **portable ZIP** and start `paneldeck.exe`.
 2. Paneldeck starts with an empty Terminal Hub: **Ctrl+Shift+T** opens a new session, **Ctrl+Shift+P** the command palette, **Ctrl+Shift+D/E** splits a pane.
 3. For Claude: click the spark button, pick a folder, done.
-4. **Ctrl+2** (or the *Todo list* tab in the title bar) opens the to-do list, **Ctrl+1** goes back to the Terminal Hub. **Ctrl+click** on a tab opens it in a new window.
+4. **Alt+Shift+3** (or the *Todo list* tab in the title bar) opens the to-do list, **Ctrl+1** goes back to the Terminal Hub. **Ctrl+click** on a tab opens it in a new window.
 5. On the first start Paneldeck offers a **short tour** (about 3 minutes) right in the window; it and its chapters are always in the command palette (*Tutorial*) and under *Settings → About → Tutorial* – see [Tutorial](docs/en/tutorial.md).
 
 All shortcuts can be changed under *Settings → Shortcuts*.
@@ -62,8 +67,12 @@ The guides live in [`docs/en/`](docs/en/) (German: [`docs/de/`](docs/de/)) and a
 - [Query language](docs/en/query-language.md) – searching tickets, examples, reference
 - [Process list](docs/en/processes.md) – dev servers and watchers with their output in a pane of their own
 - [Editor](docs/en/editor.md) – the Editor tab: files and folders, splits, find/replace, search in files, encodings, hot exit, large files, agents
+- [PDF tools](docs/en/pdf-tools.md) – convert, compress, protect, compare and OCR PDFs, also in batches
+- [PDF: redact and sign](docs/en/pdf-redact-sign.md) – redaction that really removes content, digital signatures (PAdES, offline) and verifying them
 - [Time](docs/en/time.md) – the Time tab: alarms, timers, calendar (recurrence, iCal), stopwatches, world clocks, birthdays, notifications and sounds, time tracking
+- [The Local AI tab](docs/en/local-ai.md) – chats, models, prompts and knowledge in one tab, memory meter, keys, windows
 - [Chats with local models](docs/en/chat.md) – Ollama and OpenAI-compatible servers, models, tools and approvals, security
+- [Knowledge base](docs/en/knowledge-base.md) – books and documents for chats and agents: import, search, chat, MCP
 - [Themes and the theme editor](docs/en/themes.md) – editing and generating themes, design check, file format and colour names
 - [Agent interface (MCP)](docs/en/agent-interface.md) – levels, tools, security, system prompt
 - [Command line](docs/en/command-line.md) – every option, data folder lookup, profiles, exit codes
@@ -87,7 +96,7 @@ This program will not transfer any information to other networked systems unless
 - Links in terminals and tickets are only opened in your browser when you click them.
 
 ## Issues and contributions
-Paneldeck is still a young project. Issues and contributions will be opened to everyone once the project has reached a state I am happy with and feel comfortable letting the public work on it. Until then, please be patient – thank you for your understanding.
+Everyone can open issues for bug reports and ideas. You don't need to set a label – GitHub only lets maintainers do that; I review new issues and label them myself. A report is not a commitment: I decide what gets worked on. Pull requests from others are not accepted yet; the project will be opened further once it has reached a state I am happy with.
 
 ## Legal
 - **License:** MIT (`LICENSE`). The software is provided without any warranty; use is at your own risk – this applies in particular to the agent interface, which lets AI agents write into your terminals.

@@ -94,7 +94,7 @@ pub(in crate::app) fn file_schema_version(path: &std::path::Path) -> Option<u32>
 }
 
 /// `not_found` für Prozess-Werkzeuge mit den Prozessen bzw. Gruppen, die der Agent sieht (#386).
-fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (String, String) {
+pub(in crate::app) fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (String, String) {
     let de = state::lang() == Lang::De;
     let msg = if group {
         let list = procs::groups(visible).join(", ");
@@ -106,9 +106,27 @@ fn proc_not_found(visible: &[procs::ProcDef], what: &str, group: bool) -> (Strin
     ("not_found".to_string(), msg)
 }
 
+/// Sichtbare Mitglieder einer Prozess-Gruppe in der Reihenfolge der Ausführung (Stoppen umgekehrt); ohne sichtbares
+/// Mitglied `not_found` wie eine unbekannte Gruppe. Hängt nur von den sichtbaren Prozessen ab (kein Orakel, #527 Review).
+pub(in crate::app) fn group_plan(visible: &[procs::ProcDef], group: &str, tool: &str) -> Result<Vec<u64>, (String, String)> {
+    let mut m = procs::group_members(visible, group);
+    if m.is_empty() {
+        return Err(proc_not_found(visible, group, true));
+    }
+    if tool == "stop_process" {
+        m.reverse();
+    }
+    Ok(m)
+}
+
+/// Obergrenze eines Aufrufers, der von einem Chat abgeleitet ist (#527): höchstens Steuern.
+pub(in crate::app) fn cap_for_chats(level: McpLevel, chat_rooted: bool) -> McpLevel {
+    if chat_rooted { level.min(McpLevel::Control) } else { level }
+}
+
 /// Beginnt die Anleger-Kette von `id` bei einem externen Agenten (oder bei einer geschlossenen, unbekannten Sitzung)?
 /// Vom Nutzer angelegte Sitzungen stehen nicht in `created`.
-fn external_rooted(created: &HashMap<u64, super::Creator>, id: u64) -> bool {
+pub(super) fn external_rooted(created: &HashMap<u64, super::Creator>, id: u64) -> bool {
     let mut cur = id;
     for _ in 0..64 {
         match created.get(&cur) {
@@ -183,6 +201,17 @@ fn shot_covered() -> (String, String) {
 pub(in crate::app) fn gate_target(m: &AccessMap, who: Caller, tool: &str, args: &Value, session_area: &dyn Fn(&Value) -> Option<Area>) -> Result<Option<(Area, McpLevel)>, (String, String)> {
     let need = mcp::call_level(tool, args).unwrap_or(McpLevel::Control);
     Ok(match acc::tool_scope(tool, args) {
+        // `wait_for_status` mit `sessions` (#460): jede Ziel-Sitzung muss erreichbar sein.
+        ToolScope::Session if args.get("session").is_none_or(|s| s.is_null()) && args.get("sessions").is_some_and(|s| s.is_array()) => {
+            let mut last = None;
+            for s in args["sessions"].as_array().into_iter().flatten() {
+                if let Some(a) = session_area(s) {
+                    acc::gate(m.area(who, a), need)?;
+                    last = Some((a, need));
+                }
+            }
+            last
+        }
         ToolScope::Session => args.get("session").and_then(session_area).map(|a| (a, need)),
         ToolScope::General => Some((Area::General, need)),
         ToolScope::Own => match tool {
@@ -235,11 +264,7 @@ pub(in crate::app) fn chat_cap(m: &AccessMap, who: Caller, project: u64) -> McpL
 }
 
 pub(in crate::app) fn level_name(l: McpLevel) -> &'static str {
-    match l {
-        McpLevel::Off => "off",
-        McpLevel::Read => "read",
-        McpLevel::Control => "control",
-    }
+    l.as_str()
 }
 
 impl App {
@@ -265,10 +290,12 @@ impl App {
     }
 
     /// Obergrenze dieses Aufrufs: bei Chats die Stufe des Modells („wie global“ = wie das Modell), sonst die globale Stufe.
-    fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
+    /// Chats und von einem Chat abgeleitete Sitzungen (#527, `taint::chat_rooted`) höchstens Steuern – ein Chat kommt
+    /// so auch nicht über eine angelegte oder beschriebene Claude-Sitzung zu „Verwalten“.
+    pub(in crate::app) fn access_global(&self, caller: Option<u64>, how: &str) -> McpLevel {
         match caller.filter(|_| how == "chat") {
-            Some(chat) => self.chat_policy(chat).cfg.level,
-            None => self.settings.mcp_level,
+            Some(chat) => self.chat_policy(chat).cfg.level.min(McpLevel::Control),
+            None => cap_for_chats(self.settings.mcp_level, super::super::taint::chat_rooted(&self.entries, caller)),
         }
     }
 
@@ -488,6 +515,23 @@ impl App {
     }
 
     /// Prozess-Werkzeuge (#386): Ziele prüfen, Listen filtern.
+    /// `wait_for_output` mit `process` (#460): prüfen wie `read_process_output` (sichtbar, Stufe Lesen); liefert
+    /// (llama.cpp-Server?, Kennung bzw. Nummer).
+    pub(in crate::app) fn proc_read_gate(&self, key: &Value, caller: Option<u64>, how: &str) -> Result<(bool, u64), (String, String)> {
+        let (m, who) = self.access_for(caller, how);
+        if let Some(no) = crate::app::llama_ui::llama_no(key) {
+            if m.general(who) == McpLevel::Off || crate::llm::llamacpp::manager::manager().status_no(no).is_none() {
+                return Err(proc_not_found(&[], "", false));
+            }
+            acc::gate(m.general(who), McpLevel::Read)?;
+            return Ok((true, no));
+        }
+        let visible_defs: Vec<procs::ProcDef> = self.procs.defs.iter().filter(|d| self.process_level(&m, who, d.project) > McpLevel::Off).cloned().collect();
+        let Some(d) = procs::find(&visible_defs, key) else { return Err(proc_not_found(&visible_defs, &key.to_string(), false)) };
+        acc::gate(self.process_level(&m, who, d.project), McpLevel::Read)?;
+        Ok((false, d.id))
+    }
+
     pub(in crate::app) fn mcp_procs_scoped(&mut self, ctx: &egui::Context, tool: &str, args: &Value, caller: Option<u64>, how: &str) -> Result<Value, (String, String)> {
         let (m, who) = self.access_for(caller, how);
         let need = mcp::tool_level(tool).unwrap_or(McpLevel::Control);
@@ -510,15 +554,14 @@ impl App {
                 acc::gate(level_of(d.id), need)?;
             }
             if let Some(g) = args.get("group").and_then(|v| v.as_str()).map(str::trim).filter(|g| !g.is_empty()) {
-                let members = procs::group_members(&visible_defs, g);
-                if members.is_empty() {
-                    return Err(proc_not_found(&visible_defs, g, true));
-                }
+                let members = group_plan(&visible_defs, g, tool)?;
                 for id in &members {
                     acc::gate(level_of(*id), need)?;
                 }
-                // Gehören der Gruppe auch unsichtbare Prozesse an, nur die sichtbaren einzeln steuern.
-                if members.len() != procs::group_members(&self.procs.defs, g).len() {
+                // Nur die sichtbaren Mitglieder, immer einzeln (#527 Review): dieselbe Antwortform und Reihenfolge, gleich
+                // ob der Gruppe auch unsichtbare Prozesse angehören (sonst verriete die Form sie). Mit `process` dazu
+                // meldet `mcp_procs` wie bisher `bad_args`.
+                if args.get("process").is_none_or(Value::is_null) {
                     let mut out: Vec<Value> = Vec::new();
                     let mut note = Value::Null;
                     for id in members {
@@ -611,6 +654,25 @@ mod tests {
     fn restoring_an_old_database_resets_access_with_a_notice() {
         assert!(restore_resets_access(Some(12)) && restore_resets_access(Some(3)));
         assert!(!restore_resets_access(Some(13)) && !restore_resets_access(None));
+    }
+
+    /// #527 Review: `start_process {group}` antwortet gleich, ob der Gruppe auch unsichtbare Prozesse angehören – der Plan
+    /// hängt nur an den sichtbaren (ein Agent kann mit `processes.process.set_group` einen eigenen Prozess in eine Gruppe
+    /// stellen und sonst an der Antwort ablesen, ob dort ein versteckter steht).
+    #[test]
+    fn group_calls_look_the_same_with_or_without_hidden_members() {
+        let def = |id: u64, order: i64| procs::ProcDef { group: "stack".into(), order, ..procs::ProcDef::new(id, &format!("p{id}"), "x") };
+        let visible = vec![def(1, 2), def(2, 1)];
+        let mut all = visible.clone();
+        all.push(def(3, 0));
+        let hidden_view: Vec<procs::ProcDef> = all.iter().filter(|d| d.id != 3).cloned().collect();
+        for tool in ["start_process", "stop_process", "restart_process"] {
+            assert_eq!(group_plan(&visible, "Stack", tool), group_plan(&hidden_view, "Stack", tool), "{tool}");
+        }
+        assert_eq!(group_plan(&visible, "stack", "start_process"), Ok(vec![2, 1]), "nach order");
+        assert_eq!(group_plan(&visible, "stack", "stop_process"), Ok(vec![1, 2]), "Stoppen umgekehrt");
+        // Nur unsichtbare Mitglieder: dieselbe Meldung wie eine unbekannte Gruppe.
+        assert_eq!(group_plan(&visible, "secret", "start_process"), Err(proc_not_found(&visible, "secret", true)));
     }
 
     #[test]

@@ -81,6 +81,11 @@ pub(super) struct Tut {
     /// Zahlen aus der Datenbank (To-dos, erledigte, Tickets) und wann sie zuletzt gelesen wurden.
     db_counts: (usize, usize, usize),
     db_at: Option<Instant>,
+    /// Die Tour hat den Dialog „Neue Sitzung“ geöffnet (`Prep::NewDialog`, #422): beim nächsten Schritt ohne diese
+    /// Vorbereitung und am Ende wieder schließen.
+    new_dialog: bool,
+    /// Die Tour hat den Editor einer neuen Terminal-Vorlage geöffnet (`Prep::TplEditor`, #534): wie `new_dialog`.
+    tpl_form: bool,
     #[cfg(feature = "tutorial-test")]
     hook: hook::Hook,
 }
@@ -200,6 +205,7 @@ impl App {
             && !self.prompts_open
             && !self.templates_open
             && self.session_settings.is_none()
+            && self.tpl.form.is_none()
     }
 
     fn tut_load(&mut self) {
@@ -390,6 +396,14 @@ impl App {
             self.plan.set_expert(db, before);
         }
         self.palette = None;
+        // Von der Tour geöffneten Dialog „Neue Sitzung“ schließen (#422).
+        if std::mem::take(&mut self.tut.new_dialog) {
+            self.new_dialog = None;
+        }
+        // Von der Tour geöffneten Vorlagen-Editor schließen (#534; gespeichert wird nichts).
+        if std::mem::take(&mut self.tut.tpl_form) {
+            self.tpl.form = None;
+        }
         // Beispieldatei des Editors: ohne eigene Änderungen gleich weg, sonst entscheidet die Rückfrage.
         self.tut_drop_sample(false);
         self.tut_save();
@@ -515,6 +529,7 @@ impl App {
         let ed = self.editor_probe();
         Probe {
             time: self.mode == titlebar::Mode::Time,
+            local_ai: self.mode == titlebar::Mode::LocalAi,
             alarms: self.time.data.alarms.len(),
             editor: self.mode == titlebar::Mode::Editor,
             editor_docs: ed.docs,
@@ -543,6 +558,16 @@ impl App {
 
     /// Vorbereitungen eines Schritts anwenden (nur, was nicht schon passt).
     fn tut_prep(&mut self, ctx: &egui::Context, preps: &[Prep]) {
+        // Den Dialog „Neue Sitzung“ eines vorigen Schritts (#422) nicht in den nächsten mitnehmen.
+        let ours = std::mem::take(&mut self.tut.new_dialog);
+        if ours && !preps.contains(&Prep::NewDialog) && !preps.contains(&Prep::NewDialogClaude) {
+            self.new_dialog = None;
+        }
+        // Ebenso den Vorlagen-Editor (#534).
+        let ours_tpl = std::mem::take(&mut self.tut.tpl_form);
+        if ours_tpl && !preps.contains(&Prep::TplEditor) {
+            self.tpl.form = None;
+        }
         for p in preps {
             match *p {
                 Prep::Terminals => self.set_mode(titlebar::Mode::Terminals),
@@ -603,13 +628,71 @@ impl App {
                     self.set_mode(titlebar::Mode::Time);
                     self.time.sub = sub;
                 }
+                // Reiter „Local AI“ mit dieser Ansicht (#482).
+                Prep::LocalAi(v) => {
+                    self.set_mode(titlebar::Mode::LocalAi);
+                    self.local_ai.view = v;
+                    self.local_ai.detail = false;
+                    self.local_ai.styles = false;
+                }
                 Prep::EditorTree => self.editor_show_tree(),
+                Prep::EditorOutline => self.editor_show_outline(),
                 Prep::EditorFile => self.tut_editor_sample(),
                 Prep::EditorFind(open) => self.editor_find_bar(open),
                 Prep::EditorSearch(open) => {
                     self.editor_svc.search_open = open;
                     if !open {
                         self.editor_svc.find.cancel();
+                    }
+                }
+                // Dialog für Claude (#535), Reiter „Claude“: dort steht „Fortsetzen nach Neustart“.
+                Prep::NewDialogClaude => {
+                    match self.new_dialog.as_mut() {
+                        Some(d) => {
+                            d.claude = true;
+                            d.focus = true;
+                            self.tut.new_dialog = ours;
+                        }
+                        None => {
+                            self.new_dialog = Some(NewDialog::new(self.settings.default_shell.clone(), true, self.dialog_claude_opts()));
+                            self.tut.new_dialog = true;
+                        }
+                    }
+                    super::opts_tabs::set(ctx, "newdlg", super::opts_tabs::Tab::Claude);
+                }
+                Prep::NewDialog => {
+                    // Wie „+“ in der Seitenleiste, aber immer ohne Claude: nur dann zeigt der Dialog das Feld „Startbefehl“.
+                    // Ein schon offener Dialog bleibt (mit seinen Eingaben) und springt auf „Allgemein“; einen, den der
+                    // Nutzer selbst geöffnet hat, schließt die Tour später nicht.
+                    match self.new_dialog.as_mut() {
+                        Some(d) => {
+                            d.claude = false;
+                            d.focus = true;
+                            self.tut.new_dialog = ours;
+                        }
+                        None => {
+                            self.new_dialog = Some(NewDialog::new(self.settings.default_shell.clone(), false, self.dialog_claude_opts()));
+                            self.tut.new_dialog = true;
+                        }
+                    }
+                }
+                Prep::TplEditor => {
+                    // Wie „Neue Terminal-Vorlage“, immer ohne Claude: nur dann zeigt der Editor die „Startbefehle“. Ein schon
+                    // offener Editor bleibt (mit seinen Eingaben); einen, den der Nutzer selbst geöffnet hat, schließt die
+                    // Tour später nicht. Bei einem Claude-Eintrag zeigt der Schritt kein Ziel (nichts wird umgestellt).
+                    match self.tpl.form.as_mut() {
+                        Some(f) => {
+                            if f.terminal && !f.item.claude {
+                                super::opts_tabs::set(ctx, "tpled", super::opts_tabs::Tab::General);
+                            }
+                            self.tut.tpl_form = ours_tpl;
+                        }
+                        None => {
+                            let mut f = super::tpl_lib::TplForm::blank();
+                            f.item.claude = false;
+                            self.tpl.form = Some(f);
+                            self.tut.tpl_form = true;
+                        }
                     }
                 }
             }
@@ -630,7 +713,7 @@ impl App {
                 return;
             }
         }
-        if let Err(e) = self.editor_open(&path, false, false) {
+        if let Err(e) = self.editor_open(&path, None, false) {
             self.notify_text(format!("{}: {e}", path.display()));
         }
     }

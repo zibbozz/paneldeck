@@ -356,6 +356,8 @@ mod tests {
     }
 
     #[test]
+    // `5..2` ist absichtlich ein umgekehrter (leerer) Bereich: `clamp_range` muss ihn auf einen leeren begrenzen.
+    #[allow(clippy::reversed_empty_ranges)]
     fn positions_convert_between_bytes_and_chars() {
         let t = "Größe = 5 äöü";
         for (i, _) in t.char_indices() {

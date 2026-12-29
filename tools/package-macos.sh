@@ -93,26 +93,28 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Symbol: das 256-px-PNG aus assets/icon.ico (alle Größen dort sind PNG), daraus ein .iconset und paneldeck.icns.
-python3 -I - "$STAGE/icon256.png" <<'PY'
-import struct, sys
-d = open("assets/icon.ico", "rb").read()
-n = struct.unpack("<H", d[4:6])[0]
-best = max((struct.unpack("<BBBBHHII", d[6 + 16 * i:22 + 16 * i]) for i in range(n)), key=lambda e: e[0] or 256)
-w, h, _, _, _, _, size, off = best
-assert d[off:off + 4] == b"\x89PNG", "icon.ico: größtes Bild ist kein PNG"
-open(sys.argv[1], "wb").write(d[off:off + size])
-PY
+# Symbol (#473): die macOS-Kachel assets/macos-1024.png (mit dem Rand, den macOS-Symbole haben), daraus ein .iconset und
+# paneldeck.icns.
 ICONSET="$STAGE/paneldeck.iconset"; mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
-  sips -z "$s" "$s" "$STAGE/icon256.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z "$s" "$s" assets/macos-1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
   d=$((s * 2))
-  sips -z "$d" "$d" "$STAGE/icon256.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z "$d" "$d" assets/macos-1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/paneldeck.icns"
 
 install -m644 LICENSE THIRD_PARTY.md THIRD_PARTY_LICENSES.txt README.md README.de.md Changelog.md Changelog.de.md "$APP/Contents/Resources/"
 install -m644 assets/fonts/LICENSE-*.txt "$APP/Contents/Resources/licenses/"
+# PDF-Engine (#523): beide gepinnten Bibliotheken (libpdfium-arm64.dylib, libpdfium-x86_64.dylib) nach Resources/pdfium –
+# nicht nach Frameworks, weil codesign --deep sie dort neu signieren und damit ihren SHA-256 (den Pin) ändern würde. Das
+# Archiv wird nur hier auf dem Build-Rechner geladen und gegen den GitHub-Digest bzw. files[].sha256 geprüft.
+for pf in macos-arm64 macos-x64; do
+  { PYTHONUTF8=1 python3 -I tools/pdfium.py fetch "$pf" >/dev/null && PYTHONUTF8=1 python3 -I tools/pdfium.py stage "$pf" "$STAGE/pdfium-$pf" >/dev/null; } \
+    || { echo "PDFium ($pf) konnte nicht geholt oder geprüft werden (tools/pdfium.py)"; exit 1; }
+done
+install -d "$APP/Contents/Resources/pdfium"
+install -m644 "$STAGE/pdfium-macos-arm64/libpdfium-arm64.dylib" "$STAGE/pdfium-macos-x64/libpdfium-x86_64.dylib" "$APP/Contents/Resources/pdfium/"
+install -m644 "$STAGE/pdfium-macos-arm64/LICENSE-PDFium.txt" "$APP/Contents/Resources/licenses/"
 
 # Ad-hoc-Signatur des ganzen Bündels (kostenlos, ohne Apple-Konto); danach darf am Bündel nichts mehr geändert werden.
 codesign --force --deep --sign - --timestamp=none "$APP"

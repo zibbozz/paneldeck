@@ -20,8 +20,8 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | File/folder | Contents |
 |---|---|
 | `settings.json` | settings (hand-editable); `settings.json.bak-<time>` = copy made by `--reset-settings` |
-| `state.json` | sessions, projects, layout, further windows (`state.defekt.json` = backup if the file was corrupted; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
-| `paneldeck.db` | the local database (SQLite, schema version 13 since 3.2.0) with the to-do list, projects and tickets (`paneldeck.db-wal` / `-shm` exist while the app runs) |
+| `state.json` | sessions, projects, layout, further windows (`state.defekt-<seconds>.json` = copy made when single sessions or parts of the file were invalid and skipped; `state.json.bak-<date>` = backup made when *Remember sessions* was switched off) |
+| `paneldeck.db` | the local database (SQLite, schema version 15 since 3.12.0) with the to-do list, projects and tickets (`paneldeck.db-wal` / `-shm` exist while the app runs) |
 | `backups/` | automatic and manual copies of the database (the folder can be changed) |
 | `scrollback/` | saved terminal history |
 | `chats/` | histories of the [chats](chat.md), one `<id>.json` per chat (see [Chat histories](#chat-histories)); since 3.1.0 `chats/<id>/images/` with the chat's [images](chat.md#images-and-screenshots) |
@@ -31,6 +31,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `save-actions.json` | rules of the editor's [actions on save](editor.md#actions-on-save) (see [below](#actions-on-save-save-actionsjson), since 3.2.0) |
 | `save-action-logs/` | log files of actions on save with *Output to a log file* switched on (since 3.2.0) |
 | `prompts.json` | prompt library |
+| `system-prompts.json` | your [system prompts for chats](chat.md#system-prompts-since-360) (since 3.6.0) |
 | `themes/*.json` | custom themes (an example is included; format and colour names: [Themes](themes.md#file-format), optional field `ui` since 2.6.0, optional field `background` since 3.2.0, at most 1 MB) |
 | `system-prompt.md` | your own template of the [system prompt for agents](agent-interface.md#system-prompt) (only if you saved one); `system-prompt.md.bak` = the previous template after *Reset to default* |
 | `clipboard/` | images from the clipboard (deleted after 14 days) |
@@ -38,12 +39,24 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `crash.log` | crash log (only if something went wrong) |
 | `mcp-log.jsonl` | call log of the agent interface (only if it was used) |
 | `hot-exit/` | unsaved changes of [editor](editor.md) tabs as plain text, kept for the next start (*hot exit*, since 3.0.0); a buffer is deleted when its tab is saved or closed |
+| `pdf-chains.json` | saved templates of the [PDF tool chain](pdf-tools.md#tools) (no passwords; since 3.11.0) |
+| `pdf-trust/` | your own trusted certificates for [verifying PDF signatures](pdf-redact-sign.md#own-trust-list-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; Paneldeck names its own files `<SHA-256>.cer`; since 3.11.0) |
 | `profiles/<name>/` | data folders of the [profiles](command-line.md#profiles-and-several-instances), each with the same structure |
 | `editor-state.json` | open folder, tabs, splits and recent files of the [Editor tab](editor.md) (internal, since 3.0.0) |
 | `ipc.json` | port and token of the running instance (internal) |
+| `full-restore.pending` | full backup to restore at the next start (internal, see [Full backup](#full-backup-of-the-data-folder); deleted when the start applies it) |
 | `cleanup-pending.json` | clean-up steps scheduled for the next start (internal, see [Clean up](#clean-up); deleted once they ran) |
 
 `settings.json`, `state.json`, `prompts.json`, `themes/*.json`, `system-prompt.md`, `chats/*.json`, `processes.json`, `save-actions.json` and `mcp-log.jsonl` are stable formats: newer versions keep reading older files, and new fields are optional.
+
+### Unreadable files at start
+Paneldeck never silently replaces your data with defaults (since 3.5.2):
+- If `settings.json`, `state.json`, `prompts.json`, `templates.json`, `processes.json`, `save-actions.json` or `paneldeck.db` cannot be read (locked, e.g. by a virus scanner, no permission, not UTF-8) or cannot be understood (not valid JSON, not an SQLite database), the file is **renamed** to `<name>.unlesbar-<YYYYMMDD-HHMMSS>.<ext>` (e.g. `settings.unlesbar-20261203-101500.json`; never overwritten, `-2`, `-3` … if the name is taken; for the database `-wal`/`-shm` move along). Paneldeck then starts with defaults for that file.
+- If the file cannot even be renamed, it stays unchanged in place and is **not saved during this session** (quit Paneldeck, check the file, start again).
+- If `paneldeck.db` is missing or empty (0 bytes) although `state.json` or `settings.json` exist, this is reported as possible data loss; a new, empty database is created afterwards. Not after a clean-up that deleted the database on purpose.
+- A **dialog at start** lists each file, the reason and where the original went, with the buttons *Restore last backup …* (opens *Settings → Data & backup → Restore*), *Open folder* (the data folder) and *Continue with defaults*.
+- To use a moved file again, fix it, quit Paneldeck and rename it back. *Clean up* never deletes `*.unlesbar-*` files; delete them yourself once you no longer need them.
+- Single invalid entries in an otherwise readable file (a session in `state.json`, an entry in `processes.json` or `save-actions.json`) are skipped as before; the rest stays, and a copy `<name>.defekt-<seconds>.json` keeps the original (the newest 5 are kept). Older versions wrote `state.defekt.json`; such files are left alone.
 
 ## Chat histories
 Each [chat](chat.md) keeps its history in `chats/<id>.json` (`<id>` = the session id; format version 1, since 2.2.0):
@@ -71,6 +84,7 @@ Each [chat](chat.md) keeps its history in `chats/<id>.json` (`<id>` = the sessio
 - `role` is `user`, `assistant`, `tool` or `system`; `ts` = seconds since 1970 (UTC). An answer can carry `tool_calls`, an `error` (shown with *Retry*) or a `note` (e.g. "cut off at the token limit"; not sent to the model). Since 2.6.1 an answer can also carry `repairs`: what Paneldeck fixed in its tool calls, one entry per call (`id` = the call's id; `text_call: true` = the model wrote the call as text and Paneldeck recognised it; `fixes` = corrected arguments such as `lines: "50" → 50`). It is only shown in the chat and not sent to the model; an unreadable value is ignored. A tool result has `tool_call_id`, `tool_name` and `status` (`ok`, `error`, `denied`). `context_start` = the first message the model still saw at the last request (missing while nothing was left out). `always_allow` = the rules from *Always for this chat*, each a tool plus its target session (`{"tool": "send_text", "session": 4}`); a call runs without asking only when both match. Rules without a session are never written and never apply. *Permanent approvals (N)* in the chat header revokes them.
 - The file is written **atomically** (temporary file, then rename). Reading is tolerant: a BOM is allowed, unknown fields are ignored, a single invalid message is skipped. A corrupt or too large file (over 8 MB) gives an empty chat with a notice; the file is first saved as `chats/<id>.defekt-<time>.json`. When saving, a history over 8 MB loses its oldest messages.
 - A history file that does not belong to a session (e.g. after `state.json` was reset) is never loaded into a new chat: it is moved aside as `chats/<id>.orphan-<time>.json`.
+- The chat's home folder and, since 3.10.0, its **extra folders** are not in the history but with the session in `state.json`: `cwd` and `extra_dirs` (a list of folder paths, at most 20; left out when empty – older versions ignore it). A value that is not a list of texts loads as an empty list.
 - **Images** (since 3.1.0, see [Images and screenshots](chat.md#images-and-screenshots)) are files in `chats/<id>/images/`: the original (`<n>.png`, `<n>.jpg`) and, if the model needs a smaller version, `<n>.send.png`/`<n>.send.jpg`. The history only refers to them: `images` lists them (`n` = the number in the token `[Image#n]`, `file`, `send` (missing = the original is sent), `mime` of the sent version, `width`/`height` of the original, `send_width`/`send_height`, `name` = the original file name, `source` = `paste`, `file` or `tool`), and a message names its images by number (`"images": [1]`; for a user message the tokens in its text, for a tool result the image of `screenshot`/`read_file`). Entries with unsafe file names (path parts, `..`) are ignored. A history that is moved aside takes its image folder along (`<id>.orphan-<time>-images`).
 - **Closing a chat deletes its file** (and its `.defekt-…` backups and its images). *Save history to file …* in the chat's context menu exports it as Markdown first (the image tokens stay, the images do not).
 
@@ -101,7 +115,7 @@ The entries of the [process list](processes.md) (since 2.6.0, format version 1):
 
 - Required per entry: `id` (unique number > 0), `name`, `command`. Everything else is optional; a missing field means its default and is not written: `cwd` (empty = the shell's default folder), `shell` (the id of a detected shell such as `powershell`, `pwsh`, `cmd`, `gitbash`, `wsl:<distribution>`; empty = PowerShell), `env`, `project` (`0` = none), `group` (empty = none), `order` (`0`; lower starts first), `autostart` (`"never"` default, `"paneldeck"`, `"project"`; unknown values count as `"never"`), `log_file` (`false`).
 - `env`: a list of `{ "name", "value_protected" }`. The value is **only** stored as `value_protected` = Base64 of a Windows DPAPI blob (current user) – never as plain text; a value that cannot be decrypted (other user or computer) is left out at start with a notice. Names may not contain `=` or spaces, and names starting with `PANELDECK_` are refused.
-- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. Paneldeck does not overwrite the file when it could not read it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
+- Reading is tolerant: a BOM is allowed, an invalid entry is skipped (the file is first saved as `processes.defekt-<time>.json`), duplicate or missing ids are renumbered. **Unknown fields are kept** when Paneldeck saves (in the entries and at the top level), so newer versions can add fields. The file is written atomically. A file that cannot be read at all is moved aside and reported (see [Unreadable files at start](#unreadable-files-at-start)). Paneldeck does not overwrite the file when it could neither read nor move it (e.g. locked) or could not back up a damaged file, or when its `version` is newer than the one this Paneldeck knows – changes to the list are then not saved, with a notice.
 - Run states, output and detected addresses are not stored: after a restart every entry is stopped.
 
 ## Actions on save (save-actions.json)
@@ -184,8 +198,8 @@ All new fields are optional: a missing field means the previous behaviour, and o
 - `claude_opts` (state.json), `claude_defaults` / `last_claude_opts` (settings.json) and templates → new optional fields `plugin_dirs`, `mcp_configs` (list; the first entry is also written as `mcp_config` for older versions, and an old `mcp_config` is taken over), `strict_mcp_config` and `system_prompt`.
 
 ## New fields in 2.4.1
-- `state.json` and `templates.json` → per session `claude_resume_mode`: *Resume after restart* – `"off"`, `"continue"` or `"pick"`. Missing = taken from `claude_continue` (`false` → `off`, otherwise `continue`); written only when it is not `continue`. Unknown values load as if the field were missing and are lost when Paneldeck saves. `claude_continue` is still written (`false` only for `off`), so older versions keep working: they treat `pick` like their resume option.
-- New Claude conversations are no longer started with `--session-id`; `claude_session` of a session stays empty until Claude reports its conversation through the hooks.
+- `state.json` and `templates.json` → per session `claude_resume_mode`: *Resume after restart* – `"off"`, `"continue"`, `"pick"` or `"own"` (since 3.12.1). Missing = taken from `claude_continue` (`false` → `off`, otherwise `continue`); written only when it is not `continue`. Unknown values load as if the field were missing and are lost when Paneldeck saves. `claude_continue` is still written (`false` only for `off`), so older versions keep working: they treat `pick` and `own` like their resume option (older versions do not know `own`: it loads as `continue` there and is lost when they save).
+- New Claude conversations are no longer started with `--session-id`; `claude_session` of a session stays empty until Claude reports its conversation through the hooks. (Since 3.12.1, with *Continue own conversation* it holds `00000000-0000-0000-0000-000000000000` until then: started new, not reported yet.)
 
 ## New fields in 2.6.0
 - `paneldeck.db` schema version 10 ([maintenance](todo-and-tickets.md#maintenance)): column `tickets.archived` and the tables `maintenance_settings` (target status *Won't Do*, thresholds, switched-off checks per project), `maintenance_ignored` (ignored findings), `maintenance_rules` (custom check rules) and `maintenance_log` (maintenance log, never deleted automatically). The update makes a backup first, as always.
@@ -260,7 +274,7 @@ All fields are optional; older versions ignore them, and missing fields mean the
   | Field | Default | Meaning |
   |---|---|---|
   | `menu_bar` | `false` (since 3.4.0; `true` in 3.2.0–3.3.x) | menu bar above every editor split; since 3.4.0 only an explicit `true` switches it on (a saved value is kept) |
-  | `agent_format` | `false` | switch *Agents may format* (MCP `format_file` except `validate`); only an explicit `true` switches it on |
+  | `agent_format` | `false` | switch *Agents may format* (MCP `format_file` except `validate`, since 3.5.0 also `fix_all`); only an explicit `true` switches it on |
 
 - `settings.json` → `keys` → `ed_format`, `ed_minify`, `ed_validate`, `ed_sort_keys`: own shortcuts of the format commands (defaults `Alt+Shift+F`, `Alt+Shift+M`, `Alt+Shift+V`, none); second bindings `ed_format_alt` (`Ctrl+Shift+I`), `ed_minify_alt`, `ed_validate_alt` (none).
 See [Environment variables](terminals.md#environment-variables).
@@ -296,6 +310,61 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Shortcut ids `ed_complete` (Ctrl+Space), `ed_problems` (Ctrl+Shift+M), `ed_next_problem` (F8), `ed_prev_problem` (Shift+F8).
 - Shortcut ids `ed_next_occurrence` (Ctrl+D), `ed_all_occurrences` (Ctrl+Shift+D), `ed_soft_undo` (Ctrl+U), `ed_toggle_comment` (Ctrl+/), `ed_toggle_comment_alt` (none) in the shortcut settings, Editor tab only.
 
+## New fields in 3.4.1
+Optional; older versions ignore it (and drop it when they save), a missing field means "no start command".
+- `state.json` → per session `startup` (text, default empty, only written when set): the session's own [start command](terminals.md#start-command-per-session) – one command per line (`\n`); each line is typed into the shell with Enter on every start of the session, after the profile's start command. Only used for terminals without Claude. Line ends are normalised, control characters (except Tab), trailing spaces and empty lines are removed, at most 4000 characters; a value that is not a text loads as empty. Agents cannot set it (no MCP tool has a parameter for it), and `list_sessions`/`whoami` do not return it.
+
+## New fields in 3.5.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `editor.ai` ([AI inline completion](editor.md#ai-inline-completion)): `enabled` (`false`; only `true` switches it on), `server` (id from `llm_servers`, also a llama.cpp server started by Paneldeck), `model`, `api` (`auto`, `ollama`, `openai` or `infill`), `delay_ms` (300, 100–2000), `before_tokens` (1500), `after_tokens` (500), `max_lines` (8), `max_tokens` (128), `stop_at_empty_line` (`true`), `exclude` (gitignore patterns, default `[".env", ".env.*", "*.pem", "*.key", "id_*", "*.p12", "*.pfx", "*.kdbx", "*.asc", "*.gpg", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials*", "secrets.*"]`; an empty list excludes nothing, the data folder always stays excluded), `exclude_gitignored` (`true`), `hint_hosts` (servers – scheme, host and port – for which the hint “file content goes to …” was confirmed).
+- Shortcut id `ed_ai_complete` (none by default): request an AI suggestion, Editor tab only.
+- `settings.json` → `time` → `clock_abbreviations` (default `true`): *Options → Time zone abbreviations in world clocks* in the [Time tab](time.md#world-clocks); only an explicit `false` switches the display off.
+
+## New fields in 3.5.1
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `editor.smart` ([hover popup](editor.md#smart-mode)): `hover_width` (560, 200–2000) and `hover_height` (320, 80–1500) – width and height of the hover popup in points, as dragged with the mouse. Additionally limited to the screen at run time; a value outside the limits is clamped, an unreadable value is the default. With the default 560 × 320 the popup shrinks to its content, any other value is fixed.
+- `settings.json` → `editor.smart` → `go_to_usages` (default `true`): Ctrl+click and F12 on the declaration of a symbol show its [usages](editor.md#smart-mode) instead of jumping to itself; only an explicit `false` turns it off (it then always goes to the definition).
+- `settings.json` → `editor.smart.emmet` (default `false`; only an explicit `true` switches it on): *Settings → Editor → Smart mode → Emmet with Tab* – [Tab expands an Emmet abbreviation](editor.md#smart-mode) in smart mode (needs the language pack).
+- `settings.json` → `editor.smart` ([Smart mode](editor.md#smart-mode)): `document_highlight` (`true`; only an explicit `false` switches it off) – highlight the usages of the symbol at the cursor; `linked_editing` (`true`) – rename start and end tag together; `on_type_formatting` (`false`; only an explicit `true` switches it on) – let the server format while typing; `color_preview` (`true`) – colour swatches and picker.
+- `state.json` → per session `agent_creator` (only for sessions an agent created with `create_session`; missing = created by you): `"external"` (an agent outside Paneldeck), the id of the creating Paneldeck session (a number) or `"closed"` (the creating session is closed – the session belongs to no agent). Paneldeck restores `created_by_agent`/`parent` from it after a restart ([agent interface](agent-interface.md#tools)); a session id that no longer exists after loading counts as `"closed"`, any other value loads as missing (the narrowest choice: no agent may close the session). Older versions ignore the field and drop it when they save.
+- `mcp-log.jsonl` → optional field `request_id` per entry: the identifier of the call, the same as in the answer of the [agent interface](agent-interface.md#request-id-and-timing) (missing for calls of chats and in entries of older versions).
+- `settings.json` → `panel_sizes` (#452): remembered sizes of draggable areas in points, e.g. `files_w` (file tree on the right, 180–520), `ticket_side_w` (ticket side panel), `time_detail_w` (detail area of the *Time* tab, 300–700), `ed_problems_h` and `ed_references_h` (problem and usages lists in the editor, 60–600). Missing keys mean the default size; unreadable or senseless values are dropped on load. At run time every value is limited to its range and to a share of the window, so a smaller screen or a different scaling never hides the content. The width of the session list is `sidebar_width`, the width of the editor file tree is in `editor-state.json` (both as before).
+- `settings.json` → `main_window` (#452): `x`, `y`, `w`, `h` (position and inner size of the main window in logical points), `maximized` and `ppp` (pixels per point when saved). Missing or unreadable means the default size; at start the window is moved onto a connected monitor and shrunk to its work area. Remembered even with “Remember sessions” off (pure appearance).
+
+## New fields in 3.5.2
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `data_backup` ([full backup](#full-backup-of-the-data-folder)): `enabled` (`true`; only an explicit `false` switches the automatic backup off), `dir` (root folder of the full backups; empty = the default `Paneldeck-Backups`), `interval_hours` (24, 1–720) and `keep` (7, 1–60; number of daily backups kept). A value outside the limits is clamped, an unreadable value is the default. The fields of the database backup (`backup_interval_hours`, `backup_keep`, `backup_dir`) are unchanged.
+
+## New fields in 3.6.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `settings.json` → `claude_context_tokens` (default `false`): show the context of Claude sessions in the sidebar as tokens (`123,456 / 1,000,000`) instead of percent; only an explicit `true` switches it on. See [Usage display](claude-code.md#usage-display-limits-context-and-model).
+- Next to Claude's `settings.json` Paneldeck keeps `paneldeck-statusline-backup.json` while the usage display is on: `{"present": true|false, "previous": <the former statusLine entry>}`. It is deleted when the display is switched off; Paneldeck itself does not read it from anywhere else.
+- `statusline-trust.json` (data folder, new): per Claude `settings.json` (path) the SHA-256 of `paneldeck-statusline-backup.json` as Paneldeck wrote it. `paneldeck.exe --statusline` only runs the previous status line command if the backup still matches; it looks in the data folder of the hub whose terminal Claude runs in, otherwise in the normal data folder. Removed again when the display is switched off. Older versions ignore it.
+- MCP: `get_usage` gains `claude_limits` (total) and `statusline` (per session), see [Agent interface](agent-interface.md).
+- `system-prompts.json` (#479): a list of entries with `id`, `name`, `text` (at most 64 KB), `description`, `tags` and `created`/`updated` (seconds since 1970). Unreadable entries are skipped. The export file has the same entries under `prompts` plus `format` (`paneldeck-system-prompts`) and `version` (`1`).
+- `settings.json` → `chat_user_name` (name for `{{user}}`) and `llm_servers[].models[].system_prompt` (`id` of the model's default prompt).
+- `chats/<id>.json` → `system_prompt` (`id`, `name`, `text`): the chat's own prompt (a copy).
+
+## New fields in 3.8.0
+All fields are optional and the format version of the chat files stays 1; older versions ignore the new fields, and missing fields mean the defaults.
+- `chats/<id>.json` ([agent mode](chat.md#agent-mode)) → `mode` (`"chat"` or `"agent"`; missing = chat), `auto_edit` (switch *no asking*, `false`), `agent_run` (the current or last run: `state` – `running`, `paused`, `interrupted`, `done`, `stopped` –, `steps`, `grants` (how often *Continue* granted more steps), `started` (seconds since 1970), `active_ms` (time without waiting for approvals), `tokens` (including subagents), `limits` with `tokens` and `minutes`, `pause_reason`, `mcp` (started by an external agent) and `reminded` (the open-to-dos reminder was sent)), `subagents` (per subagent `n`, `type` – `explore`, `plan`, `general` –, `task`, `model`, `status` – `running`, `done`, `stopped`, `error`, `limit` –, `report`, `file`, `steps`, `tokens`, `files_changed`, `call_id`) and `parent` (only in the file of a subagent: the id of the main chat). A message can carry `stats` (`prompt_tokens`, `completion_tokens`, `cached_tokens`, `prompt_tps`, `gen_tps`, `ttft_ms`, `load_ms`, `total_ms`, `exact`).
+- `chats/<id>.sub-<n>.json` – the history of subagent `n` of chat `<id>` (same format as a chat file); deleted together with the chat.
+- `agent-prompt.md` – the editable template of the agent part of the system prompt (placeholders `{max_steps}`, `{project}`, `{folder}`, `{date}`); missing or empty = the built-in default. Paneldeck writes it only when you save in the editor (*Settings → Models → Agent mode*, at most 32 KB); *Reset to default* renames it to `agent-prompt.md.bak`.
+- `settings.json` → `chat_agent` (only written when different from the default): `claude_md` (`false`), `parallel` (2, 1–4) and `models` (model per subagent type, e.g. `{"explore": "qwen3:8b"}`); per model in `llm_servers[].models[]` → `agent_max_steps` (50, 1–500; only written when set).
+
+## New fields in 3.11.0
+All fields are optional; older versions ignore them, and missing fields mean the defaults.
+- `templates.json` → per item `startup` (text, default empty, only written when set): the [start commands](terminals.md#organization) of a terminal entry – one command per line (`\n`); each line is typed into the shell with Enter when a session starts from the template, after the profile's start command, and the new session keeps them as its own start command (`state.json` `startup`). Only used for entries without Claude (`claude: false`). Cleaned like the session field (line ends, control characters, empty lines, at most 4000 characters); a value that is not a text loads as empty. `list_templates` only says whether there are some (`startup_commands`), never the text, and agents cannot start such a template. Older versions drop the field when they save the templates.
+- `settings.json` → `chat_hooks.hooks[].cwd` (default `"chat"`, only written when not the default): the [working folder of a hook](chat.md#hooks-before-and-after-tool-calls) – `"chat"` = the chat's folder, `"neutral"` = an empty temporary folder of its own for each run. Only `"neutral"` (case ignored) selects the neutral folder; any other value or type loads as `"chat"`. Older versions ignore the field and run the hook in the chat's folder.
+- `state.json` → `sessions[].admin` (default `false`, only written when on): the terminal [starts as administrator](terminals.md#start-as-administrator) by its own choice, independent of its profile. Only an explicit `true` switches it on (another type loads as off). Older versions ignore the field and start such a session normally (not elevated).
+
+## New fields in 3.12.0
+- `paneldeck.db` → **schema version 15** ([imported tickets](agent-interface.md#ticket-content-and-import)): tickets get `imported_at` and `resolved_at`, comments `original_author` and `original_date`, time entries `origin` and `origin_detail`. Paneldeck makes a backup before the update; older versions refuse to open the updated database. To go back, quit Paneldeck and restore that backup.
+- An *External ID* field is stored as a text field with the marker `external_id` in its options. The marker is fixed after creation, like the field kind.
+- Project export (backup file of one project) → optional `imported_at`/`resolved_at` per ticket and `original_author`/`original_date` per comment; older versions ignore them.
+- `settings.json` → `mcp_level` and `agent_general`, `state.json` → `agent_access` of sidebar projects, and the agent level of ticket projects accept the new value `manage` (level [Manage](agent-interface.md#access-per-project)). Older versions read it as *Off*.
+- `state.json` → `sessions[].chat_rooted` (default `false`, only written when on): the session was created or written into by a chat with a local model, so it gets at most *Control*. Older versions ignore the field.
+
 ## Backups
 *Settings → Data & backup* (pages *Backup* and *Restore*) controls the automatic backups of `paneldeck.db`: by default one copy every 24 hours, keeping two (plus the database itself). If the computer was off when a backup was due, it is made at the next start; several missed ones result in just one. You can choose another backup folder, open it, press **Back up now** (manual copies are never deleted automatically) and **Restore** any copy from the list – the current state is backed up first, Paneldeck then quits and applies the restore at the next start. Before every database update (migration) Paneldeck makes a copy as well, and it never touches a database created by a newer version.
 
@@ -303,6 +372,38 @@ All fields are optional; older versions ignore them, and missing fields mean the
 - Before an update to a **new major version**, the self-update makes a database backup first (see [Updates](updates.md)).
 - **Database care** (check, statistics, compact, repair, rescue into a new file) is on the [maintenance page](todo-and-tickets.md#maintenance) of an expert project; *Settings → Data & backup → Care & clean-up → Open the maintenance page* takes you there.
 - The **undo history** of the to-do list (3 to 100 steps, default 25) is set on the same tab.
+
+## Full backup of the data folder
+Besides the database backups, Paneldeck copies the **whole data folder** once a day into a folder of its own that the installer, the update and the uninstaller never delete (*Settings → Data & backup → Backup*, block *Full backup*; on by default):
+
+| | |
+|---|---|
+| Where | `%LOCALAPPDATA%\Paneldeck-Backups\<name>-<short hash>\<date>_<time>` – Linux `$XDG_DATA_HOME/Paneldeck-Backups/…` (default `~/.local/share`), macOS `~/Library/Application Support/Paneldeck-Backups/…`. *Choose folder …* sets another root folder. |
+| One subfolder per data folder | `<name>-<short hash>` (e.g. `paneldeck-data-1a2b3c4d`, `work-5e6f7a8b` for the profile `work`) with a `source.txt` naming the data folder. Every instance (every profile) backs up only its own data folder; limits and clean-up never touch another subfolder. |
+| What | everything in the data folder except `instance.lock`, `ipc.json`, pending markers (`restore.pending`, `full-restore.pending`, `cleanup-pending.json`), `clipboard/`, `backups/`, `llamacpp-work/`, `profiles/` and half-written `*.tmp` files. Links (symlinks, junctions) are not followed. API keys stay encrypted as in the data folder. |
+| How | a plain folder (no ZIP, no size limit). The database is copied with `VACUUM INTO`, so the copy is consistent while Paneldeck runs; all other files are copied one by one (Paneldeck writes them atomically). A backup is first written as `.<name>.partial` and renamed when complete. `paneldeck-backup.json` in each backup records kind, time, Paneldeck version, source and a fingerprint (internal). Linux/macOS: folders 0700, files 0600. |
+| When | caught up at start and checked every minute in a background thread: a backup is due when the newest daily one is older than the interval (24 hours). If nothing changed since the last backup (same content), none is made. *Back up now* makes one at once. |
+| Kept | the newest 7 daily backups (1–60). Backups **before an update** (`<date>_<time>-pre-<version>`, also the ones the 3.5.1 installer writes directly into `Paneldeck-Backups` for `paneldeck-data` next to the installed `paneldeck.exe`) have their own limit of 5, backups **before a restore** (`-pre-restore`) too. No size limit; the list shows the size. |
+
+### Restore a full backup
+*Settings → Data & backup → Restore* lists the full backups of this data folder (date, kind *Daily* / *Before update to …* / *Before restore*, Paneldeck version, size) above the database backups.
+1. Click **Restore …** next to the backup and then **Restore and restart**.
+2. Paneldeck first backs up the current state (kind *Before restore*) – newer chats and settings are in that backup afterwards.
+3. Paneldeck restarts. At the start, **before anything is loaded**, the content of the data folder is replaced by the backup. `backups/`, `profiles/`, `instance.lock` and `ipc.json` are kept, as are the work folders `clipboard/` and `llamacpp-work/`. The backup is first copied next to the data folder and swapped in afterwards; if anything fails, the data folder stays as it was.
+4. A notice after the start names the restored backup (or the error).
+
+Only “everything” can be restored; for single files use **Open folder** and copy them by hand while Paneldeck is not running. Other running instances (profiles) are never touched. The database-only restore (list below) stays as it is.
+
+### List of data folders (`data-folders.txt`)
+At every start Paneldeck notes its data folder in `data-folders.txt` in the default `Paneldeck-Backups` folder (`%LOCALAPPDATA%\Paneldeck-Backups`, Linux/macOS as above; always there, also when another root folder is chosen or the automatic backup is off). One line per data folder: path, Paneldeck version and time of the last start, separated by tabs – the current one first, at most 20, folders that no longer exist are dropped. Several instances and profiles each add their own line. The file is UTF-16 text with a short comment header; any editor can open it, and deleting it does no harm. The installer and the first start with a new data folder use it to find your data again (see below).
+
+### Take over data from another place
+If Paneldeck starts with a **new, empty data folder** (e.g. after installing into another folder), it looks for Paneldeck data in the folders of `data-folders.txt` and in the standard places (`%APPDATA%\Paneldeck`, `%LOCALAPPDATA%\Programs\Paneldeck\paneldeck-data`; Linux/macOS the user data folder `Paneldeck`) – never on whole drives. If it finds some, it asks **once**: *Paneldeck data found in another place* lists each place with last change, size and version.
+- **Take over (copy) and restart** copies the chosen data folder into the new one and restarts; the original stays untouched. It works like a restore: the copy is prepared first and swapped in at the next start before anything is loaded. If the target already holds data, it is backed up first (kind *Before restore*).
+- **Do not take over** keeps the empty data folder; the question does not come again (the folder has data from now on).
+- Profiles (`profiles\…`) are never offered, and an instance started with `--profile` does not ask.
+
+The installer offers the same on its own page (see [Updates](updates.md#backups-and-the-overview-page)).
 
 ## Clean up
 *Settings → Data & backup → Care & clean-up → **Clean up …*** (also *Clean up …* in the command palette, `Ctrl+Shift+P`) opens a window where you tick what to delete. Each item shows its size or count (calculated in the background; *Refresh* calculates again) and a short explanation; the bottom shows the total (*Will be deleted:*). Only harmless items are preselected: clipboard images, old backup files (`*.bak-*`, `*.defekt-*`), `crash.log` and orphaned scrollback/chat files that no session belongs to. The window opens in the main window only.

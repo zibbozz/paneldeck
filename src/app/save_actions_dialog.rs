@@ -170,7 +170,7 @@ pub(super) fn drop_index(rows: &[Rect], y: f32) -> usize {
 }
 
 /// Ziehgriff einer Zeile; liefert die Antwort (Ziehen beginnt/läuft).
-fn grip(ui: &mut Ui, tip: &str) -> egui::Response {
+pub(super) fn grip(ui: &mut Ui, tip: &str) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::drag());
     let c = if resp.hovered() || resp.dragged() { ui.visuals().strong_text_color() } else { style::dim(ui) };
     for dy in [-4.0, 0.0, 4.0] {

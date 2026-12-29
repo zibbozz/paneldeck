@@ -42,6 +42,31 @@ pub fn hide_window(cmd: &mut Command) -> &mut Command {
     }
 }
 
+/// Runs `f` (which spawns a child) with the Windows error dialogs of the system switched off, so that a crashing child
+/// (`llama-fit-params`, #409) does not open the "program has stopped working" window; the child inherits the error mode
+/// of the spawning process. The previous mode is restored right after `f`. No effect elsewhere.
+pub fn without_crash_dialogs<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        const SEM_FAILCRITICALERRORS: u32 = 0x1;
+        const SEM_NOGPFAULTERRORBOX: u32 = 0x2;
+        // SAFETY: SetErrorMode only sets flags of the calling process and returns the previous ones.
+        let old = unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+        let r = f();
+        // SAFETY: as above.
+        unsafe { SetErrorMode(old) };
+        r
+    }
+    #[cfg(not(windows))]
+    {
+        f()
+    }
+}
+
 /// The child ends when Paneldeck ends, even after a crash of Paneldeck (llama.cpp servers, #404). Windows: not needed
 /// here (the caller puts the child into a job object with kill-on-close). Linux: `PR_SET_PDEATHSIG` = `SIGKILL`. It
 /// fires when the *thread* that spawned the child ends, so the caller must keep that thread alive as long as the child
@@ -68,6 +93,86 @@ pub fn die_with_parent(cmd: &mut Command) -> &mut Command {
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     {
+        cmd
+    }
+}
+
+/// Speichergrenze eines Hilfsprozesses (PDF-Werkzeuge, #524): PDFs sind feindliche Eingaben, ein Speicherfresser soll
+/// nur den Helfer treffen, nie den Rechner. Muss leben, solange der Prozess läuft.
+///
+/// * Windows: eigenes Job Object mit `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (Zusagen über der Grenze schlagen fehl, der
+///   Helfer bricht ab) und `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (der Helfer endet auch, wenn der Hub abstürzt).
+///   Zuweisen, bevor der Helfer seinen Auftrag bekommt ([`limit_memory`]).
+/// * Linux: `RLIMIT_DATA` zwischen fork und exec ([`limit_memory_before_spawn`]), dazu [`die_with_parent`].
+/// * macOS: keine Grenze (nur die festen Grenzen im Code der Werkzeuge).
+pub struct MemoryLimit {
+    #[cfg(windows)]
+    job: isize,
+}
+
+#[cfg(windows)]
+impl Drop for MemoryLimit {
+    fn drop(&mut self) {
+        // SAFETY: eigenes, genau einmal geschlossenes Job-Handle; KILL_ON_JOB_CLOSE beendet einen noch laufenden Helfer.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.job as windows_sys::Win32::Foundation::HANDLE) };
+    }
+}
+
+/// Den gestarteten Prozess `child` in ein eigenes Job Object mit Speichergrenze `bytes` stecken (Windows). `None`, wenn
+/// das nicht geht (dann gelten nur die Grenzen im Code) – auf anderen Systemen immer `None`.
+#[cfg(windows)]
+pub fn limit_memory(child: &std::process::Child, bytes: u64) -> Option<MemoryLimit> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+    };
+    // SAFETY: anonymer Job ohne vererbbares Handle; genullte Grenz-Struktur mit gesetzten Feldern; das Prozess-Handle
+    // gehört `child` und lebt während des Aufrufs; bei einem Fehler wird das Job-Handle genau einmal geschlossen.
+    unsafe {
+        let h: HANDLE = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if h.is_null() {
+            return None;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+        info.ProcessMemoryLimit = usize::try_from(bytes).unwrap_or(usize::MAX);
+        let ok = SetInformationJobObject(h, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) != 0
+            && AssignProcessToJobObject(h, child.as_raw_handle() as HANDLE) != 0;
+        if !ok {
+            CloseHandle(h);
+            return None;
+        }
+        Some(MemoryLimit { job: h as isize })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn limit_memory(_child: &std::process::Child, _bytes: u64) -> Option<MemoryLimit> {
+    None
+}
+
+/// Linux: Speichergrenze `bytes` (`RLIMIT_DATA`: Heap und private Abbildungen) für den Prozess, den `cmd` startet.
+/// Andere Systeme: nichts (Windows nimmt [`limit_memory`] nach dem Start).
+pub fn limit_memory_before_spawn(cmd: &mut Command, bytes: u64) -> &mut Command {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let lim = libc::rlimit { rlim_cur: bytes as libc::rlim_t, rlim_max: bytes as libc::rlim_t };
+        // SAFETY: zwischen fork und exec nur setrlimit (async-signal-safe) mit einer kopierten Struktur.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setrlimit(libc::RLIMIT_DATA, &lim) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            })
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = bytes;
         cmd
     }
 }
@@ -351,7 +456,13 @@ fn process_created(h: windows_sys::Win32::Foundation::HANDLE) -> Option<u64> {
 /// Erzeugungszeit eines laufenden Prozesses (FILETIME-Ticks), `None`, wenn er nicht zu öffnen ist.
 #[cfg(windows)]
 pub fn process_born(pid: u32) -> Option<u64> {
-    Proc::open(pid)?.created()
+    // Ein beendeter Prozess bleibt unter Windows als Objekt bestehen, solange jemand ein Handle hält (z. B. der Client,
+    // der eine Brücke gestartet hat); seine Startzeit ließe sich dann weiter lesen. Nur laufende zählen.
+    let p = Proc::open(pid)?;
+    if !p.alive() {
+        return None;
+    }
+    p.created()
 }
 
 #[cfg(unix)]
@@ -563,12 +674,20 @@ impl SessionJob {
     /// das nie (dort entscheidet der Nutzer, siehe oben). `true`, wenn die Grenze gesetzt ist.
     #[cfg(windows)]
     pub fn kill_on_close(&self) -> bool {
+        self.set_kill_on_close(true)
+    }
+
+    /// Die Grenze `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` setzen oder wieder aufheben (der Job hat sonst keine Grenzen). Für
+    /// `--statusline` (#457): während der frühere Befehl läuft gesetzt, danach aufgehoben, damit absichtlich im
+    /// Hintergrund gestartete Prozesse das Ende von Paneldeck überleben.
+    #[cfg(windows)]
+    pub fn set_kill_on_close(&self, on: bool) -> bool {
         use windows_sys::Win32::System::JobObjects::{JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
         jobs().iter().find(|(k, _)| *k == self.key).is_some_and(|&(_, jh)| {
-            // SAFETY: genullte Struktur mit nur dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
+            // SAFETY: genullte Struktur mit höchstens dem einen Grenz-Flag; gültiges Job-Handle unter der Sperre.
             unsafe {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                info.BasicLimitInformation.LimitFlags = if on { JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE } else { 0 };
                 SetInformationJobObject(jh as windows_sys::Win32::Foundation::HANDLE, JobObjectExtendedLimitInformation, (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) != 0
             }
         })
@@ -733,6 +852,52 @@ pub fn shell_idle(console: &[u32], shell: u32, parent_of: impl Fn(u32) -> Option
         }
     }
     true
+}
+
+/// Vordergrundprogramm an der Konsole einer Shell (#460, `get_session.foreground`), geschätzt: Ohne die Shell (und ihre
+/// Kette gleichnamiger Kinder wie bei [`shell_idle`]) und ohne Konsolen-Hosts bleibt, was dort läuft; bevorzugt ein
+/// direktes Kind der Shell, sonst der jüngste Prozess. `None`, wenn nichts läuft.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn pick_foreground(console: &[u32], shell: u32, parent_of: impl Fn(u32) -> Option<u32>, name_of: impl Fn(u32) -> String, born_of: impl Fn(u32) -> Option<u64>) -> Option<u32> {
+    let shell_name = name_of(shell).to_ascii_lowercase();
+    let host = |p: u32| {
+        let n = name_of(p).to_ascii_lowercase();
+        n == "conhost.exe" || n == "openconsole.exe"
+    };
+    let mut rest: Vec<u32> = console.iter().copied().filter(|p| *p != shell && !host(*p)).collect();
+    let mut cur = shell;
+    loop {
+        let kids: Vec<u32> = rest.iter().copied().filter(|p| parent_of(*p) == Some(cur)).collect();
+        match kids.as_slice() {
+            [k] if !shell_name.is_empty() && name_of(*k).to_ascii_lowercase() == shell_name => {
+                cur = *k;
+                rest.retain(|p| p != k);
+            }
+            _ => break,
+        }
+    }
+    let direct: Vec<u32> = rest.iter().copied().filter(|p| parent_of(*p) == Some(cur)).collect();
+    let pool = if direct.is_empty() { &rest } else { &direct };
+    pool.iter().copied().max_by_key(|p| (born_of(*p).unwrap_or(0), *p))
+}
+
+/// Vordergrundprogramm der Shell `shell`: (PID, Programmname, nur geschätzt). Windows kennt keine Vordergrundgruppe –
+/// geschätzt aus den Prozessen an der Konsole ([`pick_foreground`], `true`). Nur aus der UI-Schleife (wie
+/// [`console_pids`]). `None`, wenn nichts läuft oder es nicht zu ermitteln ist. Nie Befehlszeilen oder Umgebung.
+#[cfg(windows)]
+pub fn foreground(shell: u32) -> Option<(u32, String, bool)> {
+    let me = std::process::id();
+    let console: Vec<u32> = console_pids(shell)?.into_iter().filter(|p| *p != me).collect();
+    let parents = job_parents(&console);
+    let names = process_names();
+    let pid = pick_foreground(&console, shell, |p| parents.get(&p).copied(), |p| names.get(&p).cloned().unwrap_or_default(), process_born)?;
+    Some((pid, names.get(&pid).cloned().unwrap_or_default(), true))
+}
+
+/// Linux/macOS: Leiter der Vordergrund-Prozessgruppe des Terminals (`tcgetpgrp`/tpgid), genau (`false`).
+#[cfg(unix)]
+pub fn foreground(shell: u32) -> Option<(u32, String, bool)> {
+    super::unix_proc::foreground(shell).map(|(p, n)| (p, n, false))
 }
 
 /// Läuft im Vordergrund der Shell `shell` (PID) gerade nichts ([`shell_idle`])? `None`, wenn es nicht zu ermitteln ist.
@@ -943,6 +1108,43 @@ pub fn spawn_in_job<T>(_job: Option<&SessionJob>, spawn: impl FnOnce() -> T) -> 
     (spawn(), false)
 }
 
+/// Einen angehalten gestarteten Prozess (`CREATE_SUSPENDED`, PID `pid`; der Aufrufer hält sein Handle, die PID ist also
+/// nicht neu vergeben) loslaufen lassen: seine Threads fortsetzen (ToolHelp-Momentaufnahme). Für Hooks der Chats
+/// (#511, Review 3.11.0 N9): erst in den Job, dann fortsetzen. `true`, wenn mindestens ein Thread fortgesetzt wurde.
+#[cfg(windows)]
+pub fn resume_suspended(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32};
+    use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
+    let mut resumed = false;
+    // SAFETY: `te` ist ein lokal genullter THREADENTRY32 mit gesetztem `dwSize` und wird nur an die ToolHelp-Aufrufe
+    // übergeben; jedes Thread-Handle wird nach der Prüfung auf Null genau einmal geschlossen, das Snapshot-Handle nach
+    // der Prüfung auf `INVALID_HANDLE_VALUE`.
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut te: THREADENTRY32 = std::mem::zeroed();
+        te.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snap, &mut te) != 0;
+        while more {
+            if te.th32OwnerProcessID == pid {
+                let th = OpenThread(THREAD_SUSPEND_RESUME, 0, te.th32ThreadID);
+                if !th.is_null() {
+                    if ResumeThread(th) != u32::MAX {
+                        resumed = true;
+                    }
+                    CloseHandle(th);
+                }
+            }
+            more = Thread32Next(snap, &mut te) != 0;
+        }
+        CloseHandle(snap);
+    }
+    resumed
+}
+
 /// Ganze Prozessgruppe von `pid` beenden (Unix, #243): portable-pty startet das Kind mit `setsid`, es führt also eine
 /// eigene Gruppe an; `SIGKILL` an `-pid` trifft alle ihre Prozesse. Unter Windows nichts (dort beendet der Job den Baum).
 #[cfg(unix)]
@@ -1041,6 +1243,15 @@ fn orphaned(last_born: u64, hub_born: u64) -> bool {
 #[cfg(all(test, windows))]
 mod peer_tests {
     use super::*;
+
+    #[test]
+    fn an_ended_process_has_no_birth_time_even_while_its_handle_is_held() {
+        // `Child` hält das Handle auch nach `wait` – wie ein MCP-Client, der die beendete Brücke noch nicht freigegeben hat (#460).
+        let mut c = std::process::Command::new("cmd").args(["/c", "exit", "0"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        c.wait().unwrap();
+        assert_eq!(process_born(c.id()), None);
+        assert!(process_born(std::process::id()).is_some(), "der eigene Prozess läuft");
+    }
 
     #[test]
     fn tcp_peer_pid_finds_the_client_and_nothing_for_unknown_ports() {
@@ -1479,6 +1690,30 @@ mod peer_tests {
 #[cfg(test)]
 mod idle_tests {
     use super::*;
+
+    /// #460: Vordergrundprogramm ohne die Shell-Kette und ohne Konsolen-Hosts; ein direktes Kind der Shell vor Enkeln.
+    #[test]
+    fn the_foreground_program_skips_the_shell_chain_and_console_hosts() {
+        // 1 bash.exe → 2 bash.exe (Git Bash) → 3 node.exe → 4 esbuild.exe; 5 conhost.exe.
+        let name = |p: u32| match p {
+            1 | 2 => "bash.exe".to_string(),
+            3 => "node.exe".to_string(),
+            4 => "esbuild.exe".to_string(),
+            5 => "conhost.exe".to_string(),
+            _ => String::new(),
+        };
+        let parent = |p: u32| match p {
+            2 => Some(1),
+            3 => Some(2),
+            4 => Some(3),
+            _ => None,
+        };
+        let born = |p: u32| Some(p as u64 * 10);
+        assert_eq!(pick_foreground(&[1, 2, 3, 4, 5], 1, parent, name, born), Some(3), "direktes Kind vor dem jüngeren Enkel");
+        assert_eq!(pick_foreground(&[1, 2, 5], 1, parent, name, born), None, "nur Shell und Host: nichts im Vordergrund");
+        // Ohne Elternbezug (Elternprozess schon beendet): der jüngste.
+        assert_eq!(pick_foreground(&[1, 4, 7], 1, |_| None, name, born), Some(7));
+    }
 
     /// Review (#282): Der Prompt der Shell (OSC 133;A) lässt sich von jedem Programm ausgeben – echt ist er nur, wenn an
     /// der Konsole nichts mehr außer der Shell hängt.

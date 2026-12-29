@@ -114,6 +114,15 @@ pub fn export_project(conn: &Connection, project_id: i64) -> Result<ProjectDoc, 
     for t in &tickets {
         map.tickets.insert(t.id, t.number);
     }
+    // Import-Angaben (#554): eigene Abfrage, `Ticket` kennt die Spalten nicht
+    let mut imports: HashMap<i64, (Option<String>, Option<String>)> = HashMap::new();
+    {
+        let mut st = conn.prepare("SELECT id, imported_at, resolved_at FROM tickets WHERE project_id = ?1 AND (imported_at IS NOT NULL OR resolved_at IS NOT NULL)")?;
+        for row in st.query_map([project_id], |r| Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?))))? {
+            let (id, v) = row?;
+            imports.insert(id, v);
+        }
+    }
 
     // Feldwerte
     let mut values: HashMap<i64, BTreeMap<i64, (FieldKind, Vec<Row>)>> = HashMap::new();
@@ -131,9 +140,9 @@ pub fn export_project(conn: &Connection, project_id: i64) -> Result<ProjectDoc, 
     }
     let mut comments: HashMap<i64, Vec<DocComment>> = HashMap::new();
     {
-        let mut st = conn.prepare("SELECT c.ticket_id, c.body, c.created_at, c.updated_at, c.origin, c.origin_detail FROM comments c JOIN tickets t ON t.id = c.ticket_id WHERE t.project_id = ?1 AND c.trashed_at IS NULL ORDER BY t.number, c.id")?;
+        let mut st = conn.prepare("SELECT c.ticket_id, c.body, c.created_at, c.updated_at, c.origin, c.origin_detail, c.original_author, c.original_date FROM comments c JOIN tickets t ON t.id = c.ticket_id WHERE t.project_id = ?1 AND c.trashed_at IS NULL ORDER BY t.number, c.id")?;
         let origin = |s: String| (s != "user").then_some(s);
-        for row in st.query_map([project_id], |r| Ok((r.get::<_, i64>(0)?, DocComment { body: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, origin: origin(r.get(4)?), origin_detail: r.get(5)? })))? {
+        for row in st.query_map([project_id], |r| Ok((r.get::<_, i64>(0)?, DocComment { body: r.get(1)?, created_at: r.get(2)?, updated_at: r.get(3)?, origin: origin(r.get(4)?), origin_detail: r.get(5)?, original_author: r.get(6)?, original_date: r.get(7)? })))? {
             let (tid, c) = row?;
             comments.entry(tid).or_default().push(c);
         }
@@ -242,6 +251,8 @@ pub fn export_project(conn: &Connection, project_id: i64) -> Result<ProjectDoc, 
             origin_detail: t.origin_detail.clone(),
             created_at: t.created_at.clone(),
             updated_at: t.updated_at.clone(),
+            imported_at: imports.get(&t.id).and_then(|v| v.0.clone()),
+            resolved_at: imports.get(&t.id).and_then(|v| v.1.clone()),
             values: vals,
             comments: comments.remove(&t.id).unwrap_or_default(),
             history,

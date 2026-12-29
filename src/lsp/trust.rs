@@ -2,6 +2,10 @@
 //! (Build-Skripte, Makros, Plug-ins). Darum startet er nur für Dateien in einem Ordner, dem der Nutzer vertraut –
 //! bis dahin bleibt der Syntax-Modus. Gespeichert in `trust.json` im Datenordner (internes Format, keine öffentliche
 //! API); Agenten können es nie ändern (es gibt kein Werkzeug dafür). Ein Ordner gilt mit allen Unterordnern.
+//!
+//! Ab 3.5.0 (#397) stehen dort auch die Antworten auf „Projektversion verwenden?“ (Server des Projekts selbst in
+//! `node_modules/.bin`, `.venv`, `vendor/bin`): je Projektwurzel genau ein Eintrag `{folder, use}` unter `project`.
+//! Ältere Dateien ohne `project` bleiben gültig; ältere Versionen übergehen das Feld.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -11,6 +15,15 @@ pub const FILE: &str = "trust.json";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trust {
     folders: Vec<PathBuf>,
+    /// Antworten je Projektwurzel (#397): `true` = Server des Projekts verwenden, `false` = nicht für diesen Ordner.
+    project: Vec<(PathBuf, bool)>,
+}
+
+/// Liegt `path` in `folder` (oder ist es)? Gleiche Vergleichsform wie [`Trust::trusted`] (ohne die UNC-Regel).
+pub fn within(folder: &Path, path: &Path) -> bool {
+    let (f, p) = (key(folder), key(path));
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    !f.is_empty() && (p == f || p.starts_with(&format!("{f}{sep}")))
 }
 
 /// Pfad lexikalisch bereinigen: `.` fällt weg, `..` nimmt den Ordner davor weg (wie Windows es tut); unter Unix
@@ -59,12 +72,22 @@ impl Trust {
     pub fn load(data: &Path) -> Trust {
         let v: Value = std::fs::read_to_string(data.join(FILE)).ok().and_then(|s| serde_json::from_str(crate::state::strip_bom(&s)).ok()).unwrap_or(Value::Null);
         let folders = v.get("folders").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute()).take(1000).collect()).unwrap_or_default();
-        Trust { folders }
+        // Antworten zu Server des Projekts (#397): kaputte Einträge fallen weg, doppelte zählen einmal (der erste).
+        let mut project: Vec<(PathBuf, bool)> = Vec::new();
+        for e in v.get("project").and_then(Value::as_array).into_iter().flatten().take(1000) {
+            let (Some(f), Some(u)) = (e.get("folder").and_then(Value::as_str), e.get("use").and_then(Value::as_bool)) else { continue };
+            let f = PathBuf::from(f);
+            if f.is_absolute() && !key(&f).is_empty() && !project.iter().any(|(p, _)| key(p) == key(&f)) {
+                project.push((f, u));
+            }
+        }
+        Trust { folders, project }
     }
 
     /// Atomar speichern (temporäre Datei, dann umbenennen).
     pub fn save(&self, data: &Path) -> std::io::Result<()> {
-        let v = json!({"version": 1, "folders": self.folders.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()});
+        let project: Vec<Value> = self.project.iter().map(|(f, u)| json!({"folder": f.to_string_lossy(), "use": u})).collect();
+        let v = json!({"version": 1, "folders": self.folders.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>(), "project": project});
         let tmp = data.join(format!("{FILE}.tmp"));
         std::fs::write(&tmp, serde_json::to_vec_pretty(&v).map_err(std::io::Error::other)?)?;
         std::fs::rename(&tmp, data.join(FILE))
@@ -103,19 +126,56 @@ impl Trust {
         Ok(())
     }
 
-    /// Vertrauen entziehen: `folder` selbst und alle Einträge darunter (liefert, ob sich etwas geändert hat).
+    /// Vertrauen entziehen: `folder` selbst und alle Einträge darunter (liefert, ob sich etwas geändert hat). Die
+    /// Antworten zu Servern des Projekts darunter fallen mit weg (wer wieder vertraut, wird wieder gefragt).
     pub fn remove(&mut self, folder: &Path) -> bool {
         let k = key(folder);
-        let n = self.folders.len();
-        self.folders.retain(|f| {
+        let under = |f: &Path| {
             let fk = key(f);
-            !(fk == k || fk.starts_with(&format!("{k}\\")) || fk.starts_with(&format!("{k}/")))
-        });
-        n != self.folders.len()
+            fk == k || fk.starts_with(&format!("{k}\\")) || fk.starts_with(&format!("{k}/"))
+        };
+        let n = self.folders.len() + self.project.len();
+        self.folders.retain(|f| !under(f));
+        self.project.retain(|(f, _)| !under(f));
+        n != self.folders.len() + self.project.len()
     }
 
     pub fn folders(&self) -> &[PathBuf] {
         &self.folders
+    }
+
+    /// Antwort für die Projektwurzel `root` (genau dieser Ordner): `Some(true)` = Server des Projekts verwenden. Gilt
+    /// nur, solange der Ordner vertraut ist.
+    pub fn project_answer(&self, root: &Path) -> Option<bool> {
+        if !self.trusted(root) {
+            return None;
+        }
+        let k = key(root);
+        self.project.iter().find(|(f, _)| key(f) == k).map(|(_, u)| *u)
+    }
+
+    /// Antwort merken (nur für vertraute Ordner; ersetzt eine frühere). Liefert, ob gemerkt.
+    pub fn set_project(&mut self, root: &Path, allow: bool) -> bool {
+        if !root.is_absolute() || key(root).is_empty() || !self.trusted(root) {
+            return false;
+        }
+        let k = key(root);
+        self.project.retain(|(f, _)| key(f) != k);
+        self.project.push((normalize_lexical(root), allow));
+        true
+    }
+
+    /// Antwort vergessen (beim nächsten Mal wird wieder gefragt). Liefert, ob es eine gab.
+    pub fn forget_project(&mut self, root: &Path) -> bool {
+        let k = key(root);
+        let n = self.project.len();
+        self.project.retain(|(f, _)| key(f) != k);
+        n != self.project.len()
+    }
+
+    /// Alle Antworten (Einstellungen).
+    pub fn project_answers(&self) -> &[(PathBuf, bool)] {
+        &self.project
     }
 }
 
@@ -166,6 +226,45 @@ mod tests {
         }
         std::fs::write(dir.join(FILE), b"{kaputt").unwrap();
         assert!(Trust::load(&dir).folders().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #397: Antworten zu Servern des Projekts – nur in vertrauten Ordnern, genau je Wurzel, alte Dateien bleiben
+    /// gültig, Entziehen des Vertrauens nimmt die Antwort mit.
+    #[test]
+    fn project_answers_are_per_root_tolerant_and_go_with_the_trust() {
+        let dir = std::env::temp_dir().join(format!("pd-trust-proj-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (top, root, sub) = if cfg!(windows) { (PathBuf::from(r"C:\Work"), PathBuf::from(r"C:\Work\App"), PathBuf::from(r"C:\Work\App\pkg")) } else { (PathBuf::from("/work"), PathBuf::from("/work/app"), PathBuf::from("/work/app/pkg")) };
+        // Datei von 3.3 (ohne „project“) bleibt gültig
+        std::fs::write(dir.join(FILE), serde_json::to_vec(&json!({"version": 1, "folders": [top.to_string_lossy()]})).unwrap()).unwrap();
+        let mut t = Trust::load(&dir);
+        assert!(t.trusted(&root) && t.project_answer(&root).is_none());
+        assert!(!t.set_project(Path::new("relative"), true));
+        assert!(t.set_project(&root, true));
+        assert_eq!(t.project_answer(&root), Some(true));
+        assert_eq!(t.project_answer(&sub), None, "genau je Projektwurzel");
+        assert!(t.set_project(&root, false), "ersetzt");
+        assert_eq!(t.project_answers().len(), 1);
+        if cfg!(windows) {
+            assert_eq!(t.project_answer(Path::new(r"c:\work\app")), Some(false), "ohne Groß/Klein");
+        }
+        t.save(&dir).unwrap();
+        assert_eq!(Trust::load(&dir), t);
+        // kaputte und doppelte Einträge fallen weg
+        let raw = json!({"folders": [top.to_string_lossy()], "project": [{"folder": root.to_string_lossy(), "use": true}, {"folder": root.to_string_lossy(), "use": false}, {"folder": "rel", "use": true}, {"folder": 3}, "x", {"folder": sub.to_string_lossy()}]});
+        std::fs::write(dir.join(FILE), serde_json::to_vec(&raw).unwrap()).unwrap();
+        let mut l = Trust::load(&dir);
+        assert_eq!(l.project_answers(), &[(root.clone(), true)]);
+        // ohne Vertrauen gilt keine Antwort und es wird keine gemerkt
+        let mut n = Trust::default();
+        assert!(!n.set_project(&root, true));
+        assert!(l.forget_project(&root) && l.project_answer(&root).is_none());
+        assert!(l.set_project(&root, true));
+        assert!(l.remove(&top));
+        assert!(l.project_answers().is_empty(), "Entziehen nimmt die Antwort mit");
+        assert!(within(&root, &sub) && within(&root, &root) && !within(&sub, &root));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

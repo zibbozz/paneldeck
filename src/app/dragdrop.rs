@@ -265,6 +265,10 @@ impl App {
         if files.is_empty() {
             return;
         }
+        // Über der Ansicht der Wissensdatenbank (#458) abgelegt: die importiert sie selbst.
+        if hover.is_some_and(|p| self.kb.drop_rect.is_some_and(|r| r.contains(p))) {
+            return;
+        }
         let id = target.map(|t| t.0).unwrap_or(self.focused);
         if self.entries.get(&id).is_some_and(|e| e.is_chat()) {
             // Chat: Bilder als Platzhalter `[Image#n]` (#357), andere Dateien als Pfad ins Eingabefeld (mit Leerzeichen
@@ -288,6 +292,7 @@ impl App {
             }
             if !text.is_empty() {
                 s.send_text(&format!("{} ", text.join(" ")), false);
+                s.note_user_input(false); // vom Nutzer abgelegt: möglicher Entwurf (#447)
             }
             if let Some(e) = refused {
                 self.path_refused_toast(&e);
@@ -302,7 +307,11 @@ impl App {
         let font = FontId::monospace(self.settings.font_size);
         let lang = self.settings.language;
         for id in self.detached.clone() {
-            let Some(name) = self.entries.get(&id).map(|e| e.display_name()) else { continue };
+            let Some((name, window)) = self.entries.get(&id).map(|e| (e.display_name(), e.meta.window)) else { continue };
+            // Klicks von hier (Pfad, Ticket) gehen vom Fenster der Sitzung aus, das selbst nicht vorn ist (#574).
+            let from = crate::links::ClickFrom { window, front: true };
+            crate::links::set_click_from(from);
+            let before = actions.len();
             let vid = egui::ViewportId::from_hash_of(("detached", id));
             let builder = egui::ViewportBuilder::default()
                 .with_title(format!("{name} – Paneldeck"))
@@ -360,10 +369,16 @@ impl App {
                     show_pane(ui, id, rect, &mut cx);
                 });
             });
+            for a in &mut actions[before..] {
+                if let Action::OpenTicket(t) = a {
+                    *a = Action::OpenTicketFrom(*t, from);
+                }
+            }
             if close {
                 actions.push(Action::Attach(id));
             }
         }
+        crate::links::set_click_from(self.click_here());
     }
 
     pub(super) fn to_tray(&mut self, ctx: &egui::Context) {

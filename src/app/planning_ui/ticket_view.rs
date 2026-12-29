@@ -352,8 +352,37 @@ pub(super) fn draw(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState) -> V
         status_control(ui, vc, d, &mut acts);
         ui.add_space(S2);
         ui.label(RichText::new(format!("{} {}", lang.t("Angelegt", "Created"), short_time(&t.created_at))).small().color(style::dim(ui)));
+        // #554: importiert (Originaldatum aus einem Fremdsystem; echte Importzeit und Erledigt-Datum im Tooltip)
+        if let Some(at) = &d.import.imported_at {
+            let mut tip = match lang {
+                Lang::De => format!("Von einem Agenten importiert am {}; „Angelegt“ ist das Originaldatum.", short_time(at)),
+                Lang::En => format!("Imported by an agent on {}; “Created” is the original date.", short_time(at)),
+            };
+            if let Some(r) = &d.import.resolved_at {
+                tip.push_str(&match lang {
+                    Lang::De => format!(" Ursprünglich erledigt am {}.", short_time(r)),
+                    Lang::En => format!(" Originally resolved on {}.", short_time(r)),
+                });
+            }
+            ui.label(RichText::new(lang.t("(Import)", "(import)")).small().color(style::dim(ui))).on_hover_text(tip);
+        }
         ui.label(RichText::new("·").small().color(style::dim(ui)));
         ui.label(RichText::new(format!("{} {}", lang.t("Geändert", "Updated"), short_time(&t.updated_at))).small().color(style::dim(ui)));
+        // #554: externe Kennung, mit Link-Vorlage als Link
+        if let Some((f, id)) = d.ty.fields.iter().find(|f| f.is_external_id()).and_then(|f| d.stored.get(&f.id).and_then(|v| v.as_str()).map(|s| (f, s.to_string()))) {
+            ui.label(RichText::new("·").small().color(style::dim(ui)));
+            ui.label(RichText::new(f.display(lang)).small().color(style::dim(ui)));
+            match crate::planning::fields::external_url(&f.options, &id) {
+                Some(url) => {
+                    if ui.link(RichText::new(&id).small()).on_hover_text(&url).clicked() {
+                        open_url(&url);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(&id).small());
+                }
+            }
+        }
         // Fälligkeit mit Markierung (nach den Schwellen des Projekts; erledigt = ohne Markierung)
         if let Some(due) = d.ty.fields.iter().find(|f| f.is_due()).and_then(|f| d.stored.get(&f.id)).and_then(|v| v.as_str()) {
             ui.label(RichText::new("·").small().color(style::dim(ui)));
@@ -578,8 +607,9 @@ fn hierarchy(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: &mut
                         job.wrap.break_anywhere = true;
                         job.wrap.overflow_character = Some('…');
                         let g = ui.painter().layout_job(job);
+                        let (cut, full) = (g.elided, g.text().to_string());
                         ui.painter().galley(Pos2::new(rect.left() + 6.0, rect.center().y - g.size().y / 2.0), g, ui.visuals().text_color());
-                        if resp.on_hover_text(lang.t("Eltern-Ticket öffnen", "Open the parent ticket")).clicked() {
+                        if crate::afford::FullTip::full_tip(resp, cut, &full, lang.t("Eltern-Ticket öffnen", "Open the parent ticket")).clicked() {
                             acts.push(Act::OpenId(p.id));
                         }
                         if ui.small_button(lang.t("Ändern", "Change")).clicked() {
@@ -668,13 +698,15 @@ fn links_section(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: 
                 match &l.target {
                     LinkTarget::Ticket(r) => {
                         let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(&text)).frame(false).truncate());
-                        if resp.on_hover_text(lang.t("Ticket öffnen", "Open ticket")).clicked() {
+                        let cut = crate::afford::button_clipped(ui, &resp, RichText::new(&text), false);
+                        if crate::afford::FullTip::full_tip(resp, cut, &text, lang.t("Ticket öffnen", "Open ticket")).clicked() {
                             acts.push(Act::OpenId(r.id));
                         }
                     }
                     LinkTarget::Url(u) => {
                         let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(&text).underline()).frame(false).truncate());
-                        if resp.on_hover_text(lang.t("Im Browser öffnen", "Open in the browser")).clicked() {
+                        let cut = crate::afford::button_clipped(ui, &resp, RichText::new(&text).underline(), false);
+                        if crate::afford::FullTip::full_tip(resp, cut, &text, lang.t("Im Browser öffnen", "Open in the browser")).clicked() {
                             open_url(u);
                         }
                     }
@@ -687,7 +719,8 @@ fn links_section(ui: &mut Ui, vc: &VCx, d: &Detail, view: &mut ViewState, acts: 
                         match running {
                             Some(session) => {
                                 let resp = ui.add_sized([w, 24.0], egui::Button::new(RichText::new(format!("⌨ {name}")).monospace().color(style::accent())).frame(false).truncate());
-                                if resp.on_hover_text(tip).clicked() {
+                                let cut = crate::afford::button_clipped(ui, &resp, RichText::new(format!("⌨ {name}")).monospace(), false);
+                                if crate::afford::FullTip::full_tip(resp, cut, &name, &tip).clicked() {
                                     acts.push(Act::OpenSession(session));
                                     // Der Sprung wird erst im nächsten Bild abgeholt: ohne neues Bild bliebe er bis zur nächsten Eingabe liegen.
                                     ui.ctx().request_repaint();
@@ -877,6 +910,17 @@ fn comment_card(ui: &mut Ui, vc: &VCx, c: &Comment, view: &mut ViewState, acts: 
                 if c.updated_at != c.created_at {
                     ui.label(RichText::new(lang.t("(bearbeitet)", "(edited)")).small().color(style::dim(ui)));
                 }
+                // #554: Originalautor/-datum aus einem Fremdsystem (Freitext, nur Anzeige)
+                if c.original_author.is_some() || c.original_date.is_some() {
+                    let who = c.original_author.clone().unwrap_or_else(|| "?".to_string());
+                    let text = match (lang, &c.original_date) {
+                        (Lang::De, Some(dt)) => format!("Ursprünglich von {who} am {} (Import)", short_time(dt)),
+                        (Lang::De, None) => format!("Ursprünglich von {who} (Import)"),
+                        (Lang::En, Some(dt)) => format!("Originally by {who} on {} (import)", short_time(dt)),
+                        (Lang::En, None) => format!("Originally by {who} (import)"),
+                    };
+                    ui.label(RichText::new(text).small().color(style::dim(ui)));
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if view.comment_edit.as_ref().is_none_or(|(id, _, _)| *id != c.id) {
                         if style::icon_btn_small(ui, style::Icon::Trash, lang.t("Kommentar löschen", "Delete the comment")).clicked() {
@@ -944,14 +988,17 @@ impl PlanUi {
         let (min_w, max_w) = panel_width_range(ctx.available_rect().width());
         // Ohne Rahmenlinie: oben läge sie direkt unter der Linie des Kopfs (doppelte, hellere Kante über dem Ticket, #236);
         // links trennt die Trennlinie des Panels. Der Inhalt kann das Panel nicht verbreitern (`fixed_body`).
-        egui::SidePanel::right("ticket_side_panel")
+        // Breite wird gemerkt (#452).
+        let remembered = crate::panelsize::get("ticket_side_w", 540.0, min_w, max_w, 0.0, 1.0);
+        let shown = egui::SidePanel::right("ticket_side_panel")
             .resizable(true)
-            .default_width(540.0_f32.clamp(min_w, max_w))
+            .default_width(remembered.clamp(min_w, max_w))
             .width_range(min_w..=max_w)
             .frame(egui::Frame::NONE.fill(bg).inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 0 }))
             .show(ctx, |ui| {
                 super::super::panels::fixed_body(ui, |ui| self.ticket_content(ui, cx, true));
             });
+        crate::panelsize::put("ticket_side_w", shown.response.rect.width());
     }
 
     fn ticket_content(&mut self, ui: &mut Ui, cx: &Cx, panel: bool) {

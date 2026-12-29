@@ -70,6 +70,8 @@ pub(super) struct Probe {
     pub editor_cursors: usize,
     /// Reiter „Zeit“ aktiv (#164).
     pub time: bool,
+    /// Reiter „Local AI“ aktiv (#482).
+    pub local_ai: bool,
     /// Zahl der Wecker.
     pub alarms: usize,
 }
@@ -108,6 +110,8 @@ pub(super) enum Prep {
     Editor,
     /// Ordnerbaum des Editors einblenden.
     EditorTree,
+    /// Linken Bereich des Editors mit dem Reiter „Gliederung“ zeigen (#397).
+    EditorOutline,
     /// Beispieldatei der Tour im Editor öffnen und zeigen (eine eigene Datei im Temp-Ordner, nie eine des Nutzers).
     EditorFile,
     /// Suchleiste des Editors offen (mit Ersetzen) bzw. geschlossen.
@@ -116,6 +120,17 @@ pub(super) enum Prep {
     EditorSearch(bool),
     /// Reiter „Zeit“ mit diesem Unterreiter zeigen (#164).
     Time(super::super::time_ui::Sub),
+    /// Dialog „Neue Sitzung“ für ein Terminal ohne Claude offen, Reiter „Allgemein“ (#422: dort steht das Feld
+    /// „Startbefehl“). Den so geöffneten Dialog schließt die Tour beim nächsten Schritt und am Ende wieder.
+    NewDialog,
+    /// Dialog „Neue Sitzung“ für Claude offen, Reiter „Claude“ (#535: dort steht „Fortsetzen nach Neustart“). Wie `NewDialog`
+    /// schließt die Tour ihn beim nächsten Schritt wieder.
+    NewDialogClaude,
+    /// Editor einer neuen Terminal-Vorlage ohne Claude offen, Reiter „Allgemein“ (#534: dort stehen die „Startbefehle“).
+    /// Den so geöffneten Editor schließt die Tour beim nächsten Schritt und am Ende wieder (gespeichert wird nichts).
+    TplEditor,
+    /// Reiter „Local AI“ mit dieser Ansicht zeigen (#482).
+    LocalAi(super::super::local_ai::View),
 }
 
 /// Voraussetzung eines Schritts.
@@ -244,6 +259,9 @@ fn editor_cursor_added(a: &Probe, b: &Probe) -> bool {
 fn time_shown(a: &Probe, b: &Probe) -> bool {
     b.time && !a.time
 }
+fn local_ai_shown(a: &Probe, b: &Probe) -> bool {
+    b.local_ai && !a.local_ai
+}
 fn alarms_grew(a: &Probe, b: &Probe) -> bool {
     b.alarms > a.alarms
 }
@@ -257,6 +275,15 @@ const EDITOR_FILE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoT
 const HUB_SESSION: &[Prep] = &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::Session];
 const TODO_SIMPLE: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(false)];
 const PLAN: &[Prep] = &[Prep::NoSettings, Prep::Tasks, Prep::Expert(true), Prep::PlanProject];
+/// Reiter „Local AI“ (#482) im Tutorial-Projekt, Ansicht Chats, Modelle, Prompts, Wissen, Bilder bzw. Galerie.
+const LOCAL_AI_CHATS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Chats)];
+const LOCAL_AI_MODELS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Models)];
+const LOCAL_AI_PROMPTS: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Prompts)];
+const LOCAL_AI_KNOWLEDGE: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Knowledge)];
+const LOCAL_AI_IMAGES: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Images)];
+const LOCAL_AI_GALLERY: &[Prep] = &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::LocalAi(AiView::Gallery)];
+
+use super::super::local_ai::View as AiView;
 
 /// Die kurze Tour: zeigt alles grob.
 const BASICS: &[Step] = &[
@@ -366,6 +393,19 @@ const BASICS: &[Step] = &[
         need: None,
     },
     Step {
+        id: "basics.window_numbers",
+        since: "3.12.1",
+        spot: Some(Spot::TitlebarTabs),
+        title: tx("Fenster haben Nummern", "Windows have numbers"),
+        body: tx(
+            "Sobald mehr als ein Fenster offen ist, steht vor jedem Titel seine Nummer: #1 ist das Hauptfenster. Klickst du auf den Ticket-Chip einer Sitzung oder mit Strg auf einen Dateipfad in Git Bash oder WSL, öffnet sich das in dem Fenster, das die Todo-Liste bzw. den Editor schon zeigt – dein Terminal bleibt stehen. Windows-Pfade öffnen wie bisher im Standardprogramm. Agenten bleiben in ihrem Fenster; sag ihnen die Nummer, wenn sie ein anderes nehmen sollen.",
+            "As soon as more than one window is open, every title starts with its number: #1 is the main window. Click the ticket chip of a session, or Ctrl+click a file path in Git Bash or WSL, and it opens in the window that already shows the to-do list or the editor – your terminal stays where it is. Windows paths still open in the default program. Agents stay in their own window; tell them the number if they should use another one.",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "basics.editor",
         since: "3.0.0",
         spot: Some(Spot::TitlebarEditor),
@@ -449,12 +489,38 @@ const BASICS: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Chats mit lokalen Modellen", "Chats with local models"),
         body: tx(
-            "Dieser Knopf öffnet einen Chat mit einem lokalen Modell (Ollama oder ein OpenAI-kompatibler Server). Wie man das einrichtet, zeigt das Kapitel „Chats mit lokalen Modellen“.",
-            "This button opens a chat with a local model (Ollama or an OpenAI-compatible server). The chapter “Chats with local models” shows how to set it up.",
+            "Dieser Knopf öffnet einen Chat mit einem lokalen Modell (llama.cpp, Ollama oder ein OpenAI-kompatibler Server); der Chat erscheint im Reiter „Local AI“. Wie man das einrichtet, zeigt das Kapitel „Chats mit lokalen Modellen“.",
+            "This button opens a chat with a local model (llama.cpp, Ollama or an OpenAI-compatible server); the chat appears in the “Local AI” tab. The chapter “Chats with local models” shows how to set it up.",
         ),
         prep: HUB,
         done: None,
         need: Some(Need::Ollama),
+    },
+    Step {
+        id: "basics.local_ai",
+        since: "3.9.0",
+        spot: Some(Spot::TitlebarLocalAi),
+        title: tx("Der Reiter Local AI", "The Local AI tab"),
+        body: tx(
+            "Neu: Alles rund um lokale Modelle steht jetzt in einem eigenen Reiter – Chats, Modelle, Prompts und Wissen; der Terminal Hub zeigt nur noch Terminals. Öffne den Reiter mit einem Klick oder {key:mode_local_ai}, um weiterzumachen.",
+            "New: everything around local models now lives in its own tab – chats, models, prompts and knowledge; the Terminal Hub only shows terminals. Open the tab with a click or {key:mode_local_ai} to continue.",
+        ),
+        prep: HUB,
+        done: Some(local_ai_shown),
+        need: None,
+    },
+    Step {
+        id: "basics.knowledge",
+        since: "3.8.0",
+        spot: Some(Spot::LocalAiKnowledge),
+        title: tx("Wissensdatenbank", "Knowledge base"),
+        body: tx(
+            "Seit 3.9.0 im Reiter „Local AI“ → Wissen: Hier machst du Bücher und Dokumente (PDF, EPUB, TXT, Markdown, Bilder) für deine Chats und – auf Wunsch – für Agenten durchsuchbar, komplett offline. Standardmäßig aus; einschalten, Datenbank anlegen, Dateien hineinziehen. Im Kopf eines Chats wählst du dann die Datenbank: die besten Abschnitte kommen automatisch dazu, die Antwort nennt die Quelle.",
+            "Since 3.9.0 in the “Local AI” tab → Knowledge: here you make books and documents (PDF, EPUB, TXT, Markdown, images) searchable for your chats and – if you want – for agents, fully offline. Off by default; switch it on, create a base, drop files in. In the header of a chat you then choose the base: the best chunks are added automatically, and the answer names the source.",
+        ),
+        prep: LOCAL_AI_KNOWLEDGE,
+        done: None,
+        need: None,
     },
     Step {
         id: "basics.todo",
@@ -643,6 +709,136 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.smart_nav",
+        since: "3.5.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: springen und nachsehen", "Smart mode: jump and look up"),
+        body: tx(
+            "Im Smart-Modus springt {key:ed_goto_definition} oder Strg+Klick zur Definition (die Datei öffnet sich bei Bedarf), {key:ed_peek} zeigt sie als Vorschau im Text, {key:ed_references} listet alle Verweise unten. {key:ed_back} / {key:ed_forward} und die Maus-Seitentasten gehen zurück und vor. Ruht die Maus auf einem Namen, zeigt ein Popup Diagnose und Dokumentation ({key:ed_hover} am Cursor); nach „(“ erscheint die Signaturhilfe ({key:ed_signature}).",
+            "In smart mode {key:ed_goto_definition} or Ctrl+click jumps to the definition (opening its file if needed), {key:ed_peek} shows it as a preview inside the text, {key:ed_references} lists all references at the bottom. {key:ed_back} / {key:ed_forward} and the mouse side buttons go back and forward. When the mouse rests on a name, a popup shows the diagnostic and documentation ({key:ed_hover} at the cursor); after “(” signature help appears ({key:ed_signature}).",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_edit",
+        since: "3.5.0",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: umbenennen, Quick-Fixes, formatieren", "Smart mode: rename, quick fixes, format"),
+        body: tx(
+            "{key:ed_rename} benennt das Symbol am Cursor um: Betrifft es nur diese Datei, ist es sofort ein Rückgängig-Schritt, sonst zeigt eine Vorschau jede Datei als Diff mit Häkchen (geschlossene Dateien werden geöffnet, aber nicht gespeichert). Steht auf der Cursorzeile eine Diagnose mit Quick-Fix, erscheint links eine Glühbirne – Klick oder {key:ed_quick_fix} öffnet die Aktionen, auch im Kontextmenü. {key:ed_format} formatiert im Smart-Modus über den Sprachserver (mit Vorschau); JSON und XML bleiben beim eingebauten Formatierer.",
+            "{key:ed_rename} renames the symbol at the cursor: if only this file is affected it is one undo step right away, otherwise a preview shows every file as a diff with a checkbox (closed files are opened but not saved). When the cursor line has a diagnostic with a quick fix, a light bulb appears on the left – a click or {key:ed_quick_fix} opens the actions, also in the context menu. {key:ed_format} formats through the language server in smart mode (with a preview); JSON and XML stay with the built-in formatter.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_links",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Links, Verwendungen, Hover-Größe", "Smart mode: links, usages, hover size"),
+        body: tx(
+            "Bei gedrückter Strg-Taste wird ein Name, zu dem der Sprachserver eine Definition kennt, zum Link: Der Zeiger wird zur Hand und der Name unterstrichen; Strg+Klick springt hin. Auf der Deklaration selbst zeigen Strg+Klick und {key:ed_goto_definition} stattdessen die Verwendungen: genau eine springt direkt, mehrere öffnen die Liste unten (abschaltbar unter Einstellungen → Editor → Smart-Modus). Das Hover-Popup lässt sich am Rand oder an der Ecke größer und kleiner ziehen (Doppelklick auf die Ecke = Standardgröße); Esc schließt es.",
+            "While Ctrl is held, a name for which the language server knows a definition becomes a link: the pointer turns into a hand and the name is underlined; Ctrl+click jumps there. On the declaration itself, Ctrl+click and {key:ed_goto_definition} show the usages instead: exactly one jumps straight there, several open the list at the bottom (can be turned off under Settings → Editor → Smart mode). The hover popup can be made larger or smaller by dragging its edge or corner (double-click the corner = default size); Esc closes it.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_symbols",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Symbole suchen, Auswahl erweitern", "Smart mode: find symbols, grow selection"),
+        body: tx(
+            "{key:ed_symbol_search} sucht ein Symbol im ganzen Projekt: Beim Tippen fragt Paneldeck die Sprachserver, die Liste zeigt Art, Name und Datei; Eingabe oder Klick springt hin ({key:ed_back} kommt zurück). {key:ed_extend_selection} erweitert die Auswahl Schritt für Schritt vom Wort nach außen (Ausdruck, Anweisung, Block, Funktion …), {key:ed_shrink_selection} geht zurück bis zur ursprünglichen Auswahl.",
+            "{key:ed_symbol_search} finds a symbol in the whole project: while you type, Paneldeck asks the language servers, and the list shows kind, name and file; Enter or a click jumps there ({key:ed_back} comes back). {key:ed_extend_selection} grows the selection step by step from the word outwards (expression, statement, block, function …), {key:ed_shrink_selection} goes back down to the original selection.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_live",
+        since: "3.5.2",
+        spot: Some(Spot::EditorText),
+        title: tx("Smart-Modus: Vorkommen, Tags, Farben", "Smart mode: occurrences, tags, colours"),
+        body: tx(
+            "Steht der Cursor auf einem Symbol, markiert der Sprachserver alle Vorkommen in der Datei (Lesen, Schreiben, sonstige in verschiedenen Farben, auch in Minimap und Bildlaufleiste). In HTML und JSX benennt das Ändern eines Tag-Namens Start- und End-Tag zugleich um. In CSS und ähnlichen Sprachen zeigt ein Farbkästchen vor Werten wie #ff8800 die Farbe; ein Klick öffnet einen Farbwähler. Alle drei sind einzeln abschaltbar unter Einstellungen → Editor → Smart-Modus.",
+            "With the cursor on a symbol, the language server marks all its occurrences in the file (reads, writes, others in different colours, also in the minimap and scrollbar). In HTML and JSX, changing a tag name renames the start and end tag together. In CSS and similar languages a colour swatch before values like #ff8800 shows the colour; a click opens a colour picker. All three can be turned off individually under Settings → Editor → Smart mode.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.outline",
+        since: "3.5.0",
+        spot: Some(Spot::EditorOutline),
+        title: tx("Smart-Modus: Gliederung", "Smart mode: outline"),
+        body: tx(
+            "Links schaltet der Umschalter zwischen „Dateien“ und „Gliederung“. Die Gliederung zeigt die Symbole der Datei vom Sprachserver (Klassen, Funktionen …), folgt dem Cursor, lässt sich über das Filterfeld eingrenzen, und ein Klick springt hin ({key:ed_back} kommt zurück). {key:ed_outline} öffnet dieselbe Liste als Sprungliste mit Suche: tippen, mit den Pfeilen wählen, Enter springt, Esc schließt. Ohne Smart-Modus steht dort, warum es keine Gliederung gibt.",
+            "On the left, the switch toggles between “Files” and “Outline”. The outline shows the symbols of the file from the language server (classes, functions …), follows the cursor, can be narrowed with the filter field, and a click jumps there ({key:ed_back} comes back). {key:ed_outline} opens the same list as a jump list with search: type, choose with the arrows, Enter jumps, Esc closes. Without smart mode it says why there is no outline.",
+        ),
+        prep: &[Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::EditorSearch(false), Prep::Editor, Prep::EditorFile, Prep::EditorFind(false), Prep::EditorOutline],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.smart_project",
+        since: "3.5.0",
+        spot: Some(Spot::EditorProjectServers),
+        title: tx("Smart-Modus: Server des Projekts", "Smart mode: project servers"),
+        body: tx(
+            "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner „Projektversion verwenden?“ – mit Pfad und Version. Vorher wird nichts aus dem Projekt gestartet; bis dahin läuft der Server aus Sprachpaket bzw. PATH. Hier stehen die Antworten neben den vertrauenswürdigen Ordnern; „Entziehen“ beendet die Server des Projekts sofort.",
+            "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder “Use the project version?” – with path and version. Nothing from the project is started before that; until then the server from the language pack or PATH runs. Here the answers are listed next to the trusted folders; “Revoke” stops the project servers at once.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.emmet",
+        since: "3.5.2",
+        spot: Some(Spot::EditorEmmet),
+        title: tx("Emmet mit Tab", "Emmet with Tab"),
+        body: tx(
+            "Standardmäßig aus: Mit diesem Schalter expandiert Tab eine Abkürzung vor dem Cursor (z. B. ul>li.item*3 oder in CSS m10) in HTML, XML, PHP, CSS, SCSS und Less. Steht dort keine Abkürzung, bleibt Tab ein normaler Tab. Es braucht den Smart-Modus und das Sprachpaket.",
+            "Off by default: with this switch Tab expands an abbreviation before the cursor (e.g. ul>li.item*3 or, in CSS, m10) in HTML, XML, PHP, CSS, SCSS and Less. Without an abbreviation there, Tab stays a normal tab. It needs smart mode and the language pack.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorSmart)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.pdf",
+        since: "3.11.0",
+        spot: Some(Spot::EditorPdf),
+        title: tx("PDFs ansehen und bearbeiten", "View and edit PDFs"),
+        body: tx(
+            "PDF-Dateien öffnen im Editor in einem eigenen Reiter: Seiten, Miniaturen, Inhaltsverzeichnis, Suche (Strg+F). Formulare ausfüllen und Felder anlegen, Anmerkungen setzen, Seiten drehen, verschieben, löschen und einfügen, eine Unterschrift zeichnen, tippen oder als Bild laden. Strg+S schreibt immer die ganze Datei neu; signierte PDFs werden nur als neue Datei gespeichert. Hier steht der Name, der in neuen Anmerkungen steht (Standard leer).",
+            "PDF files open in the editor in their own tab: pages, thumbnails, outline, search (Ctrl+F). Fill in forms and create fields, add annotations, rotate, move, delete and insert pages, draw, type or load a signature as an image. Ctrl+S always rewrites the whole file; signed PDFs are saved only as a new file. Here you set the name written into new annotations (empty by default).",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorGeneral)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.ai",
+        since: "3.5.0",
+        spot: Some(Spot::EditorStatus),
+        title: tx("KI-Vervollständigung", "AI completion"),
+        body: tx(
+            "Standardmäßig aus: Einstellungen → Editor → KI-Vervollständigung wählt einen deiner LLM-Server und ein Modell (FIM-fähige sind markiert, „Testen“ prüft es). Dann schlägt der Editor nach einer kurzen Tipp-Pause grauen Text hinter dem Cursor vor – in jedem Modus. Tab übernimmt alles, Strg+→ Wort für Wort, Esc verwirft; von Hand fragt das Kürzel „Editor: KI-Vorschlag anfragen“ (jetzt: {key:ed_ai_complete}). Gesendet wird nur ein Ausschnitt der aktuellen Datei an diesen Server; .env, Schlüssel und von .gitignore Ausgeschlossenes nie. Der Chip „KI“ in der Statusleiste zeigt Modell, Antwortzeit und Anfragen heute.",
+            "Off by default: Settings → Editor → AI completion picks one of your LLM servers and a model (FIM-capable ones are marked, “Test” checks it). The editor then suggests grey text after the cursor after a short typing pause – in every mode. Tab accepts everything, Ctrl+→ word by word, Esc discards; the shortcut “Editor: request AI suggestion” (now: {key:ed_ai_complete}) asks manually. Only an excerpt of the current file is sent to that server; never .env, keys or what .gitignore excludes. The “AI” chip in the status bar shows the model, response time and requests today.",
+        ),
+        prep: EDITOR_FILE,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.selection_menu",
         since: "3.3.0",
         spot: Some(Spot::EditorMenuBar),
@@ -812,6 +1008,19 @@ const EDITOR: &[Step] = &[
         need: None,
     },
     Step {
+        id: "editor.langpack",
+        since: "3.5.0",
+        spot: Some(Spot::EditorLangpack),
+        title: tx("Sprachpaket und Werkzeuge", "Language pack and tools"),
+        body: tx(
+            "Das Sprachpaket (Voll-Installer oder ZIP mit Sprachpaket) bringt Sprachserver, Formatierer und Linter mit – auch Paneldecks eigenen Server für Batch, INI, Makefile, Inno Setup, VB, AutoIt und Pascal. Hier stehen Version und Herkunft jedes Werkzeugs, ein eigener Pfad je Werkzeug, eigene Werkzeuge und der Regel-Browser je Projekt. Formatierer und Linter sind standardmäßig aus.",
+            "The language pack (full installer or ZIP with the language pack) brings language servers, formatters and linters – including Paneldeck's own server for Batch, INI, Makefile, Inno Setup, VB, AutoIt and Pascal. Here you see the version and origin of every tool, an own path per tool, own tools and the rule browser per project. Formatters and linters are off by default.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::EditorPack)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "editor.agents",
         since: "3.0.0",
         spot: Some(Spot::EditorAgentSwitches),
@@ -819,6 +1028,19 @@ const EDITOR: &[Step] = &[
         body: tx(
             "Agenten dürfen offene Dateien ab der Stufe „Nur lesen“ lesen. Öffnen, Bearbeiten und Speichern brauchen die Stufe „Steuern“ und je einen eigenen Schalter hier – alle standardmäßig aus. Änderungen eines Agenten bleiben ungespeichert und lassen sich rückgängig machen; die Tastatur nimmt ein Agent dir nie.",
             "Agents may read open files from level “Read only”. Opening, editing and saving need level “Control” plus their own switch here – all off by default. Changes by an agent stay unsaved and can be undone; an agent never takes your keyboard focus.",
+        ),
+        prep: &[Prep::Editor, Prep::Settings(Page::AgentsEditor)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "editor.agents_smart",
+        since: "3.5.0",
+        spot: Some(Spot::EditorAgentSwitches),
+        title: tx("Agenten und der Smart-Modus", "Agents and smart mode"),
+        body: tx(
+            "Im Smart-Modus lesen Agenten ab der Stufe „Nur lesen“ die Diagnosen des Sprachservers. Mit „Agenten dürfen formatieren“ formatieren sie auch über den Server und wenden seine Korrekturen an – nur im offenen Dokument, nie mit Befehlen des Servers, ungespeichert und als ein Rückgängig-Schritt.",
+            "In smart mode agents read the language server's diagnostics from level “Read only”. With “Agents may format” they also format through the server and apply its fixes – only in the open document, never with server commands, unsaved and as one undo step.",
         ),
         prep: &[Prep::Editor, Prep::Settings(Page::AgentsEditor)],
         done: None,
@@ -1002,6 +1224,20 @@ const CLAUDE: &[Step] = &[
         need: Some(Need::Claude),
     },
     Step {
+        // Eigene Konversation fortsetzen (#535, 3.12.1).
+        id: "claude.resume_own",
+        since: "3.12.1",
+        spot: Some(Spot::NewSessionResume),
+        title: tx("Eigene Konversation fortsetzen", "Continue own conversation"),
+        body: tx(
+            "„Fortsetzen nach Neustart“ kennt jetzt auch „Eigene Konversation fortsetzen“: Nach Neu laden, Neustart und Programmstart setzt Claude genau die Konversation dieser Sitzung fort (claude --resume) statt der neuesten des Ordners. Das lohnt sich, wenn mehrere Sitzungen im selben Ordner arbeiten – stell es dann bei allen ein. Gibt es die Konversation nicht mehr oder läuft Claude mit ihr schon in einer anderen Sitzung, beginnt eine neue, und ein Hinweis nennt die Sitzung. „Fortsetzen“ bleibt der Standard; ändern lässt sich die Wahl auch in den Einstellungen der Sitzung und in Vorlagen.",
+            "“Resume after restart” now also offers “Continue own conversation”: after reload, restart and program start Claude continues exactly this session's conversation (claude --resume) instead of the most recent one of the folder. That helps when several sessions work in the same folder – then set it in all of them. If the conversation no longer exists or Claude already runs with it in another session, a new one begins and a notice names the session. “Continue” stays the default; you can change the choice in the session settings and in templates too.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialogClaude],
+        done: None,
+        need: Some(Need::Claude),
+    },
+    Step {
         id: "claude.status",
         since: "1.0.0",
         spot: Some(Spot::SessionRow),
@@ -1110,6 +1346,33 @@ const CHAT: &[Step] = &[
         need: None,
     },
     Step {
+        // Genaue Speicher-Vorschau mit llama-fit-params (#409, 3.6.0).
+        id: "chat.llamacpp_fit",
+        since: "3.6.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Passt das Modell in den Speicher?", "Does the model fit into memory?"),
+        body: tx(
+            "Neu: Klappe ein llama.cpp-Modell auf – bei „llama-server“ rechnet Paneldeck im Hintergrund mit llama-fit-params genau aus, wie viel Arbeits- und Grafikspeicher das Modell mit seinen Einstellungen braucht (passt, knapp oder passt nicht), ohne es zu laden. Eine Tabelle zeigt den Speicher je Gerät; „Empfehlung übernehmen“ setzt die Werte, die llama.cpp berechnet hat, und „Kontext auf 64K“ bzw. „N Plätze einrichten“ ändern nur Kontext und Plätze – sie gelten nach dem nächsten Neustart des Modells. Geht die genaue Rechnung nicht, steht die Schätzung (≈) mit dem Grund da. Nach einer Änderung bleiben die alten Werte stehen und sind als „veraltet“ markiert; „Neu berechnen“ rechnet mit den jetzigen Einstellungen – von selbst nur, wenn du beim Server „Automatisch neu berechnen“ einschaltest. Abschalten und den Sicherheitsabstand stellst du ebenfalls beim Server ein.",
+            "New: open a llama.cpp model – under “llama-server” Paneldeck calculates in the background with llama-fit-params exactly how much RAM and graphics memory the model needs with its settings (fits, tight or does not fit), without loading it. A table shows the memory per device; “Apply recommendation” sets the values llama.cpp calculated, and “Set context to 64K” or “Set up N slots” change only the context and slots – they apply after the model is restarted. If the exact calculation is not possible, the estimate (≈) is shown with the reason. After a change the old values stay and are marked “outdated”; “Recalculate” calculates with the current settings – by itself only if you switch on “Recalculate automatically” at the server. You also switch it off and set the safety margin at the server.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.llamacpp-build",
+        since: "3.9.0",
+        spot: Some(Spot::ModelsServers),
+        title: tx("Build: CPU, Vulkan oder CUDA", "Build: CPU, Vulkan or CUDA"),
+        body: tx(
+            "Neu: Jeder llama.cpp-Server hat eine Wahl „Build“. CPU ist der Standard und läuft überall; Vulkan nutzt die Grafikkarte über den Grafiktreiber, CUDA (nur Windows) NVIDIA-Grafikkarten. Für CUDA lädt „CUDA-Paket installieren“ das CUDA-Paket dieser Version (etwa 750 MB), und Paneldeck prüft den NVIDIA-Treiber. Fehlt der gewählte Build, startet der CPU-Build mit Hinweis.",
+            "New: Each llama.cpp server has a “Build” choice. CPU is the default and runs everywhere; Vulkan uses the graphics card through the graphics driver, CUDA (Windows only) NVIDIA graphics cards. For CUDA, “Install CUDA pack” downloads the CUDA pack of this version (about 750 MB), and Paneldeck checks the NVIDIA driver. If the chosen build is missing, the CPU build starts with a hint.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsServers)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "chat.levels",
         since: "2.2.0",
         spot: Some(Spot::ModelsServers),
@@ -1141,11 +1404,232 @@ const CHAT: &[Step] = &[
         spot: Some(Spot::SidebarChat),
         title: tx("Einen Chat starten", "Start a chat"),
         body: tx(
-            "„Neuer Chat“ fragt nach Server und Modell; der Chat läuft dann als Sitzung im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
-            "“New chat” asks for the server and the model; the chat then runs as a session in the tutorial project. Open the dialog to continue.",
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner; der Chat öffnet sich dann im Reiter „Local AI“, im Tutorial-Projekt. Öffne den Dialog, um weiterzumachen.",
+            "“New chat” asks for the server, the model, a title and the home folder; the chat then opens in the “Local AI” tab, in the tutorial project. Open the dialog to continue.",
         ),
         prep: HUB,
         done: Some(chat_started),
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai",
+        since: "3.9.0",
+        spot: Some(Spot::TitlebarLocalAi),
+        title: tx("Der Reiter Local AI", "The Local AI tab"),
+        body: tx(
+            "Neu: Deine Chats stehen im Reiter „Local AI“ – links Projekte und Chats wie in der Seitenleiste, rechts ein Chat in einer ruhigen Spalte. Ein Punkt am Symbol meldet eine wartende Freigabe. Öffne den Reiter mit einem Klick oder {key:mode_local_ai}.",
+            "New: your chats live in the “Local AI” tab – projects and chats on the left like in the sidebar, one chat in a calm column on the right. A dot on the icon reports a pending approval. Open the tab with a click or {key:mode_local_ai}.",
+        ),
+        prep: HUB,
+        done: Some(local_ai_shown),
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_views",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiViews),
+        title: tx("Ansichten", "Views"),
+        body: tx(
+            "Chats, Modelle, Prompts, Wissen, Bilder und Galerie: Die Pillen wechseln die Ansicht, ebenso Alt+1 … Alt+6 (macOS Cmd+1 … 6) und Strg+Bild↓/↑. Die Zahl an „Chats“ zählt wartende Freigaben, die an „Wissen“ den Fortschritt beim Indexieren, die an „Bilder“ die Bildaufträge. Ein Strg+Klick auf den Reiter öffnet ein neues Fenster in derselben Ansicht.",
+            "Chats, models, prompts, knowledge, images and gallery: the pills switch the view, and so do Alt+1 … Alt+6 (macOS Cmd+1 … 6) and Ctrl+PgDn/PgUp. The number on “Chats” counts pending approvals, the one on “Knowledge” shows the indexing progress, the one on “Images” the image jobs. Ctrl+click on the tab opens a new window in the same view.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_new",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiNewChat),
+        title: tx("Neuer Chat", "New chat"),
+        body: tx(
+            "„Neuer Chat“ fragt nach Server, Modell, Titel und Home-Ordner (dort arbeiten die Datei-Werkzeuge; Standard: Projektordner, sonst dein Benutzerordner); in diesem Reiter öffnet auch {key:new} den Dialog. Ein Strg+Klick auf einen Chat in der Liste öffnet ihn in einem eigenen Fenster.",
+            "“New chat” asks for the server, the model, a title and the home folder (where the file tools work; default: the project folder, else your user folder); in this tab {key:new} opens the dialog too. Ctrl+click on a chat in the list opens it in its own window.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_folders",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiNewChat),
+        title: tx("Weitere Ordner und multi_edit", "Extra folders and multi_edit"),
+        body: tx(
+            "Neu: Unter „Weitere Ordner“ gibst du einem Chat zusätzliche Ordner (wie --add-dir) – im Dialog „Neuer Chat“ oder später in den „Einstellungen …“ des Chats. Die Datei-Werkzeuge dürfen dort dasselbe wie im Home-Ordner, mit denselben Sperren und Freigaben; Laufwerks-Stammordner gehen nicht. Außerdem ändert „multi_edit“ mehrere Stellen einer Datei mit einer Freigabe und einem Diff – ganz oder gar nicht.",
+            "New: under “Extra folders” you give a chat more folders (like --add-dir) – in the “New chat” dialog or later in the chat's “Settings …”. The file tools may do the same there as in the home folder, with the same blocks and approvals; drive roots are not allowed. Also, “multi_edit” changes several places in a file with one approval and one diff – all or nothing.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_meter",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiMeter),
+        title: tx("Speicher im Blick", "Memory at a glance"),
+        body: tx(
+            "Oben rechts zeigt Paneldeck, wie voll Grafik- und Arbeitsspeicher sind – in jeder Ansicht. Ein Klick öffnet „Modelle“.",
+            "At the top right Paneldeck shows how full graphics memory and RAM are – in every view. A click opens “Models”.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_loaded",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiLoaded),
+        title: tx("Geladene Modelle", "Loaded models"),
+        body: tx(
+            "Unten in der Liste stehen die geladenen Modelle; ⏻ entlädt eines und gibt den Speicher frei. Ein Modell, das gerade antwortet, bleibt geladen.",
+            "At the bottom of the list you see the loaded models; ⏻ unloads one and frees its memory. A model that is answering right now stays loaded.",
+        ),
+        prep: LOCAL_AI_CHATS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_models",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiModels),
+        title: tx("Modelle", "Models"),
+        body: tx(
+            "Alle Modelle nach Server, mit Filter und Suche. Rechts: Laden und Entladen, die Speicher-Vorschau mit Empfehlung, die wichtigsten Startwerte (Kontext, GPU-Schichten, parallele Plätze, Experten auf der CPU) und der Standard-Systemprompt. „Alle Optionen …“ öffnet die Einstellungen bei diesem Modell.",
+            "All models by server, with filter and search. On the right: load and unload, the memory preview with its recommendation, the main start values (context, GPU layers, parallel slots, experts on the CPU) and the default system prompt. “All options …” opens the settings at this model.",
+        ),
+        prep: LOCAL_AI_MODELS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_prompts",
+        since: "3.9.0",
+        spot: Some(Spot::LocalAiPrompts),
+        title: tx("Prompt-Bibliothek", "Prompt library"),
+        body: tx(
+            "Deine Systemprompts an einem Ort: anlegen, importieren, exportieren, duplizieren. Der Editor speichert ausdrücklich – mit „Speichern“ oder Strg+S; „ungespeicherte Änderungen“ zeigt, was noch fehlt, „Änderungen verwerfen“ nimmt sie zurück.",
+            "Your system prompts in one place: create, import, export, duplicate. The editor saves explicitly – with “Save” or Ctrl+S; “unsaved changes” shows what is pending, “Discard changes” reverts it.",
+        ),
+        prep: LOCAL_AI_PROMPTS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_images",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImages),
+        title: tx("Bilder erzeugen", "Generate images"),
+        body: tx(
+            "Neu: Bilder entstehen mit stable-diffusion.cpp auf deinem Rechner – offline, ohne Downloads. Links wählst du Bildmodell, Art (Text → Bild, Bild → Bild, Inpainting, Hochskalieren), Prompt und Werte; „Erweitert“ hat Sampler, VAE und LoRAs. Bildmodelle legst du selbst in den Modellordner (Einstellungen → Modelle → Bilderzeugung). Die Verantwortung für die Bilder liegt bei dir; Paneldeck filtert keine Inhalte.",
+            "New: images are made with stable-diffusion.cpp on your computer – offline, without downloads. On the left you choose the image model, the kind (text → image, image → image, inpainting, upscaling), the prompt and the values; “Advanced” has sampler, VAE and LoRAs. You put image models into the model folder yourself (Settings → Models → Image generation). You are responsible for the images; Paneldeck does not filter content.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_generate",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiGenerate),
+        title: tx("Erzeugen oder einreihen", "Generate or queue"),
+        body: tx(
+            "„Erzeugen“ (Strg+Eingabe) stellt den Auftrag vor deine wartenden, „In Warteschlange“ (Strg+Umschalt+Eingabe) ans Ende. Die Mitte zeigt den Fortschritt mit Vorschau; reicht der Speicher neben einem geladenen Sprachmodell nicht, fragt ein Band darüber, ob es vorübergehend entladen werden soll.",
+            "“Generate” (Ctrl+Enter) puts the job in front of your waiting ones, “Queue” (Ctrl+Shift+Enter) at the end. The middle shows the progress with a preview; if memory is not enough next to a loaded language model, a band above it asks whether to unload it temporarily.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_queue",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImageQueue),
+        title: tx("Warteschlange", "Queue"),
+        body: tx(
+            "Rechts stehen der laufende Auftrag, die wartenden (mit ↑ ↓ umsortieren, abbrechen) und die fertigen. „Anhalten“ startet keine neuen Aufträge; „Jetzt entladen“ gibt den Speicher des Bildmodells frei. In schmalen Fenstern ist die Warteschlange ein Knopf.",
+            "On the right you see the running job, the waiting ones (reorder with ↑ ↓, cancel) and the finished ones. “Pause” starts no new jobs; “Unload now” frees the memory of the image model. In narrow windows the queue is a button.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_gallery",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiGallery),
+        title: tx("Galerie", "Gallery"),
+        body: tx(
+            "Alle erzeugten Bilder mit Suche, Favoriten, Schlagwörtern und Papierkorb. Rechts das gewählte Bild mit allen Parametern: „Parameter übernehmen“ oder an Bild → Bild, Inpainting und Hochskalieren schicken. Strg- und Umschalt-Klick wählen mehrere; zwei Bilder lassen sich vergleichen. Ein Bild hierher ziehen übernimmt seine Parameter – auch aus A1111. Ein Punkt am Reiter meldet ein fertiges Bild.",
+            "All generated images with search, favourites, tags and a recycle bin. On the right the selected image with all parameters: “Take parameters” or send it to image → image, inpainting and upscaling. Ctrl- and Shift-click select several; two images can be compared. Dropping an image here takes over its parameters – also from A1111. A dot on the tab reports a finished image.",
+        ),
+        prep: LOCAL_AI_GALLERY,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_image_styles",
+        since: "3.10.0",
+        spot: Some(Spot::LocalAiImageStyles),
+        title: tx("Bildstile", "Image styles"),
+        body: tx(
+            "Der Umschalter „Bildstile“ zeigt deine Stile für die Bilderzeugung: Sie ergänzen Prompt und Negativ-Prompt, {prompt} markiert die Stelle deines Prompts. Import aus A1111 (styles.csv) und als JSON; in „Bilder“ setzt „Stil ▾“ einen Stil ein.",
+            "The “Image styles” switch shows your styles for image generation: they add to the prompt and negative prompt, {prompt} marks where your prompt goes. Import from A1111 (styles.csv) and as JSON; in “Images”, “Style ▾” applies a style.",
+        ),
+        prep: LOCAL_AI_PROMPTS,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_controlnet",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiControlNet),
+        title: tx("ControlNet", "ControlNet"),
+        body: tx(
+            "Neu: Unter „ControlNet“ gibst du dem Bild eine Vorlage – ein Steuerbild, ein ControlNet-Modell aus dem Ordner models\\controlnet und die Stärke (0–2). „Canny“ macht aus einem normalen Foto die Kanten; Posen und Tiefenkarten nimmst du als fertiges Steuerbild. Flux- und SD3-Dateien ohne eigene Text-Encoder holen sie aus models\\text_encoders (unter „Erweitert“ auch von Hand).",
+            "New: under “ControlNet” you give the image a template – a control image, a ControlNet model from the models\\controlnet folder and the strength (0–2). “Canny” turns a normal photo into edges; poses and depth maps are used as a ready-made control image. Flux and SD3 files without their own text encoders take them from models\\text_encoders (by hand under “Advanced”, too).",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.local_ai_chain",
+        since: "3.11.0",
+        spot: Some(Spot::LocalAiImageChain),
+        title: tx("Stufen nach dem Erzeugen", "Stages after generating"),
+        body: tx(
+            "Neu: Jedes Bild kann danach durch Stufen laufen – Hochskalieren (ESRGAN oder Lanczos, beliebiger Faktor), Hires-Durchgang (Bild → Bild mit wenig Stärke, auf Wunsch mit eigenem Modell; große Bilder in Kacheln) und Details nachbessern (Bereiche von Hand ziehen, sie werden neu gemalt). Jede Stufe hat eigene Werte und ein eigenes ControlNet. „Vorlage ▾“ speichert die Kette, exportiert und importiert sie.",
+            "New: each image can then run through stages – upscale (ESRGAN or Lanczos, any factor), hires pass (image → image with low strength, with its own model if you like; large images in tiles) and detail fix (draw regions by hand, they are painted again). Each stage has its own values and its own ControlNet. “Template ▾” saves the chain, exports and imports it.",
+        ),
+        prep: LOCAL_AI_IMAGES,
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.image_agents",
+        since: "3.11.0",
+        spot: Some(Spot::ImageGenAgents),
+        title: tx("Bilder für Agenten und Chats", "Images for agents and chats"),
+        body: tx(
+            "Neu: Mit „Agenten dürfen Bilder erzeugen“ bekommen Agenten mit Stufe Steuern die Werkzeuge generate_image, list_image_models, get_image_job und read_image. Lokale Chats bekommen sie, wenn du sie beim Modell anhakst (standardmäßig aus). Ihre Aufträge stehen hinter deinen; im Chat erscheinen die Bilder mit Fortschritt, ein Klick öffnet sie in der Galerie.",
+            "New: with “Agents may generate images”, agents with level Control get the tools generate_image, list_image_models, get_image_job and read_image. Local chats get them when you tick them at the model (off by default). Their jobs queue behind yours; in the chat the images appear with progress, a click opens them in the gallery.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsImages)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "chat.sysprompt",
+        since: "3.6.0",
+        spot: None,
+        title: tx("Eigene Systemprompts", "Your own system prompts"),
+        body: tx(
+            "Neu: Unter Einstellungen → Modelle → Systemprompts legst du eigene Systemprompts an (mit Platzhaltern wie {{date}}, Import und Export). Einen Standard wählst du je Modell, im Dialog „Neuer Chat“ für einen einzelnen Chat. Der Prompt steht vor den Anweisungen von Paneldeck.",
+            "New: under Settings → Models → System prompts you create your own system prompts (with placeholders such as {{date}}, import and export). You choose a default per model and, in the “New chat” dialog, one for a single chat. The prompt is placed in front of Paneldeck's instructions.",
+        ),
+        prep: HUB,
+        done: None,
         need: None,
     },
     Step {
@@ -1159,6 +1643,62 @@ const CHAT: &[Step] = &[
             "Next to “Send” a chat has the “Plan” toggle (Shift+Tab) with a level from “low” to “max”. When it is on, the model first researches read-only and writes a plan – Paneldeck locks the writing tools until then. The plan appears as a card: “Execute” approves it and fills the to-do list, “Request changes” has it revised, “Discard” ends the plan mode.",
         ),
         prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
+        // Agentenmodus (#328, 3.8.0). Der Schalter steht nur in einem offenen Chat (das Tutorial legt keinen an): ohne Ziel.
+        id: "chat.agent",
+        since: "3.8.0",
+        spot: None,
+        title: tx("Der Agentenmodus", "Agent mode"),
+        body: tx(
+            "Neu: Neben „Senden“ schaltest du einen Chat mit „Chat | Agent“ in den Agentenmodus. Dann arbeitet das Modell selbstständig an der Aufgabe – mit To-do-Liste und Subagenten (Explore, Plan, General) –, bis sie fertig ist; die Statuszeile über der Eingabe zeigt Schritt, geänderte Dateien, Zeit und Tokens, mit „■ Stopp“ hältst du alles an. Der Modus braucht mindestens 64K Kontext je Anfrage (bei llama.cpp hilft „Kontext auf 64K“). „Im Projektordner ohne Nachfrage“ erlaubt Bearbeiten im Projektordner ohne Freigabe, „Grenzen“ setzt Tokens und Minuten je Aufgabe. Unter jeder Antwort steht die Statistik (Tokens, Tempo, Zeit).",
+            "New: next to “Send” you switch a chat to agent mode with “Chat | Agent”. The model then works on the task on its own – with a to-do list and subagents (Explore, Plan, General) – until it is done; the status line above the input shows the step, changed files, time and tokens, and “■ Stop” stops everything. The mode needs at least 64K context per request (for llama.cpp “Set context to 64K” helps). “Inside the project folder without asking” allows edits inside the project folder without approval, “Limits” sets tokens and minutes per task. Each answer shows its statistics (tokens, speed, time).",
+        ),
+        prep: HUB,
+        done: None,
+        need: None,
+    },
+    Step {
+        // Vorlage des Agenten-Prompts (#328, 3.8.0): Editor unter Einstellungen → Modelle → Agentenmodus.
+        id: "chat.agent_prompt",
+        since: "3.8.0",
+        spot: Some(Spot::ModelsAgentPrompt),
+        title: tx("Der Agenten-Prompt", "The agent prompt"),
+        body: tx(
+            "Neu: Hier passt du an, was der Hauptagent im Agentenmodus als Anleitung bekommt. Paneldeck speichert deinen Text als agent-prompt.md im Datenordner; Platzhalter wie {max_steps} oder {folder} werden beim Senden ersetzt. „Auf Standard zurücksetzen“ legt deine Fassung als .bak beiseite.",
+            "New: here you adapt the instructions the main agent gets in agent mode. Paneldeck saves your text as agent-prompt.md in the data folder; placeholders such as {max_steps} or {folder} are replaced when sending. “Reset to default” keeps your version as a .bak file.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsAgent)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Gedächtnis über Chats hinweg (#510, 3.11.0): Einstellungen → Modelle → Gedächtnis.
+        id: "chat.memory",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsMemory),
+        title: tx("Gedächtnis über Chats hinweg", "Memory across chats"),
+        body: tx(
+            "Neu: Lokale Chats können sich Dinge je Ordner merken – etwa wie man baut und testet oder was du bevorzugst. Die Notizen liegen als Markdown im Datenordner; hier siehst, bearbeitest und löschst du sie. Schalte das Gedächtnis ein und erlaube Modellen auf Wunsch, Notizen hinzuzufügen – jede fragst du vorher ab. Standardmäßig ist alles aus.",
+            "New: local chats can remember things per folder – such as how to build and test, or what you prefer. The notes are Markdown files in the data folder; here you see, edit and delete them. Switch memory on and, if you like, let models add notes – you confirm each one first. Everything is off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsMemory)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Hooks vor und nach Werkzeugaufrufen (#511, 3.11.0): Einstellungen → Modelle → Hooks der Chats.
+        id: "chat.hooks",
+        since: "3.11.0",
+        spot: Some(Spot::ModelsHooks),
+        title: tx("Hooks der Chats", "Hooks in chats"),
+        body: tx(
+            "Neu: Eigene Befehle laufen vor oder nach Werkzeugaufrufen lokaler Chats – z. B. formatiert ein Hook „Nachher“ eine Datei nach dem Bearbeiten. Der Befehl bekommt den Aufruf als JSON über die Standardeingabe; ein Hook „Vorher“ kann einen Aufruf mit Exit-Code 2 blockieren, aber nie etwas freigeben. Standardmäßig aus.",
+            "New: your own commands run before or after tool calls of local chats – for example an “After” hook formats a file after an edit. The command gets the call as JSON on standard input; a “Before” hook can block a call with exit code 2, but never approve anything. Off by default.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::ModelsHooks)],
         done: None,
         need: None,
     },
@@ -1257,10 +1797,23 @@ const MCP: &[Step] = &[
         id: "mcp.levels",
         since: "1.0.0",
         spot: Some(Spot::McpLevel),
-        title: tx("Drei Stufen", "Three levels"),
+        title: tx("Die Stufen", "The levels"),
         body: tx(
             "Aus: Agenten bekommen nichts. Nur lesen: Sie sehen Sitzungen, Terminalinhalt, Kosten und To-dos. Steuern: Sie dürfen auch tippen, Befehle ausführen und eigene Sitzungen anlegen und schließen. Terminalinhalt ist für sie nur Information, nie eine Anweisung.",
             "Off: agents get nothing. Read only: they see sessions, terminal content, costs and to-dos. Control: they may also type, run commands and create and close their own sessions. Terminal content is information for them, never an instruction.",
+        ),
+        prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "mcp.manage",
+        since: "3.12.0",
+        spot: Some(Spot::McpManage),
+        title: tx("Stufe „Verwalten“", "Level “Manage”"),
+        body: tx(
+            "Neu: Mit „Verwalten“ dürfen Agenten über App-Befehle auch Struktur ändern – Ticket-Schema und Projekte, Ordner im Sitzungsbaum, Prozessliste, Wissensdatenbanken, Tags, Weltuhren, Kalenderquellen, Kettenvorlagen und Themes. Das gilt nur in Projekten, die du unter „Zugriff je Projekt“ ausdrücklich auf „Verwalten“ stellst; „Wie global“ bleibt dort „Steuern“. Eigene Rechte, Einstellungen, Sicherheitsfunktionen und Geheimnisse ändert oder liest ein Agent nie, und er löscht nichts. Die Titelleiste zeigt dann „MCP · ◆“.",
+            "New: with “Manage”, agents may also change structure through app commands – the ticket schema and projects, folders in the session tree, the process list, knowledge bases, tags, world clocks, calendar sources, chain templates and themes. This only applies in projects you set to “Manage” explicitly under “Access per project”; “As global” stays “Control” there. An agent never changes or reads its own rights, settings, safety features or secrets, and it deletes nothing. The title bar then shows “MCP · ◆”.",
         ),
         prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::AgentsAccess)],
         done: None,
@@ -1280,6 +1833,19 @@ const MCP: &[Step] = &[
         need: None,
     },
     Step {
+        id: "mcp.ownership",
+        since: "3.7.0",
+        spot: Some(Spot::SessionRow),
+        title: tx("Wem eine Sitzung gehört", "Who owns a session"),
+        body: tx(
+            "Schließen und mit Tickets verknüpfen darf ein Agent nur Sitzungen, die ihm gehören: die er selbst angelegt hat oder die du ihm überlässt. Fragt ein Agent danach, erscheint oben rechts ein Hinweis mit Zulassen und Ablehnen – er nimmt dir nie den Fokus, nur ein Mausklick entscheidet, und nach Ablehnen darf der Agent 5 Minuten lang nicht erneut fragen. Mit „Besitz zurücknehmen“ im Menü der Sitzung (Rechtsklick) gehört sie wieder dir.",
+            "An agent may only close sessions and link them to tickets if it owns them: sessions it created itself or that you hand over. When an agent asks, a notice with Allow and Deny appears at the top right – it never takes your focus, only a mouse click decides, and after Deny the agent may not ask again for 5 minutes. “Take back ownership” in the session's menu (right-click) makes it yours again.",
+        ),
+        prep: HUB_SESSION,
+        done: None,
+        need: None,
+    },
+    Step {
         id: "mcp.register",
         since: "1.0.0",
         spot: Some(Spot::McpRegister),
@@ -1291,6 +1857,19 @@ const MCP: &[Step] = &[
         prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
         done: None,
         need: Some(Need::Claude),
+    },
+    Step {
+        id: "mcp.tools_profile",
+        since: "3.7.0",
+        spot: Some(Spot::McpToolsProfile),
+        title: tx("Werkzeug-Profil", "Tool profile"),
+        body: tx(
+            "Mit einem Profil sieht ein Agent nur einen Teil der Werkzeuge – „core“ etwa nur das Nötigste für Sitzungen. Das hält kleine Kontexte klein, ist aber keine Sicherheitsgrenze: Was ein Agent darf, bestimmen weiter Stufe und Zugriff je Projekt. Zum Wechseln entfernen und neu registrieren.",
+            "With a profile an agent sees only part of the tools – “core”, for example, only what it needs for sessions. That keeps small contexts small, but it is no security boundary: the level and the access per project still decide what an agent may do. To switch, remove and register again.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsSetup)],
+        done: None,
+        need: None,
     },
     Step {
         id: "mcp.session_env",
@@ -1331,6 +1910,19 @@ const MCP: &[Step] = &[
         done: None,
         need: None,
     },
+    Step {
+        id: "mcp.undo",
+        since: "3.12.0",
+        spot: Some(Spot::McpUndo),
+        title: tx("Agenten-Änderungen rückgängig machen", "Undo agent changes"),
+        body: tx(
+            "Neu: Hat ein Agent mit „Verwalten“ das Ticket-Schema geändert (Typen, Felder, Status, Workflows, Quick Actions …), steht die Änderung hier mit einem Knopf „Rückgängig“. Er stellt den Stand davor wieder her – als du, nicht als Agent. Das geht nur, solange das Element seither nicht erneut geändert wurde; sonst ist der Knopf grau und sagt warum. Neu Angelegtes hat kein Rückgängig (Agenten löschen nichts), das löschst du von Hand. Andere Bereiche haben keinen Knopf. Die Liste gilt bis zum Neustart.",
+            "New: when an agent with “Manage” changed the ticket schema (types, fields, statuses, workflows, quick actions …), the change appears here with an “Undo” button. It restores the state before – as you, not as the agent. This only works while the item has not been changed again since; otherwise the button is greyed out and says why. Newly created items have no undo (agents never delete), you delete them by hand. Other areas have no button. The list lasts until restart.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AgentsLog)],
+        done: None,
+        need: None,
+    },
 ];
 
 /// Kapitel „Profile, Kommandozeile & Datenordner“.
@@ -1345,6 +1937,48 @@ const DATA: &[Step] = &[
             "Profiles start a shell with its own program, arguments and variables, or as administrator. Projects and folders can have a default profile.",
         ),
         prep: &[Prep::Terminals, Prep::Palette(false), Prep::NoTools, Prep::Settings(Page::TerminalProfiles)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Eigener Startbefehl je Sitzung (#422, 3.4.1).
+        id: "data.startup",
+        since: "3.4.1",
+        spot: Some(Spot::NewSessionStartup),
+        title: tx("Startbefehl je Sitzung", "Start command per session"),
+        body: tx(
+            "Ein Terminal kann einen eigenen Startbefehl haben: Jede Zeile hier wird bei jedem Start der Sitzung in die Shell getippt und mit Enter abgeschickt – auch nach einem Neustart von Paneldeck und bei „Neu laden“, nach dem Startbefehl des Profils. Ändern lässt er sich später in den Einstellungen der Sitzung; für Claude-Sitzungen gibt es ihn nicht. Trag z. B. „echo Hallo“ ein und klick „Erstellen“, um weiterzumachen.",
+            "A terminal can have its own start command: each line here is typed into the shell and sent with Enter on every start of the session – also after Paneldeck restarts and on “Reload”, after the profile's start command. You can change it later in the session settings; Claude sessions don't have one. Enter e.g. “echo hello” and click “Create” to continue.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: Some(sessions_grew),
+        need: None,
+    },
+    Step {
+        // Terminal direkt als Administrator starten (#533, 3.11.0).
+        id: "data.admin",
+        since: "3.11.0",
+        spot: Some(Spot::NewSessionAdmin),
+        title: tx("Als Administrator starten", "Start as administrator"),
+        body: tx(
+            "Ein Terminal kann direkt als Administrator starten, ohne eigenes Profil: Hak „Als Administrator starten“ an. Es öffnet sich nach der UAC-Abfrage in einem eigenen Fenster und trägt in Reiter und Seitenleiste das Abzeichen „Admin“. Eine laufende Sitzung startest du über ihr Kontextmenü „Als Administrator neu starten“ neu. Agenten starten und steuern solche Terminals nie. Nur unter Windows.",
+            "A terminal can start as administrator directly, without its own profile: tick “Start as administrator”. It opens in its own window after the UAC prompt and carries the “Admin” badge in the tab and the sidebar. To restart a running session that way, use “Restart as administrator” in its context menu. Agents never start or control such terminals. Windows only.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::NewDialog],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Startbefehle je Terminal-Vorlage (#534, 3.11.0).
+        id: "data.tpl_startup",
+        since: "3.11.0",
+        spot: Some(Spot::TemplateStartup),
+        title: tx("Startbefehle in Vorlagen", "Start commands in templates"),
+        body: tx(
+            "Auch eine Terminal-Vorlage kann Startbefehle haben: Jede Zeile läuft beim Start einer Sitzung aus der Vorlage, nach dem Startbefehl des Profils. „Als Vorlage speichern“ übernimmt den Startbefehl der Sitzung. Für Claude-Einträge gibt es sie nicht, und Agenten starten eine Vorlage mit Startbefehlen nie. Keine Passwörter hier – dafür gibt es geheime Variablen im Reiter „Umgebung“.",
+            "A terminal template can have start commands too: each line runs when a session starts from the template, after the profile's start command. “Save as template” takes over the session's start command. Claude entries don't have them, and agents never start a template with start commands. No passwords here – use secret variables on the “Environment” tab.",
+        ),
+        prep: &[Prep::Terminals, Prep::NoSettings, Prep::Palette(false), Prep::NoTools, Prep::TutProject, Prep::TplEditor],
         done: None,
         need: None,
     },
@@ -1375,6 +2009,34 @@ const DATA: &[Step] = &[
         need: None,
     },
     Step {
+        // Komplett-Sicherung des Datenordners (#468, 3.5.2).
+        id: "data.full_backup",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullBackup),
+        title: tx("Komplett-Sicherung", "Full backup"),
+        body: tx(
+            "Einmal am Tag kopiert Paneldeck den ganzen Datenordner – Einstellungen, Sitzungen, Chats, Datenbank – nach Paneldeck-Backups außerhalb des Programmordners, den Installer und Deinstallation nie löschen. Hat sich nichts geändert, entsteht keine neue Kopie; 7 werden behalten. Abstand, Anzahl und Ordner stellst du hier ein.",
+            "Once a day Paneldeck copies the whole data folder – settings, sessions, chats, database – to Paneldeck-Backups outside the program folder, which installer and uninstaller never delete. If nothing changed, no new copy is made; 7 are kept. Interval, number and folder are set here.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataBackup)],
+        done: None,
+        need: None,
+    },
+    Step {
+        // Komplett-Sicherung wiederherstellen (#471, 3.5.2).
+        id: "data.full_restore",
+        since: "3.5.2",
+        spot: Some(Spot::DataFullRestore),
+        title: tx("Alles wiederherstellen", "Restore everything"),
+        body: tx(
+            "Hier stehen die Komplett-Sicherungen dieses Datenordners mit Datum, Art (täglich, vor Update), Version und Größe. „Wiederherstellen …“ sichert zuerst den aktuellen Stand, startet Paneldeck neu und setzt die Sicherung ein, bevor etwas geladen wird; „Ordner öffnen“ zeigt die Dateien, wenn du nur eine einzelne zurückholen willst. Vor jedem Update entsteht eine solche Sicherung, und startet Paneldeck mit einem leeren Datenordner, bietet es an, Daten von einem anderen Ort zu kopieren.",
+            "These are the full backups of this data folder with date, kind (daily, before update), version and size. “Restore …” backs up the current state first, restarts Paneldeck and puts the backup in place before anything is loaded; “Open folder” shows the files if you only want to take back a single one. Every update makes such a backup first, and if Paneldeck starts with an empty data folder, it offers to copy data found in another place.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::DataRestore)],
+        done: None,
+        need: None,
+    },
+    Step {
         id: "data.cleanup",
         since: "2.6.0",
         spot: Some(Spot::DataCleanup),
@@ -1395,6 +2057,19 @@ const DATA: &[Step] = &[
         body: tx(
             "Paneldeck fragt GitHub nur nach Updates, wenn du es willst oder die automatische Prüfung einschaltest. Installierte und portable Fassung aktualisieren sich selbst; Downloads werden gegen SHA256SUMS geprüft.",
             "Paneldeck only asks GitHub for updates when you want it to or switch on the automatic check. Installed and portable copies update themselves; downloads are checked against SHA256SUMS.",
+        ),
+        prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
+        done: None,
+        need: None,
+    },
+    Step {
+        id: "data.updates_pack",
+        since: "3.5.0",
+        spot: Some(Spot::AboutUpdates),
+        title: tx("Updates mit Sprachpaket", "Updates with the language pack"),
+        body: tx(
+            "Liegt neben Paneldeck ein Sprachpaket, lädt das Update es nur mit, wenn es sich geändert hat (SHA-256 aus SHA256SUMS), und ersetzt es nach dem Programm. Scheitert das, bleibt das bisherige Paket – das Programm-Update läuft trotzdem durch, und eine Meldung sagt warum.",
+            "If a language pack sits next to Paneldeck, the update downloads it too only when it changed (SHA-256 from SHA256SUMS) and replaces it after the program. If that fails, the current pack stays – the program update still goes through, and a message says why.",
         ),
         prep: &[Prep::Terminals, Prep::Settings(Page::AboutUpdates)],
         done: None,
@@ -1504,15 +2179,15 @@ pub(super) static TOURS: &[Tour] = &[
     Tour { id: "time", title: tx("Zeit", "Time"), summary: tx("Wecker, Timer und Vorlagen, Kalender, Benachrichtigungen", "Alarms, timers and presets, calendar, notifications"), steps: TIME },
     Tour { id: "todo", title: tx("Todo-Liste & Expertenmodus", "To-do list & expert mode"), summary: tx("Liste, Projekte, Tickets, Boards, Sprints, Abfragen", "List, projects, tickets, boards, sprints, queries"), steps: TODO },
     Tour { id: "claude", title: tx("Claude Code im Detail", "Claude Code in detail"), summary: tx("Claude-Modus, Status, Kosten und Budget, Verlauf, Prompts, Warteschlange", "Claude mode, status, costs and budget, history, prompts, queue"), steps: CLAUDE },
-    Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben", "Set up Ollama, connect models, levels and approvals"), steps: CHAT },
+    Tour { id: "chat", title: tx("Chats mit lokalen Modellen", "Chats with local models"), summary: tx("Ollama einrichten, Modelle verbinden, Stufen und Freigaben, Agentenmodus", "Set up Ollama, connect models, levels and approvals, agent mode"), steps: CHAT },
     Tour { id: "mcp", title: tx("Agenten-Schnittstelle (MCP)", "Agent interface (MCP)"), summary: tx("Stufen, in Claude Code eintragen, Systemprompt", "Levels, register with Claude Code, system prompt"), steps: MCP },
-    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, --profile, --data-dir, Sicherungen, Updates", "Profiles, --profile, --data-dir, backups, updates"), steps: DATA },
+    Tour { id: "data", title: tx("Profile, Kommandozeile & Datenordner", "Profiles, command line & data folder"), summary: tx("Profile, Startbefehl je Sitzung, --profile, --data-dir, Sicherungen, Updates", "Profiles, start command per session, --profile, --data-dir, backups, updates"), steps: DATA },
     Tour { id: "tools", title: tx("Weitere Werkzeuge", "More tools"), summary: tx("Dateibaum, Änderungen, Vorlagen, Prozesse, Themes", "File tree, changes, templates, processes, themes"), steps: TOOLS },
 ];
 
 /// Version, mit der das Tutorial erscheint (Schritte dürfen bis zu ihr reichen, auch solange `Cargo.toml` noch davor steht).
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const TUTORIAL_VERSION: &str = "3.3.0";
+pub(super) const TUTORIAL_VERSION: &str = "3.12.1";
 
 /// Kennung der Tour „Was ist neu“ (ihre Schritte stellt `whats_new_steps` zusammen).
 pub(super) const WHATS_NEW: &str = "whatsnew";

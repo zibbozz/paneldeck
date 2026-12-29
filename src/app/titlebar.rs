@@ -10,6 +10,8 @@ use egui::{Align2, CursorIcon, Id, PointerButton, ResizeDirection, Sense, Stroke
 pub(super) enum Mode {
     #[default]
     Terminals,
+    /// Reiter „Local AI“ (#482, 3.9.0): Chats, Modelle, Prompts, Wissen (ab 3.10.0 Bilder, Galerie) – an zweiter Stelle.
+    LocalAi,
     Tasks,
     /// Texteditor (#54): eigener Bereich mit Ordnerbaum, Reitern und Teilungen, unabhängig von den Terminals.
     Editor,
@@ -24,6 +26,8 @@ const EDGE: f32 = 6.0;
 impl App {
     /// Fensterleiste zeichnen; setzt `self.mode` bei Klick auf einen Reiter.
     pub(super) fn titlebar(&mut self, ctx: &egui::Context) {
+        // #480: unter Windows 10 die Titelleisten-Stile, die winit wieder setzt, jedes Frame entfernen (sonst Versatz).
+        crate::platform::chrome::frame_guard();
         let lang = self.settings.language;
         // Titelleiste und Reiter folgen der Seitenleiste (Deckkraft des Bereichs, #387).
         let theme = self.theme_for(crate::theme::background::Area::Sidebar);
@@ -55,17 +59,34 @@ impl App {
                 painter.rect_filled(Rect::from_center_size(icon_c, Vec2::splat(18.0)), 5.0, style::brand());
                 style::paint_icon(painter, SIcon::Terminal, icon_c, Color32::WHITE);
                 // Reiter
-                let tabs: [(Mode, SIcon, &str); 4] = [
-                    (Mode::Terminals, SIcon::Terminal, lang.t("Terminal Hub", "Terminal Hub")),
-                    (Mode::Tasks, SIcon::Checklist, lang.t("Todo-Liste", "Todo list")),
-                    (Mode::Editor, SIcon::Doc, lang.t("Editor", "Editor")),
-                    (Mode::Time, SIcon::Clock, lang.t("Zeit", "Time")),
+                // Local AI (#482): Chip-Symbol aus Lucide (`cpu`), an zweiter Stelle.
+                let tabs: [(Mode, Option<SIcon>, &str); 5] = [
+                    (Mode::Terminals, Some(SIcon::Terminal), lang.t("Terminal Hub", "Terminal Hub")),
+                    (Mode::LocalAi, None, lang.t("Local AI", "Local AI")),
+                    (Mode::Tasks, Some(SIcon::Checklist), lang.t("Todo-Liste", "Todo list")),
+                    (Mode::Editor, Some(SIcon::Doc), lang.t("Editor", "Editor")),
+                    (Mode::Time, Some(SIcon::Clock), lang.t("Zeit", "Time")),
                 ];
                 let ctrl_hint = crate::keys::shown(lang.t("Strg+Klick: in neuem Fenster öffnen", "Ctrl+click: open in a new window"));
+                // Punkt am Symbol (#482 Entscheidung 25): ein lokaler Chat wartet auf eine Freigabe (Warnfarbe).
+                let approvals = self.local_ai_waiting();
+                let image_done = self.image_job_unseen();
                 let mut x = rect.left() + 42.0;
                 for (mode, icon, tip) in tabs {
                     let r = Rect::from_min_size(Pos2::new(x, rect.top() + 4.0), Vec2::new(40.0, BAR_HEIGHT - 8.0));
+                    let tip = if mode == Mode::LocalAi && approvals > 0 {
+                        let wait = match lang {
+                            Lang::De => format!("{approvals} Chat(s) warten auf deine Freigabe"),
+                            Lang::En => format!("{approvals} chat(s) waiting for your approval"),
+                        };
+                        format!("{tip}\n{wait}")
+                    } else {
+                        tip.to_string()
+                    };
                     let resp = ui.interact(r, Id::new(("titlebar_tab", mode as u8)), Sense::click()).on_hover_text(format!("{tip}\n{ctrl_hint}"));
+                    if mode == Mode::LocalAi {
+                        super::tutorial::spot_rect(ui, Spot::TitlebarLocalAi, r);
+                    }
                     if mode == Mode::Tasks {
                         super::tutorial::spot_rect(ui, Spot::TitlebarTodo, r);
                     }
@@ -82,7 +103,17 @@ impl App {
                     } else if resp.hovered() {
                         painter.rect_filled(r, 6.0, Color32::from_white_alpha(14));
                     }
-                    style::paint_icon(painter, icon, r.center(), if active { style::accent() } else { fg });
+                    let col = if active { style::accent() } else { fg };
+                    match icon {
+                        Some(icon) => style::paint_icon(painter, icon, r.center(), col),
+                        None => super::local_ai::paint_chip(painter, r.center(), col),
+                    }
+                    if mode == Mode::LocalAi && !active && approvals > 0 {
+                        painter.circle_filled(Pos2::new(r.center().x + 8.0, r.center().y - 7.0), 3.5, style::ui().warning);
+                    } else if mode == Mode::LocalAi && !active && image_done {
+                        // Fertiges Bild, noch nicht angesehen (Entscheidung 25): Punkt in Akzentfarbe.
+                        painter.circle_filled(Pos2::new(r.center().x + 8.0, r.center().y - 7.0), 3.5, style::accent());
+                    }
                     if resp.clicked() {
                         // Strg+Klick: Reiter in einem neuen Fenster öffnen (#110), sonst nur umschalten.
                         if super::multiwin::opens_window(ui.input(|i| i.modifiers)) {
@@ -108,7 +139,13 @@ impl App {
                 let font = FontId::proportional(12.5);
                 let col = if focused { dim } else { dim.gamma_multiply(0.7) };
                 if let Some((text, cx)) = title_place(&title, tabs_end + 8.0, right - 8.0, rect.center().x, |s| painter.layout_no_wrap(s.to_string(), font.clone(), col).size().x) {
+                    let cut = text != title;
                     painter.text(Pos2::new(cx, rect.center().y), Align2::CENTER_CENTER, text, font, col);
+                    if cut {
+                        // Gekürzter Titel: voller Text beim Überfahren (#423)
+                        let area = Rect::from_min_max(Pos2::new(tabs_end + 8.0, rect.top()), Pos2::new(right - 8.0, rect.bottom()));
+                        let _ = ui.interact(area, Id::new("titlebar_title"), Sense::hover()).full_tip(true, &title, "");
+                    }
                 }
                 for (i, icon) in [SIcon::Minimize, if maximized { SIcon::Restore } else { SIcon::Maximize }, SIcon::Close].into_iter().enumerate() {
                     let r = Rect::from_min_size(Pos2::new(bx, rect.top()), Vec2::new(bw, BAR_HEIGHT));

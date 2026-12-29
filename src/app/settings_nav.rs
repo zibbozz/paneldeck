@@ -86,7 +86,8 @@ pages! {
     GeneralIntegration = "general.integration", General,
         if cfg!(windows) { "Windows-Integration" } else { "Desktop-Integration" },
         if cfg!(windows) { "Windows integration" } else { "Desktop integration" },
-        ["fenster", "window", "explorer", "autostart", "kontextmenü", "context menu"];
+        ["fenster", "window", "explorer", "autostart"];
+    GeneralContextMenu = "general.context_menu", General, "Kontextmenü", "Context menu", ["rechtsklick", "right-click", "explorer", "finder", "kontextmenü", "context menu"];
     AppearanceTheme = "appearance.theme", Appearance, "Theme", "Theme", ["darstellung", "appearance", "farben", "colors"];
     AppearanceFonts = "appearance.fonts", Appearance, "Schrift & Skalierung", "Fonts & scaling", ["darstellung", "appearance", "font", "zoom"];
     AppearanceTransparency = "appearance.transparency", Appearance, "Transparenz & Animation", "Transparency & animation", ["darstellung", "appearance"];
@@ -100,6 +101,8 @@ pages! {
     EditorSearchFormat = "editor.search_format", Editor, "Suche & Formatieren", "Search & formatting", ["editor"];
     EditorSyntax = "editor.syntax", Editor, "Sprachen & Syntax", "Languages & syntax", ["editor", "syntax"];
     EditorSmart = "editor.smart", Editor, "Smart-Modus", "Smart mode", ["editor", "lsp", "sprachserver", "language server"];
+    EditorAi = "editor.ai", Editor, "KI-Vervollständigung", "AI completion", ["editor", "ki", "ai", "llm", "fim", "copilot", "inline", "ollama"];
+    EditorPack = "editor.langpack", Editor, "Sprachpaket", "Language pack", ["editor", "lsp", "langpack", "linter", "formatter", "prettier"];
     EditorDiff = "editor.diff", Editor, "Vergleich", "Comparison", ["editor", "diff", "compare"];
     EditorOnSave = "editor.on_save", Editor, "Aktionen beim Speichern", "Actions on save", ["editor", "save actions", "speichern"];
     Shortcuts = "shortcuts", Shortcuts, "Tastenkürzel", "Shortcuts", ["keys", "tasten", "hotkey", "keyboard"];
@@ -109,9 +112,15 @@ pages! {
     ClaudeAdvanced = "claude.advanced", Claude, "Erweitert", "Advanced", ["standards", "defaults"];
     ClaudeCosts = "claude.costs", Claude, "Kosten & Budget", "Costs & budget", ["preise", "prices", "usd"];
     ClaudeHooks = "claude.hooks", Claude, "Hooks", "Hooks", ["settings.json"];
-    ModelsServers = "models.servers", Models, "Server & Modelle", "Servers & models", ["ollama", "llm", "chat"];
+    ModelsServers = "models.servers", Models, "Server & Modelle", "Servers & models", ["ollama", "llm", "chat", "local ai", "lokale ki", "llama.cpp", "gpu", "vram"];
     ModelsTools = "models.tools", Models, "Werkzeuge der Chats", "Tools in chats", ["chat", "agent"];
     ModelsCompact = "models.compact", Models, "Kompaktieren", "Compacting", ["chat", "compact"];
+    ModelsPrompts = "models.prompts", Models, "Systemprompts", "System prompts", ["chat", "prompt", "systemprompt", "persona", "local ai", "lokale ki", "bibliothek", "library"];
+    ModelsAgent = "models.agent", Models, "Agentenmodus", "Agent mode", ["chat", "agent", "subagent", "agents.md"];
+    ModelsMemory = "models.memory", Models, "Gedächtnis", "Memory", ["chat", "agent", "memory", "gedächtnis", "notizen", "notes", "save_memory", "claude.md"];
+    ModelsHooks = "models.hooks", Models, "Hooks der Chats", "Hooks in chats", ["chat", "agent", "hooks", "pretooluse", "posttooluse", "formatieren", "format"];
+    ModelsKnowledge = "models.knowledge", Models, "Wissensdatenbank", "Knowledge base", ["rag", "bücher", "books", "pdf", "epub", "embedding", "einbettung", "local ai", "lokale ki", "wissen", "knowledge"];
+    ModelsImages = "models.images", Models, "Bilderzeugung", "Image generation", ["bilder", "images", "stable diffusion", "sd.cpp", "sd-server", "flux", "sdxl", "galerie", "gallery", "local ai", "lokale ki"];
     AgentsAccess = "agents.access", Agents, "Zugriff", "Access", ["mcp", "stufe", "level"];
     AgentsEditor = "agents.editor", Agents, "Editor", "Editor", ["mcp", "editor"];
     AgentsSetup = "agents.setup", Agents, "Einrichten & Systemprompt", "Setup & system prompt", ["mcp", "claude code", "register"];
@@ -650,11 +659,11 @@ mod tests {
         assert!(nav.key(NavKey::Right, None));
         assert_eq!(nav.page, Page::GeneralStart);
         // ↓ über einen zugeklappten Bereich: Markierung auf dem Bereich, Seite bleibt
-        for _ in 0..4 {
+        for _ in 0..5 {
             nav.key(NavKey::Down, None);
         }
         assert_eq!(nav.cursor, Node::Group(Group::Appearance));
-        assert_eq!(nav.page, Page::GeneralIntegration);
+        assert_eq!(nav.page, Page::GeneralContextMenu);
         // Tastenkürzel ist ein Blatt ohne Bereich
         assert!(nav.visible(None).contains(&Node::Page(Page::Shortcuts)));
         assert!(!nav.visible(None).contains(&Node::Group(Group::Shortcuts)));

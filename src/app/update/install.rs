@@ -366,6 +366,12 @@ pub fn swap_exe(exe: &Path, new_bytes: &[u8]) -> Result<(), String> {
 /// Neben `paneldeck.exe` mitgelieferte Programmdateien (ConPTY, #183): das portable Update ersetzt sie gemeinsam mit
 /// (`swap_files`), alte Fassungen bleiben als `<name>.old` liegen, bis die neue Version gestartet ist.
 pub const COMPANIONS: [&str; 2] = [crate::platform::conpty::DLL, crate::platform::conpty::HOST_EXE];
+/// Eigener Sprachserver neben `paneldeck.exe` (Grundpaket seit 3.5.0): das portable Update ersetzt ihn getrennt von der ConPTY,
+/// wenn das ZIP ihn enthält; `<name>.old` räumt der neue Start weg wie bei den übrigen Dateien.
+pub const LS_COMPANION: &str = crate::lsp::langpack::LS_EXE;
+/// PDF-Engine neben `paneldeck.exe` (#523, ab 3.11.0): das portable Update ersetzt sie getrennt, wenn das ZIP sie enthält.
+/// Geladen wird sie nur, wenn ihr SHA-256 zum Pin der laufenden .exe passt (`pdf::engine`).
+pub const PDFIUM_COMPANION: &str = "pdfium.dll";
 
 /// Kommandozeilen-Teil `/D=<ordner>` für NSIS: muss der letzte Parameter sein und darf nicht in Anführungszeichen stehen
 /// (auch nicht bei Leerzeichen). Zeichen, die NSIS bzw. die Kommandozeile verwirren, werden abgelehnt.
@@ -401,17 +407,65 @@ pub enum SetupError {
     Wait(String),
 }
 
+/// Kommandozeilen-Teil `/BACKUPDONE="<ordner>"` (#472): Paneldeck hat die Daten vor dem Update schon komplett gesichert, der
+/// Installer kopiert dann nicht noch einmal – aber nur, wenn es diese Sicherung wirklich gibt und sie zu seinem Datenordner
+/// gehört (prüft `installer/backup-data.nsh`). Roh übergeben: NSIS `GetOptions` liest den Wert in Anführungszeichen.
+pub fn nsis_backup_done_arg(backup: &Path) -> Result<String, String> {
+    let b = backup.to_string_lossy();
+    let b = b.strip_prefix(r"\\?\").unwrap_or(&b);
+    if b.is_empty() || b.contains(['"', '\n', '\r']) {
+        return Err(format!("{b}: {}", crate::state::t("Ordnername wird nicht unterstützt", "unsupported folder name")));
+    }
+    Ok(format!("/BACKUPDONE=\"{}\"", b.trim_end_matches('\\')))
+}
+
+/// Argumente des stillen Setups: `/S`, bei nachinstallierten Komponenten `/WITH=llamacpp,langpack` (nur diese Kennungen, je
+/// einmal); dazu die roh zu übergebenden Teile (zweiter Wert): `/BACKUPDONE="<ordner>"`, wenn Paneldeck schon gesichert hat
+/// (#472), und `/D=<ordner>` – der muss als Letztes stehen. Ohne `with` und Sicherung genau wie bisher.
+pub fn setup_args(dir: &Path, with: &[&str], backup_done: Option<&Path>) -> Result<(Vec<String>, Vec<String>), String> {
+    let known = [super::release::WITH_LLAMACPP, super::release::WITH_LANGPACK, super::release::WITH_SDCPP];
+    let mut args = vec!["/S".to_string()];
+    if !with.is_empty() {
+        if with.iter().any(|w| !known.contains(w)) || with.iter().enumerate().any(|(i, w)| with[..i].contains(w)) {
+            return Err(format!("/WITH={}: {}", with.join(","), crate::state::t("unbekannte Komponente", "unknown component")));
+        }
+        args.push(format!("/WITH={}", with.join(",")));
+    }
+    let mut raw = Vec::new();
+    if let Some(b) = backup_done {
+        raw.push(nsis_backup_done_arg(b)?);
+    }
+    raw.push(nsis_dir_arg(dir)?);
+    Ok((args, raw))
+}
+
 /// Setup still (`/S`) in den Ordner `dir` ausführen und auf das Ende warten. Der Installer kommt mit einer laufenden Instanz
-/// zurecht (benennt die gesperrte .exe um) und behält die bisherige Auswahl (Desktop-Verknüpfung, Kontextmenü) bei. Der Aufrufer
-/// hält die Datei dabei mit `read_locked` gesperrt.
-pub fn run_setup(setup: &Path, dir: &Path, timeout: std::time::Duration) -> Result<(), SetupError> {
+/// zurecht (benennt die gesperrte .exe um) und behält die bisherige Auswahl (Desktop-Verknüpfung, Kontextmenü, installierte
+/// Komponenten) bei; `with` wählt fehlende Komponenten zusätzlich ([`setup_args`]). Der Aufrufer hält die Datei dabei gesperrt.
+/// `keep` lebt, bis das Setup wirklich endet (G13: Startsperre für llama.cpp): läuft es nach `timeout` noch, wartet ein
+/// Hilfsfaden weiter auf sein Ende und gibt `keep` erst dann frei.
+pub fn run_setup(setup: &Path, dir: &Path, timeout: std::time::Duration, with: &[&str], backup_done: Option<&Path>, keep: Box<dyn std::any::Any + Send>) -> Result<(), SetupError> {
     let mut cmd = std::process::Command::new(setup);
-    cmd.arg("/S");
-    let d = nsis_dir_arg(dir).map_err(SetupError::Start)?;
-    crate::platform::process::raw_arg(&mut cmd, d);
+    let (args, raw) = setup_args(dir, with, backup_done).map_err(SetupError::Start)?;
+    cmd.args(&args);
+    for r in raw {
+        crate::platform::process::raw_arg(&mut cmd, r);
+    }
     let mut child = cmd.spawn().map_err(|e| SetupError::Start(format!("{}: {e}", setup.display())))?;
-    // Auch nach der Wartezeit nicht beenden: `child` wird ohne kill() freigegeben, das Setup läuft weiter.
-    wait_setup(&mut child, timeout)
+    // Auch nach der Wartezeit nicht beenden: das Setup läuft weiter.
+    let res = wait_setup(&mut child, timeout);
+    if res == Err(SetupError::StillRunning) {
+        keep_until_exit(child, keep);
+    }
+    res
+}
+
+/// `keep` freigeben, sobald `child` endet (im Hintergrund; das Ende wird nur abgewartet, nie erzwungen).
+pub fn keep_until_exit(mut child: std::process::Child, keep: Box<dyn std::any::Any + Send>) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        drop(keep);
+    });
 }
 
 /// Auf das Setup warten. Nach `timeout` wird es nicht abgebrochen (ein halb fertiges Setup wäre schlimmer als ein langsames),
@@ -445,7 +499,7 @@ pub fn remove_old_exe(exe: &Path) {
     // OpenConsole.exe einer alten Sitzung), bleibt bis zum nächsten Start liegen.
     let Some(dir) = exe.parent() else { return };
     let exe_name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let names: Vec<String> = std::iter::once(exe_name).chain(COMPANIONS.iter().map(|s| s.to_string())).collect();
+    let names: Vec<String> = std::iter::once(exe_name).chain(COMPANIONS.iter().chain([&LS_COMPANION, &PDFIUM_COMPANION]).map(|s| s.to_string())).collect();
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for f in rd.flatten() {
         let file = f.file_name().to_string_lossy().into_owned();
@@ -598,6 +652,45 @@ mod tests {
         assert!(nsis_dir_arg(Path::new("")).is_err());
     }
 
+    /// Schalter für das stille Setup: ohne Auswahl genau wie bisher, sonst `/WITH=` vor `/D=` (das als Letztes kommt).
+    #[test]
+    fn setup_switches_for_extra_components() {
+        let d = Path::new(r"C:\P\Paneldeck");
+        assert_eq!(setup_args(d, &[], None).unwrap(), (vec!["/S".to_string()], vec![r"/D=C:\P\Paneldeck".to_string()]));
+        assert_eq!(setup_args(d, &["llamacpp"], None).unwrap().0, vec!["/S", "/WITH=llamacpp"]);
+        assert_eq!(setup_args(d, &["langpack"], None).unwrap().0, vec!["/S", "/WITH=langpack"]);
+        assert_eq!(setup_args(d, &["llamacpp", "langpack"], None).unwrap(), (vec!["/S".to_string(), "/WITH=llamacpp,langpack".to_string()], vec![r"/D=C:\P\Paneldeck".to_string()]));
+        assert!(setup_args(d, &["evil"], None).is_err(), "nur bekannte Kennungen");
+        assert!(setup_args(d, &["llamacpp /D=C:\\x"], None).is_err());
+        assert!(setup_args(d, &["llamacpp", "llamacpp"], None).is_err(), "nicht doppelt");
+        assert!(setup_args(Path::new("C:\\a\"b"), &["llamacpp"], None).is_err());
+        // die Kennungen, die der Installer kennt (installer/paneldeck.nsi prüft genau diese Wörter)
+        let nsi = include_str!("../../../installer/paneldeck.nsi");
+        for w in [super::super::release::WITH_LLAMACPP, super::super::release::WITH_LANGPACK, super::super::release::WITH_SDCPP] {
+            assert!(nsi.contains(&format!("\",{w},\"")), "{w} fehlt im Installer");
+        }
+        assert!(nsi.contains("\"/WITH=\""));
+    }
+
+    /// #472: Paneldeck hat schon komplett gesichert → `/BACKUPDONE="<ordner>"` roh vor `/D=` (das als Letztes kommt).
+    #[test]
+    fn setup_switch_for_backup_done() {
+        let d = Path::new(r"C:\P\Paneldeck");
+        let b = Path::new(r"C:\Users\A B\AppData\Local\Paneldeck-Backups\paneldeck-data-1a2b3c4d\2026-12-03_101010-pre-3.5.3");
+        let (args, raw) = setup_args(d, &["llamacpp"], Some(b)).unwrap();
+        assert_eq!(args, vec!["/S", "/WITH=llamacpp"]);
+        assert_eq!(raw, vec![format!("/BACKUPDONE=\"{}\"", b.display()), r"/D=C:\P\Paneldeck".to_string()]);
+        assert_eq!(nsis_backup_done_arg(Path::new(r"\\?\C:\X\")).unwrap(), r#"/BACKUPDONE="C:\X""#);
+        assert!(setup_args(d, &[], Some(Path::new("C:\\a\"b"))).is_err(), "Anführungszeichen brächen die Kommandozeile");
+        assert!(nsis_backup_done_arg(Path::new("")).is_err());
+        // Der Installer kennt den Schalter und prüft die Sicherung selbst (Beschreibung + Quelle).
+        let nsh = include_str!("../../../installer/backup-data.nsh");
+        assert!(nsh.contains("\"/BACKUPDONE=\""));
+        assert!(nsh.contains("paneldeck-backup.json") && nsh.contains("source.txt"));
+        assert_eq!(crate::full_backup::META_FILE, "paneldeck-backup.json");
+        assert_eq!(crate::full_backup::SOURCE_FILE, "source.txt");
+    }
+
     #[cfg(windows)]
     #[test]
     fn locked_setup_can_run_but_not_change() {
@@ -611,7 +704,7 @@ mod tests {
         assert!(std::fs::rename(&exe, d.join("x.exe")).is_err());
         assert!(std::fs::remove_file(&exe).is_err());
         // … aber starten lässt sie sich (whoami lehnt /S ab: Fehlercode statt Startfehler)
-        let r = run_setup(&exe, &d, std::time::Duration::from_secs(20));
+        let r = run_setup(&exe, &d, std::time::Duration::from_secs(20), &[], None, Box::new(()));
         assert!(matches!(r, Err(SetupError::Exit(_))), "{r:?}");
         drop(lock);
         std::fs::remove_file(&exe).unwrap();
@@ -632,8 +725,38 @@ mod tests {
         let mut child = cmd.stdout(std::process::Stdio::null()).spawn().unwrap();
         assert_eq!(wait_setup(&mut child, std::time::Duration::from_millis(300)), Err(SetupError::StillRunning));
         assert!(child.try_wait().unwrap().is_none(), "läuft weiter");
-        let _ = child.kill();
-        let _ = child.wait();
+        // G13: was bis zum Ende des Setups gelten soll (Startsperre), lebt weiter, bis der Prozess wirklich endet
+        struct Flag(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pid = child.id();
+        keep_until_exit(child, Box::new(Flag(released.clone())));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!released.load(std::sync::atomic::Ordering::SeqCst), "Setup läuft: Sperre bleibt");
+        kill_pid(pid);
+        let t0 = std::time::Instant::now();
+        while !released.load(std::sync::atomic::Ordering::SeqCst) && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(released.load(std::sync::atomic::Ordering::SeqCst), "Setup beendet: Sperre frei");
+    }
+
+    /// Prozess über seine Kennung beenden (der Handle steckt schon im Hilfsfaden).
+    fn kill_pid(pid: u32) {
+        let mut c = if cfg!(windows) {
+            let mut c = std::process::Command::new("taskkill");
+            c.args(["/F", "/T", "/PID", &pid.to_string()]);
+            c
+        } else {
+            let mut c = std::process::Command::new("kill");
+            c.args(["-9", &pid.to_string()]);
+            c
+        };
+        let _ = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     }
 
     #[test]
@@ -867,7 +990,7 @@ mod macapp_tests {
         use std::os::unix::fs::PermissionsExt;
         let Some(zip) = std::env::var_os("PANELDECK_TEST_MACOS_ZIP") else { return };
         let data = std::fs::read(zip).unwrap();
-        let entries = super::super::zip::extract_tree(&data, super::super::release::MAC_APP_PREFIX, 256 << 20).unwrap();
+        let entries = super::super::zip::extract_tree(&data, super::super::release::MAC_APP_PREFIX, super::super::MAX_MAC_APP).unwrap();
         let d = std::env::temp_dir().join(format!("pd-macapp-real-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let exe = d.join("Paneldeck.app").join("Contents").join("MacOS").join("paneldeck");

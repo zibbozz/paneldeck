@@ -19,9 +19,9 @@ fn gate_err(ctx: &Ctx, e: (String, String)) -> ToolError {
 }
 
 impl Ctx<'_> {
-    /// Stufe des Agenten im Ticket-Projekt (ohne Sicht: Steuern).
+    /// Stufe des Agenten im Ticket-Projekt (ohne Sicht – Tests, interne Aufrufe –: uneingeschränkt, also Verwalten).
     pub(super) fn level_in(&self, project: i64) -> McpLevel {
-        self.view.map(|v| v.ticket_level(project)).unwrap_or(McpLevel::Control)
+        self.view.map(|v| v.ticket_level(project)).unwrap_or(McpLevel::Manage)
     }
 
     pub(super) fn project_visible(&self, project: i64) -> bool {
@@ -197,7 +197,7 @@ pub(super) fn create_project_tool(ctx: &Ctx, v: &Value) -> R {
     )
 }
 
-fn deletes_allowed(ctx: &Ctx) -> Result<(), ToolError> {
+pub(super) fn deletes_allowed(ctx: &Ctx) -> Result<(), ToolError> {
     match ctx.view {
         Some(v) if !v.may_delete => Err(switch_off(ctx, "Agenten dürfen nichts löschen", "Agents may not delete anything")),
         _ => Ok(()),

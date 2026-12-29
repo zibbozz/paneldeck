@@ -677,10 +677,11 @@ fn editor_buffers_and_editor_context_entry() {
     assert!(scan(&ctx(&d0)).found(Item::Sessions).unwrap().files.iter().any(|f| f.path.ends_with(EDITOR_STATE)));
     let _ = std::fs::remove_dir_all(&d0);
     let d = tmp("edctx");
-    let vals = vec![(crate::integration::EDIT_CONTEXT_KEY.to_string(), None, "Open in Paneldeck editor".to_string())];
-    let only_editor = integ::State { edit_context: Some(vals.clone()), ..Default::default() };
-    assert_eq!(only_editor.context_entries(), [r"*\shell\PaneldeckEdit"]);
-    let both = integ::State { context: Some(vals.clone()), edit_context: Some(vals), ..Default::default() };
+    let vals = vec![(r"Software\Classes\*\shell\Paneldeck".to_string(), Some("MUIVerb".to_string()), "Paneldeck".to_string())];
+    let keys = vec![r"*\shell\Paneldeck".to_string(), r"Directory\shell\Paneldeck".to_string()];
+    let only_keys = integ::State { context_keys: keys.clone(), ..Default::default() };
+    assert!(only_keys.context_entries().is_empty(), "nur mit Werten (zeigt auf diese .exe)");
+    let both = integ::State { context: Some(vals), context_keys: keys, ..Default::default() };
     assert_eq!(both.context_entries().len(), 2);
     let c = Ctx { integ_override: Some(both), ..ctx(&d) };
     let s = scan(&c);

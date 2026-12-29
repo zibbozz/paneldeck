@@ -223,7 +223,7 @@ pub(super) fn system_prompt_section(ui: &mut egui::Ui, env: &mut PromptEnv) -> b
     ui.label(RichText::new(lang.t("Platzhalter", "Placeholders")).small().strong());
     for (ph, de, en) in [
         ("{{tools}}", "Werkzeugliste – nur, was der Agent bei der aktuellen Stufe und im aktuellen Modus nutzen kann (bei „Aus“: alle, gekennzeichnet)", "Tool list – only what the agent can use at the current level and mode (at Off: all, marked)"),
-        ("{{level}}", "Berechtigungsstufe (Aus / Nur lesen / Steuern)", "Permission level (Off / Read only / Control)"),
+        ("{{level}}", "Berechtigungsstufe (Aus / Nur lesen / Steuern / Verwalten)", "Permission level (Off / Read only / Control / Manage)"),
         ("{{mode}}", "Modus der Todo-Liste (einfach / Experte)", "To-do mode (simple / expert)"),
         ("{{version}}", "Paneldeck-Version", "Paneldeck version"),
         ("{{{{", "ein wörtliches {{", "a literal {{"),

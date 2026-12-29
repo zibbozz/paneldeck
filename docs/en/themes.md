@@ -166,7 +166,7 @@ The names are part of the public interface (they are only ever added, never rena
 | `text` | Text | Normal text | `mix(fg, white, 18%)` (dark) / `mix(fg, black, 15%)` (light) |
 | `text_dim` | Text | Dimmed text (hints) | `@text/60` |
 | `text_strong` | Text | Strong text (hover, pressed) | `#ffffff` (dark) / `#000000` (light) |
-| `link` | Text | Links | `@accent` |
+| `link` | Text | Links | `@accent` (dark) / `mix(accent, black, 30%)` (light, since 3.9.0) |
 | `widget_bg` | Surfaces and borders | Buttons and controls | `mix(sidebar_bg, white, 10%)` (dark) / `mix(sidebar_bg, black, 8%)` (light) |
 | `hover_bg` | Surfaces and borders | Background on hover | `mix(sidebar_bg, white, 7%)` (dark) / `mix(sidebar_bg, black, 6%)` (light) |
 | `border` | Surfaces and borders | Borders and separators | `mix(bg, white, 12%)` (dark) / `mix(bg, black, 14%)` (light) |
@@ -191,7 +191,7 @@ The names are part of the public interface (they are only ever added, never rena
 | `danger_button` | Tickets and chips | Button for destructive actions | `#c24141` |
 | `chat_user_bg` | Chat | Own message | `@accent/28` |
 | `chat_approval_bg` | Chat | Approval request | `@warning/18` |
-| `chat_send` | Chat | Send button | `@accent/70` |
+| `chat_send` | Chat | Send button and primary buttons in Local AI | `@accent/70` (dark) / `mix(accent, black, 30%)` (light, since 3.9.0) |
 | `diff_add` | Diff and syntax | Diff: added | `#98c379` |
 | `diff_remove` | Diff and syntax | Diff: removed | `@error` |
 | `diff_change` | Diff and syntax | Diff: modified | `@warning` |

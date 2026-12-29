@@ -62,12 +62,14 @@ pub struct CloneOptions {
     pub include_children: bool,
     /// Wird an den Titel des Klons gehängt (z. B. „ (copy)“); leer = gleicher Titel.
     pub title_suffix: String,
+    /// Private Kinder und Kinder im Papierkorb auslassen (#554, Agenten sehen sie nicht).
+    pub skip_hidden_children: bool,
 }
 
 impl CloneOptions {
     /// Alle Felder, ohne Kinder, mit dem üblichen Titelzusatz der Sprache.
     pub fn new(lang: Lang) -> Self {
-        CloneOptions { fields: Vec::new(), include_children: false, title_suffix: lang.t(" (Kopie)", " (copy)").to_string() }
+        CloneOptions { fields: Vec::new(), include_children: false, title_suffix: lang.t(" (Kopie)", " (copy)").to_string(), skip_hidden_children: false }
     }
 }
 
@@ -85,7 +87,8 @@ pub fn clone_ticket(conn: &Connection, source_id: i64, opts: &CloneOptions, sour
         let current = load_values(conn, src.id)?;
         let mut values: Vec<(i64, Value)> = Vec::new();
         for f in &fields {
-            let wanted = opts.fields.iter().rev().find(|(i, _)| *i == f.id).map(|(_, on)| *on).unwrap_or(true);
+            // die externe Kennung ist je Ticket eindeutig (#554): nie mitkopieren
+            let wanted = !f.is_external_id() && opts.fields.iter().rev().find(|(i, _)| *i == f.id).map(|(_, on)| *on).unwrap_or(true);
             if wanted {
                 if let Some(v) = current.get(&f.id) {
                     values.push((f.id, v.clone()));
@@ -98,22 +101,53 @@ pub fn clone_ticket(conn: &Connection, source_id: i64, opts: &CloneOptions, sour
         let mut ops = vec![op];
         if opts.include_children {
             let mut seen: HashSet<i64> = HashSet::from([src.id]);
-            clone_children(conn, src.id, root.id, source, &mut seen, &mut ops)?;
+            clone_children(conn, src.id, root.id, source, &mut seen, &mut ops, opts.skip_hidden_children)?;
         }
         Ok((get_ticket(conn, root.id)?, TicketOp::combine(ops).expect("mindestens das Klon selbst")))
     })
 }
 
-fn clone_children(conn: &Connection, from: i64, to: i64, source: &Source, seen: &mut HashSet<i64>, ops: &mut Vec<TicketOp>) -> TRes<()> {
+/// Klonen mit Verknüpfungen und Kommentaren (#554, Fenster und Agenten): kopiert die vom Original ausgehenden Verknüpfungen
+/// (Ticket, URL, Branch – keine Terminal-Verknüpfungen; `keep` entscheidet je Ziel) und die Kommentare (ohne Papierkorb, mit
+/// Herkunft und Daten des Originals) auf das Klon `to`. Liefert die Operationen (Verlauf mit `source`).
+pub fn copy_links_and_comments(conn: &Connection, from: i64, to: i64, links: bool, comments: bool, keep: &dyn Fn(&super::links::Target) -> bool, source: &Source) -> TRes<Vec<TicketOp>> {
+    use super::links::{add_link, link_records_of, Target};
+    let mut ops = Vec::new();
+    if links {
+        for rec in link_records_of(conn, from)?.into_iter().filter(|r| r.from_ticket_id == from) {
+            if matches!(rec.target, Target::Terminal(_)) || !keep(&rec.target) {
+                continue;
+            }
+            match add_link(conn, to, rec.link_type_id, rec.target.clone(), source) {
+                Ok((_, op)) => ops.push(op),
+                // dieselbe Verknüpfung gibt es schon (z. B. symmetrisch zurück) oder Ziel = das Klon: auslassen
+                Err(TicketError::LinkDuplicate | TicketError::LinkSelf) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    if comments {
+        let batch = history::next_batch(conn)?;
+        for c in super::comments::comments_of(conn, from)? {
+            let copy = super::comments::Comment { id: 0, ticket_id: to, ..c };
+            let id = super::comments::raw_insert(conn, &copy, source, batch)?;
+            ops.push(TicketOp::Comment { comment: super::comments::get_comment(conn, id)?, present: true, source: source.clone() });
+        }
+    }
+    Ok(ops)
+}
+
+fn clone_children(conn: &Connection, from: i64, to: i64, source: &Source, seen: &mut HashSet<i64>, ops: &mut Vec<TicketOp>, skip_hidden: bool) -> TRes<()> {
     for child in super::tickets::children_of(conn, from)? {
-        if !seen.insert(child.id) {
+        if !seen.insert(child.id) || (skip_hidden && (child.private || child.trashed)) {
             continue;
         }
-        let vals: Vec<(i64, Value)> = load_values(conn, child.id)?.into_iter().collect();
+        let external: Vec<i64> = list_fields(conn, child.type_id)?.iter().filter(|f| f.is_external_id()).map(|f| f.id).collect();
+        let vals: Vec<(i64, Value)> = load_values(conn, child.id)?.into_iter().filter(|(fid, _)| !external.contains(fid)).collect();
         let n = NewTicket { project_id: child.project_id, type_id: child.type_id, title: child.title.clone(), parent_id: Some(to), values: vals };
         let (new_child, op) = create_ticket_noted(conn, &n, source, Some(format!("clone:{}", child.key())))?;
         ops.push(op);
-        clone_children(conn, child.id, new_child.id, source, seen, ops)?;
+        clone_children(conn, child.id, new_child.id, source, seen, ops, skip_hidden)?;
     }
     Ok(())
 }
@@ -371,6 +405,37 @@ pub fn change_type(conn: &Connection, ticket_id: i64, to_type: i64, mapping: &[F
         }
         let plan = plan_change(conn, ticket_id, to_type, mapping)?;
         let ctx = RefCtx { project_id: plan.to.project_id, ticket_id: Some(t.id) };
+        let mut sets: Vec<(i64, Option<Value>)> = Vec::new();
+        for (fid, v) in set_values {
+            let f = plan.new_fields.iter().find(|f| f.id == *fid).ok_or(TicketError::FieldNotInType { field_id: *fid })?;
+            sets.push((*fid, normalize_value(conn, &ctx, f, v)?));
+        }
+        execute(conn, plan, sets, true, true, source)
+    })
+}
+
+/// Typwechsel im selben Projekt mit festem Zielstatus (#554, `update_ticket` der Agenten): Zuordnung wie vorgeschlagen,
+/// `status` statt der eigenen Status-Zuordnung (muss zum Workflow des Zieltyps passen; `None` = Startstatus), `set_values`
+/// werden geprüft. Verlorene Werte oder gelöste Hierarchie prüft der Aufrufer vorher über die Vorschau.
+pub fn change_type_to_status(conn: &Connection, ticket_id: i64, to_type: i64, set_values: &[(i64, Value)], status: Option<i64>, source: &Source) -> TRes<ChangeTypeReport> {
+    atomic(conn, || {
+        let t = get_ticket(conn, ticket_id)?;
+        let to = get_type(conn, to_type)?;
+        if to.project_id != t.project_id {
+            return Err(TicketError::TypeNotInProject);
+        }
+        let mapping = suggest_field_map(conn, t.type_id, to_type)?;
+        let mut plan = plan_change(conn, ticket_id, to_type, &mapping)?;
+        plan.status = if to.workflow {
+            match status {
+                Some(s) if workflow_statuses(conn, to.id)?.contains(&s) => Some(s),
+                Some(_) => return Err(TicketError::StatusNotInWorkflow),
+                None => default_status(conn, to.id)?,
+            }
+        } else {
+            None
+        };
+        let ctx = RefCtx { project_id: t.project_id, ticket_id: Some(t.id) };
         let mut sets: Vec<(i64, Option<Value>)> = Vec::new();
         for (fid, v) in set_values {
             let f = plan.new_fields.iter().find(|f| f.id == *fid).ok_or(TicketError::FieldNotInType { field_id: *fid })?;

@@ -307,7 +307,13 @@ function Send-Raw([string]$line) {
   $b = (New-Object Text.UTF8Encoding $false).GetBytes($line + "`n")
   $script:bridge.StandardInput.BaseStream.Write($b, 0, $b.Length); $script:bridge.StandardInput.BaseStream.Flush()
 }
-function Read-Line($ms = 20000) { $t = $script:bridge.StandardOutput.ReadLineAsync(); if ($t.Wait($ms)) { $t.Result | ConvertFrom-Json } else { $null } }
+# Ein nach Zeitablauf noch offenes Lesen wird beim naechsten Aufruf weiterverwendet (ein zweites ReadLineAsync auf
+# demselben Strom wirft) – noetig fuer Pruefungen, die auf "keine Antwort" warten (#460).
+function Read-Line($ms = 20000) {
+  if (-not $script:pendingRead -or -not [object]::ReferenceEquals($script:pendingFor, $script:bridge)) { $script:pendingRead = $script:bridge.StandardOutput.ReadLineAsync(); $script:pendingFor = $script:bridge }
+  $t = $script:pendingRead
+  if ($t.Wait($ms)) { $script:pendingRead = $null; $t.Result | ConvertFrom-Json } else { $null }
+}
 function Rpc($method, $params = $null, $ms = 20000) {
   $script:rpc++; $m = @{ jsonrpc = '2.0'; id = $script:rpc; method = $method }; if ($null -ne $params) { $m.params = $params }
   Send-Raw ($m | ConvertTo-Json -Depth 20 -Compress); Read-Line $ms
@@ -342,12 +348,28 @@ try {
   Set-Level 'Off'
   $i = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
   Check 'initialize: Version und Name' ($i.result.protocolVersion -eq '2025-06-18' -and $i.result.serverInfo.name -eq 'paneldeck')
+  # #453: kurze Anweisungen (Claude Code kuerzt alles ueber 2 KB), die harten Regeln stehen vor den ersten Schritten
+  $ins = [string]$i.result.instructions
+  Check 'initialize: Anweisungen unter 2 KB, harte Regeln vor den ersten Schritten (#453)' ($ins.Length -gt 200 -and $ins.Length -le 2048 -and $ins.IndexOf('Hard rules') -ge 0 -and $ins.IndexOf('Hard rules') -lt $ins.IndexOf('First steps') -and $ins -match 'own session') "Laenge $($ins.Length)"
   Send-Raw '{"jsonrpc":"2.0","method":"notifications/initialized"}'
   Check 'ping' ((Rpc 'ping').result -ne $null)
   Check 'unbekannte Methode -> -32601' ((Rpc 'gibt/es/nicht').error.code -eq -32601)
   Send-Raw '{kaputt'; Check 'Parse-Fehler -> -32700' ((Read-Line).error.code -eq -32700)
   $l = Rpc 'tools/list'; Check 'tools/list (Aus): volle Liste' ($l.result.tools.Count -ge 14)
-  Check 'Stufe Aus: Aufruf verweigert' ((Code (Tool 'list_sessions')) -eq 'mcp_disabled')
+  $off = Tool 'list_sessions'
+  Check 'Stufe Aus: Aufruf verweigert' ((Code $off) -eq 'mcp_disabled')
+  # #456: auch Fehler tragen request_id/server_time/duration_ms (in _meta, structuredContent und als letzte Textzeile)
+  Check 'Fehlerantwort: request_id, server_time, duration_ms (#456)' ($off.raw._meta.request_id -match '^[0-9a-f]{6}-\d+$' -and $off.raw._meta.server_time -match '^\d{4}-\d\d-\d\dT' -and $off.raw._meta.duration_ms -ge 0 -and $off.data.request_id -eq $off.raw._meta.request_id -and $off.text -match "(?m)^request_id: $($off.raw._meta.request_id)$") $off.text
+  # #460: Grund, Hinweis, retryable und Start-Kennung des Hubs auch bei Stufe Aus
+  Check 'Stufe Aus: reason interface_off, hint, retryable false (#460)' ($off.data.error.reason -eq 'interface_off' -and $off.data.error.hint -and $off.data.error.retryable -eq $false -and $off.text -match '(?m)^reason: interface_off$' -and $off.text -match '(?m)^retryable: false$' -and $off.text.StartsWith('mcp_disabled: ')) $off.text
+  Check 'Fehlerantwort: boot_id (8 Hex) und boot_time in _meta, structuredContent und Text (#460)' ($off.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $off.raw._meta.boot_time -match '^\d{4}-\d\d-\d\dT' -and $off.data.boot_id -eq $off.raw._meta.boot_id -and $off.text -match "(?m)^boot_id: $($off.raw._meta.boot_id)$") $off.text
+  $script:boot0 = $off.raw._meta.boot_id
+  Check 'Stufe Aus: auch get_server_info und get_capabilities -> mcp_disabled (#460)' ((Code (Tool 'get_server_info')) -eq 'mcp_disabled' -and (Code (Tool 'get_capabilities')) -eq 'mcp_disabled')
+  # #460, Detail 15: unbekanntes Werkzeug / arguments kein Objekt sind Werkzeugfehler – bei Aus bleibt es mcp_disabled
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'Stufe Aus: unbekanntes Werkzeug -> mcp_disabled statt -32602 (#460)' ((Code $unk) -eq 'mcp_disabled' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'Stufe Aus: arguments kein Objekt -> mcp_disabled statt -32602 (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'mcp_disabled') ($na | ConvertTo-Json -Compress -Depth 6)
 
   Write-Host "== Stufe: Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
@@ -357,10 +379,78 @@ try {
   $l = Rpc 'tools/list'; $names = @($l.result.tools | ForEach-Object name)
   Check 'tools/list nur Lese-Werkzeuge' ($names -contains 'list_sessions' -and $names -contains 'read_terminal' -and $names -notcontains 'send_text')
   $ls = Tool 'list_sessions'; Check 'list_sessions' (-not $ls.err -and $ls.data.sessions.Count -ge 1)
+  $ls2 = Tool 'list_sessions'
+  Check 'Antwort: request_id (je Aufruf neu), server_time, duration_ms in _meta und im Ergebnis (#456)' ($ls.raw._meta.request_id -and $ls2.raw._meta.request_id -and $ls.raw._meta.request_id -ne $ls2.raw._meta.request_id -and $ls.data.request_id -eq $ls.raw._meta.request_id -and $ls.data.server_time -and $null -ne $ls.data.duration_ms)
+  Check 'mcp-log.jsonl: Eintrag mit derselben request_id (#456)' ((Get-Content -LiteralPath (Join-Path $data 'mcp-log.jsonl') -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape('"request_id":"' + $ls.raw._meta.request_id + '"')) "request_id=$($ls.raw._meta.request_id)"
+  # #460: Selbstbeschreibung, strukturierte Fehler, Start-Kennung
+  # Set-Level startet den Hub neu: gegenüber Stufe Aus eine neue boot_id, innerhalb dieses Laufs dieselbe.
+  Check 'boot_id bleibt gleich, solange der Hub laeuft (#460)' ($ls.raw._meta.boot_id -match '^[0-9a-f]{8}$' -and $ls2.raw._meta.boot_id -eq $ls.raw._meta.boot_id -and $ls2.data.boot_id -eq $ls.raw._meta.boot_id) "$($ls.raw._meta.boot_id) / $($ls2.raw._meta.boot_id)"
+  Check 'boot_id nach Neustart des Hubs neu (#460)' ($ls.raw._meta.boot_id -ne $script:boot0) "$($ls.raw._meta.boot_id) / $($script:boot0)"
+  $si = Tool 'get_server_info'
+  Check 'get_server_info: Version, Protokolle, boot_id wie in _meta (#460)' (-not $si.err -and $si.data.name -eq 'paneldeck' -and $si.data.version -match '^\d+\.\d+\.\d+' -and @($si.data.protocol_versions).Count -ge 1 -and $si.data.boot_id -eq $si.raw._meta.boot_id -and $si.data.level -eq 'read') $si.text
+  $cap = Tool 'get_capabilities'
+  Check 'get_capabilities: Stufe, Modus, Schalter, Grenzen, Funktionen (#460)' (-not $cap.err -and $cap.data.level -eq 'read' -and $cap.data.mode -in @('simple', 'expert') -and $cap.data.switches.close_any_session -is [bool] -and $cap.data.limits.max_concurrent_calls -eq 8 -and $cap.data.features.claude_mode -is [bool] -and $null -ne $cap.data.access) $cap.text
+  Check 'get_capabilities: keine Pfade, Ports oder Token (#460)' ($cap.text -notmatch '[A-Za-z]:\\\\' -and $cap.text -notmatch '(?i)"(port|token|path|dir)"') $cap.text
+  $gi = Tool 'get_instructions'
+  Check 'get_instructions: Regeln und Themenliste (#460)' (-not $gi.err -and $gi.data.rules -match 'own session' -and @($gi.data.topics).Count -ge 10 -and (@($gi.data.topics | ForEach-Object name) -contains 'errors')) $gi.text
+  $ge = Tool 'get_instructions' @{ topic = 'errors' }
+  Check 'get_instructions errors: Tabelle mit Gruenden (#460)' (-not $ge.err -and $ge.data.text -match 'interface_off' -and $ge.data.text -match 'unknown_tool') $ge.text
+  $gu = Tool 'get_instructions' @{ topic = 'gibt_es_nicht' }
+  Check 'get_instructions: unbekanntes Thema -> not_found/unknown_topic (#460)' ((Code $gu) -eq 'not_found' -and $gu.data.error.reason -eq 'unknown_topic') $gu.text
+  $hp = Tool 'help' @{ tool = 'run_command' }
+  Check 'help run_command: Schema, Stufe, bei Nur lesen nicht nutzbar (Grund level) (#460)' (-not $hp.err -and $hp.data.level -eq 'control' -and $hp.data.available_now -eq $false -and $hp.data.reason -eq 'level' -and $hp.data.input_schema.properties.command) $hp.text
+  Check 'help: tool und topic zugleich -> bad_args (#460)' ((Code (Tool 'help' @{ tool = 'whoami'; topic = 'rules' })) -eq 'bad_args')
+  $ft = Tool 'find_tool' @{ query = 'ticket comment'; include_schema = $true; limit = 5 }
+  Check 'find_tool: Treffer mit Stufe, available_now und Schema (#460)' (-not $ft.err -and @($ft.data.tools).Count -ge 1 -and @($ft.data.tools).Count -le 5 -and $null -ne $ft.data.tools[0].available_now -and $ft.data.tools[0].input_schema) $ft.text
+  $fl = Tool 'find_tool' @{ query = 'read_terminal' }
+  Check 'find_tool: genauer Name zuerst, jetzt nutzbar (#460)' ($fl.data.tools[0].name -eq 'read_terminal' -and $fl.data.tools[0].available_now -eq $true) $fl.text
+  $unk = Tool 'gibt_es_nicht_460'
+  Check 'unbekanntes Werkzeug: not_found/unknown_tool als Werkzeugfehler mit request_id (#460)' ((Code $unk) -eq 'not_found' -and $unk.data.error.reason -eq 'unknown_tool' -and $unk.data.error.hint -match 'find_tool' -and $unk.raw._meta.request_id) $unk.text
+  $na = Rpc 'tools/call' @{ name = 'list_sessions'; arguments = 5 }
+  Check 'arguments kein Objekt: bad_args/arguments_not_object (#460)' ($na.result.isError -and $na.result.structuredContent.error.code -eq 'bad_args' -and $na.result.structuredContent.error.reason -eq 'arguments_not_object' -and $na.result._meta.request_id) ($na | ConvertTo-Json -Compress -Depth 6)
+  $fb = Tool 'send_text' @{ session = $ls.data.sessions[0].id; text = 'x' }
+  Check 'Stufe zu niedrig: forbidden/level, nicht wiederholbar (#460)' ((Code $fb) -eq 'forbidden' -and $fb.data.error.reason -eq 'level' -and $fb.data.error.retryable -eq $false) $fb.text
+  # #460 Teil 4: Ueberblick, Vorlagen; cancel_queued braucht Steuern
+  $ov = Tool 'overview'
+  Check 'overview: Server (Version, Stufe, boot_id, Profil full), Sitzungen kurz, truncated (#460)' (-not $ov.err -and $ov.data.server.level -eq 'read' -and $ov.data.server.boot_id -eq $ov.raw._meta.boot_id -and $ov.data.server.tools_profile -eq 'full' -and @($ov.data.sessions).Count -eq $ov.data.sessions_total -and $ov.data.truncated -eq $false -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'needs_you') -and ($ov.data.sessions[0].PSObject.Properties.Name -contains 'handle')) $ov.text
+  Check 'overview: hoechstens etwa 8 KB (#460)' ($ov.text.Length -le 9000) "$($ov.text.Length)"
+  $lt = Tool 'list_templates'
+  Check 'list_templates: Vorlagen, Gruppen, Shells (mit Standard), Profile (#460)' (-not $lt.err -and $null -ne $lt.data.templates -and $null -ne $lt.data.groups -and @($lt.data.shells).Count -ge 1 -and @($lt.data.shells | Where-Object { $_.default }).Count -le 1 -and $null -ne $lt.data.profiles) $lt.text
+  $cq = Tool 'cancel_queued' @{ session = $ls.data.sessions[0].id; queue_id = 1 }
+  Check 'cancel_queued bei Nur lesen: forbidden/level (#460)' ((Code $cq) -eq 'forbidden' -and $cq.data.error.reason -eq 'level') $cq.text
   $sid = $ls.data.sessions[0].id
   Check 'list_sessions: Feld window (0 = Hauptfenster)' ($ls.data.sessions[0].PSObject.Properties.Name -contains 'window' -and $ls.data.sessions[0].window -eq 0)
   Check 'list_sessions: Terminal hat kind = terminal' ($ls.data.sessions[0].kind -eq 'terminal') ($ls.data.sessions[0] | ConvertTo-Json -Compress)
   $rt = Tool 'read_terminal' @{ session = $sid; lines = 5 }; Check 'read_terminal' (-not $rt.err -and $null -ne $rt.data.text)
+  # #460 Teil 3: Sitzungsdetails, Cursor, wait_for_output
+  $s0 = $ls.data.sessions[0]
+  Check 'list_sessions: started_at, status_source, status_since, needs_you (#460)' ($s0.started_at -match '^\d{4}-\d\d-\d\dT' -and $s0.status_source -in @('hooks', 'screen', 'fallback', 'chat', 'process', 'none') -and $s0.PSObject.Properties.Name -contains 'status_since' -and $s0.needs_you -is [bool]) ($s0 | ConvertTo-Json -Compress)
+  $gs = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: shell, cwd_source, owner/queue vorbehalten, keine Befehlszeile (#460)' (-not $gs.err -and $gs.data.id -eq $sid -and $gs.data.shell.pid -gt 0 -and $gs.data.cwd_source -in @('shell_integration', 'claude_hooks', 'start') -and $gs.data.PSObject.Properties.Name -contains 'owner' -and $null -eq $gs.data.owner -and $null -eq $gs.data.queue -and $null -eq $gs.data.approval -and $gs.text -notmatch '(?i)command_line|cmdline') $gs.text
+  Check 'get_session: unbekannte Sitzung -> not_found (#460)' ((Code (Tool 'get_session' @{ session = 999999 })) -eq 'not_found')
+  Check 'read_terminal: next_cursor (#460)' ($rt.data.next_cursor -match '^pd1\.[0-9a-f]{8}\.t\.') $rt.text
+  $rc = Tool 'read_terminal' @{ session = $sid; cursor = $rt.data.next_cursor }
+  Check 'read_terminal mit cursor: nur Neues, neuer next_cursor, keine Luecke (#460)' (-not $rc.err -and $rc.data.next_cursor -and $rc.data.gap -eq $false -and $rc.data.restarted -eq $false) $rc.text
+  $bc = Tool 'read_terminal' @{ session = $sid; cursor = 'pd1.zz' }
+  Check 'read_terminal: kaputter Cursor -> bad_args/bad_cursor (#460)' ((Code $bc) -eq 'bad_args' -and $bc.data.error.reason -eq 'bad_cursor') $bc.text
+  $parts = "$($rt.data.next_cursor)".Split('.'); $parts[1] = if ($parts[1] -eq '00000000') { '11111111' } else { '00000000' }
+  $sc = Tool 'read_terminal' @{ session = $sid; cursor = ($parts -join '.') }
+  Check 'read_terminal: Cursor eines frueheren Starts -> bad_args/stale_cursor (#460)' ((Code $sc) -eq 'bad_args' -and $sc.data.error.reason -eq 'stale_cursor') $sc.text
+  $ac = Tool 'read_terminal' @{ session = $sid; strip_ansi = $false; lines = 5 }
+  Check 'read_terminal strip_ansi=false: keine Cursorbewegungen (#460)' (-not $ac.err -and "$($ac.data.text)" -notmatch "\x1b\[[0-9;]*[ABCDHJK]") $ac.text
+  $bp = Tool 'wait_for_output' @{ session = $sid; pattern = '('; regex = $true; timeout_secs = 2 }
+  Check 'wait_for_output: ungueltige Regex -> bad_args/bad_pattern (#460)' ((Code $bp) -eq 'bad_args' -and $bp.data.error.reason -eq 'bad_pattern') $bp.text
+  $wq = Tool 'wait_for_output' @{ session = $sid; pattern = 'smoke-gibt-es-nie-460'; quiet_ms = 300; timeout_secs = 10 } 20000
+  Check 'wait_for_output bei Lesen: ruhiges Terminal -> quiet, Cursor (#460)' (-not $wq.err -and $wq.data.matched -eq $false -and $wq.data.reason -in @('quiet', 'timeout') -and $wq.data.cursor -match '^pd1\.') $wq.text
+  Check 'wait_for_output: session und process zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_output' @{ session = $sid; process = 1; pattern = 'x' })) -eq 'bad_args')
+  # #574: Fensternummern bei Stufe Lesen (window bleibt ab 0, window_id zaehlt ab 1)
+  $lw = Tool 'list_windows'
+  Check 'list_windows: ein Fenster, Hauptfenster = 1, Reiter terminals (#574)' (-not $lw.err -and @($lw.data.windows).Count -eq 1 -and $lw.data.windows[0].window_id -eq 1 -and $lw.data.windows[0].main -eq $true -and $lw.data.windows[0].tab -eq 'terminals' -and $lw.data.windows[0].yours -eq $false) $lw.text
+  Check 'list_windows: nennt weder Titel noch Projekt (#574)' (@($lw.data.windows[0].PSObject.Properties.Name | Where-Object { $_ -notin @('window_id', 'main', 'tab', 'foreground', 'yours') }).Count -eq 0) $lw.text
+  $g574 = Tool 'get_session' @{ session = $sid }
+  Check 'get_session: window 0 und window_id 1 (#574)' ($g574.data.window -eq 0 -and $g574.data.window_id -eq 1) $g574.text
+  $wi = Tool 'whoami'
+  Check 'whoami ausserhalb: window_id null (#574)' ($wi.data.PSObject.Properties.Name -contains 'window_id' -and $null -eq $wi.data.window_id) $wi.text
   Check 'get_usage' (-not (Tool 'get_usage').err)
   Check 'search_history' (-not (Tool 'search_history' @{ query = 'smoke-test-gibt-es-nicht-xyz' }).err)
   Check 'send_text verboten' ((Code (Tool 'send_text' @{ session = $sid; text = 'x' })) -eq 'forbidden')
@@ -371,6 +461,11 @@ try {
   Set-Level 'Control'
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Check 'tools/list vollstaendig' ((Rpc 'tools/list').result.tools.Count -ge 14)
+  # #460 Teil 4: initial_prompt ist ein Zweitname von prompt; beide zusammen -> bad_args
+  $ip = Tool 'create_session' @{ claude = $true; prompt = 'a'; initial_prompt = 'b' }
+  Check 'create_session: prompt und initial_prompt zugleich -> bad_args/prompt_and_initial_prompt (#460)' ((Code $ip) -eq 'bad_args' -and $ip.data.error.reason -eq 'prompt_and_initial_prompt') $ip.text
+  $tl = (Rpc 'tools/list').result.tools
+  Check 'tools/list: overview, list_templates, cancel_queued; create_session kennt initial_prompt, queue_prompt if_input_empty (#460)' ((@($tl | ForEach-Object name) -contains 'overview') -and (@($tl | ForEach-Object name) -contains 'list_templates') -and (@($tl | ForEach-Object name) -contains 'cancel_queued') -and ($tl | Where-Object name -eq 'create_session').inputSchema.properties.initial_prompt -and ($tl | Where-Object name -eq 'queue_prompt').inputSchema.properties.if_input_empty)
   $shells = @('powershell', 'cmd')
   if (Get-Command bash -ErrorAction SilentlyContinue) { if (Test-Path "$env:ProgramFiles\Git\bin\bash.exe") { $shells += 'gitbash' } }
   foreach ($sh in $shells) {
@@ -409,6 +504,25 @@ try {
     } else {
       $r = Tool 'run_command' @{ session = $id; command = 'echo hallo-ps'; timeout_secs = 25 }
       Check "run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'hallo-ps') $r.text
+      # #460 Teil 3: Lese-Cursor liefert nur Neues, nichts doppelt; wait_for_output findet neue Ausgabe.
+      $c0 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      $r = Tool 'run_command' @{ session = $id; command = '"cur-a"; "cur-b"'; timeout_secs = 25 }
+      $c1 = Tool 'read_terminal' @{ session = $id; cursor = $c0 }
+      $got = @("$($c1.data.text)" -split "`r?`n" | Where-Object { $_ -match '^cur-[ab]$' })
+      Check 'read_terminal mit cursor: genau die neuen Zeilen (#460)' ($got.Count -eq 2 -and $got[0] -eq 'cur-a' -and $got[1] -eq 'cur-b') $c1.text
+      $c2 = Tool 'read_terminal' @{ session = $id; cursor = $c1.data.next_cursor }
+      Check 'read_terminal mit cursor: nichts doppelt (#460)' (-not $c2.err -and "$($c2.data.text)" -notmatch '(?m)^cur-[ab]$') $c2.text
+      $c3 = (Tool 'read_terminal' @{ session = $id; lines = 1 }).data.next_cursor
+      [void](Tool 'send_text' @{ session = $id; text = "Start-Sleep -Milliseconds 300; 'WO-' + 'READY-460'"; submit = $true })
+      $wo = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-\d+'; regex = $true; cursor = $c3; timeout_secs = 20 } 40000
+      Check 'wait_for_output: Treffer in neuer Ausgabe, Zeile und Cursor (#460)' (-not $wo.err -and $wo.data.matched -and $wo.data.reason -eq 'match' -and $wo.data.line -eq 'WO-READY-460' -and $wo.data.cursor -match '^pd1\.') $wo.text
+      $wn = Tool 'wait_for_output' @{ session = $id; pattern = 'WO-READY-460'; cursor = $wo.data.cursor; quiet_ms = 500; timeout_secs = 10 } 20000
+      Check 'wait_for_output ab Cursor: alter Treffer zaehlt nicht noch einmal (#460)' (-not $wn.err -and $wn.data.matched -eq $false) $wn.text
+      $gf = Tool 'get_session' @{ session = $id }
+      Check 'get_session: Shell laeuft, Startzeiten (#460)' (-not $gf.err -and $gf.data.shell.exited -eq $false -and $gf.data.shell.started_at -match '^\d{4}-' -and $gf.data.started_at -match '^\d{4}-') $gf.text
+      $wm = Tool 'wait_for_status' @{ sessions = @($id); status = @('ready'); timeout_secs = 2 }
+      Check 'wait_for_status mit sessions: Terminal ohne Claude -> not_claude (#460)' ((Code $wm) -eq 'not_claude') $wm.text
+      Check 'wait_for_status: session und sessions zugleich -> bad_args (#460)' ((Code (Tool 'wait_for_status' @{ session = $id; sessions = @($id); status = @('ready') })) -eq 'bad_args')
       $r = Tool 'run_command' @{ session = $id; command = 'cmd /c exit 3'; timeout_secs = 25 }
       Check "run_command $sh (Exit-Code 3)" ($r.data.exit_code -eq 3) $r.text
       # Exit-Code-Genauigkeit: Cmdlet-Fehler nach einem nativen Programm darf nicht dessen alten Wert melden
@@ -420,6 +534,26 @@ try {
       $long = 'Write-Output hallo-lang # ' + ('z' * 220)
       $r = Tool 'run_command' @{ session = $id; command = $long; timeout_secs = 25 }
       Check "run_command $sh (langer Befehl: Ausgabe exakt)" ($r.data.output -eq 'hallo-lang' -and $r.data.quality -eq 'exact') "out='$($r.data.output)' q=$($r.data.quality)"
+      if ($sh -eq 'powershell') {
+        # #460, Detail 16: progressToken -> notifications/progress etwa alle 10 s; notifications/cancelled -> keine Antwort,
+        # der Hub verwirft den wartenden Aufruf (im Protokoll als cancelled)
+        $script:rpc++; $cid = $script:rpc
+        Send-Raw (@{ jsonrpc = '2.0'; id = $cid; method = 'tools/call'; params = @{ name = 'run_command'; arguments = @{ session = $id; command = 'Start-Sleep -Seconds 45'; timeout_secs = 60 }; _meta = @{ progressToken = 'smoke-460' } } } | ConvertTo-Json -Depth 20 -Compress)
+        $pr = Read-Line 15000
+        Check 'progressToken: notifications/progress nach etwa 10 s (#460)' ($pr.method -eq 'notifications/progress' -and $pr.params.progressToken -eq 'smoke-460' -and $pr.params.progress -eq 1) ($pr | ConvertTo-Json -Compress -Depth 5)
+        Send-Raw (@{ jsonrpc = '2.0'; method = 'notifications/cancelled'; params = @{ requestId = $cid; reason = 'smoke' } } | ConvertTo-Json -Depth 5 -Compress)
+        $after = Read-Line 5000
+        Check 'notifications/cancelled: keine Antwort auf den abgebrochenen Aufruf (#460)' ($null -eq $after) ($after | ConvertTo-Json -Compress -Depth 5)
+        $clog = [IO.File]::ReadAllText("$data\mcp-log.jsonl")
+        Check 'notifications/cancelled: Hub verwirft den Aufruf (mcp-log: cancelled) (#460)' ($clog -match '"tool":"run_command"[^\n]*"info":"cancelled: ') ''
+        [void](Tool 'send_keys' @{ session = $id; keys = @('ctrl+c') }); Start-Sleep -Milliseconds 800
+        Check 'nach dem Abbruch: Bruecke antwortet weiter (#460)' ((Rpc 'ping').result -ne $null)
+        # Strg+C muss `Start-Sleep -Seconds 45` beenden, sonst tippen die folgenden run_command voraus und lesen falsche
+        # Ausgaben. Startet die Testumgebung den Hub aus einem Prozess, der Strg+C ignoriert (vererbt), schaltet der Hub es
+        # fuer seine Shells wieder ein (`allow_ctrl_c_in_children`). Wartet hoechstens bis zum Ende des Start-Sleep.
+        $r = Tool 'run_command' @{ session = $id; command = '"nach-abbruch-460"'; timeout_secs = 40 } 60000
+        Check 'nach dem Abbruch: Strg+C beendet den laufenden Befehl, Shell wieder bereit (#460)' ($r.data.finished -and $r.data.output -eq 'nach-abbruch-460' -and $r.data.duration_ms -lt 10000) "out='$($r.data.output)' q=$($r.data.quality) ms=$($r.data.duration_ms)"
+      }
       Test-WrapWidth $id $sh
       Test-FullHistory $id $sh
       Test-Osc52 $id $sh
@@ -455,6 +589,58 @@ try {
   Check 'unbekannte Sitzung' ((Code (Tool 'send_text' @{ session = 99999; text = 'x' })) -eq 'not_found')
   Check 'Fehlertexte sind standardmaessig englisch (keine Umlaute)' ((Tool 'send_text' @{ session = 99999; text = 'x' }).text -notmatch '[äöüÄÖÜß]')
   Check 'fremde Sitzung nicht schliessbar' ((Code (Tool 'close_session' @{ session = $sid })) -eq 'forbidden')
+
+  Write-Host "== Besitz und Kurznamen (#460)" -ForegroundColor Cyan
+  # Der Smoke kann im Hinweis nicht klicken: geprueft werden Besitz beim Anlegen, Kurznamen, Timeout (Frage bleibt offen),
+  # Zurueckziehen/Zurueckgeben und die Rechte. Zulassen/Ablehnen/Sperre: TESTPLAN Abschnitt 132.
+  $tlo = Rpc 'tools/list'
+  $ro = @($tlo.result.tools | Where-Object name -eq 'request_ownership')
+  $rtSchema = @($tlo.result.tools | Where-Object name -eq 'read_terminal')
+  Check 'tools/list: request_ownership und release_ownership (Steuern), session nimmt auch den Kurznamen (#460)' ($ro.Count -eq 1 -and @($tlo.result.tools | Where-Object name -eq 'release_ownership').Count -eq 1 -and @($rtSchema[0].inputSchema.properties.session.type) -contains 'string') ($ro | ConvertTo-Json -Compress -Depth 6)
+  $own = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Smoke Own' }
+  $OW = $own.data.id
+  Check 'create_session: owner = eigene Bruecke (ext-xxxx), handle aus dem Namen (#460)' (-not $own.err -and "$($own.data.owner)" -match '^ext-[0-9a-f]{4}$' -and "$($own.data.handle)" -match '^smoke-own(-\d+)?$') $own.text
+  $lsO = (Tool 'list_sessions').data.sessions
+  $mine = $lsO | Where-Object { $_.id -eq $OW }
+  $usr = $lsO | Where-Object { $_.id -eq $sid }
+  Check 'list_sessions: owner/you_own/handle (#460)' ($mine.owner -eq $own.data.owner -and $mine.you_own -eq $true -and $mine.handle -eq $own.data.handle -and $usr.owner -eq 'user' -and $usr.you_own -eq $false -and "$($usr.handle)" -match '^[a-z][a-z0-9-]*$') ($mine | ConvertTo-Json -Compress -Depth 4)
+  $wo = Tool 'whoami'
+  Check 'whoami von aussen: agent_label = owner, owned enthaelt die Sitzung (#460)' ($wo.data.agent_label -eq $own.data.owner -and @($wo.data.owned) -contains $OW -and @($wo.data.owned) -notcontains $sid) $wo.text
+  Start-Sleep 3
+  $rh = Tool 'read_terminal' @{ session = $own.data.handle; lines = 5 }
+  Check 'Kurzname statt Kennung: read_terminal (#460)' (-not $rh.err -and $rh.data.session -eq $OW) $rh.text
+  foreach ($bad in @("$($own.data.handle)".ToUpper(), 'smoke', "$($own.data.handle)-", 'gibts-nicht-460')) {
+    Check "Kurzname nur exakt: '$bad' -> not_found (#460)" ((Code (Tool 'read_terminal' @{ session = $bad })) -eq 'not_found')
+  }
+  $nf = Tool 'send_text' @{ session = 'gibts-nicht-460'; text = 'x' }
+  Check 'unbekannter Kurzname: details.reason unknown_handle (#460)' ((Code $nf) -eq 'not_found' -and $nf.text -match 'unknown_handle') $nf.text
+  $wh = Tool 'wait_for_status' @{ sessions = @($own.data.handle, $OW); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: Kurzname + Kennung werden aufgeloest -> not_claude (#460)' ((Code $wh) -eq 'not_claude') $wh.text
+  $wn = Tool 'wait_for_status' @{ sessions = @($OW, 'gibts-nicht-460'); status = @('ready'); timeout_secs = 2 }
+  Check 'wait_for_status sessions: unbekannter Kurzname -> not_found/unknown_handle (#460)' ((Code $wn) -eq 'not_found' -and $wn.text -match 'unknown_handle') $wn.text
+  # Fremde Sitzung (vom Nutzer): forbidden mit not_owner; Frage nach Besitz -> timeout, Frage bleibt offen.
+  $cf = Tool 'close_session' @{ session = $sid }
+  Check 'close_session auf Sitzung des Nutzers: forbidden, details.reason not_owner (#460)' ((Code $cf) -eq 'forbidden' -and $cf.text -match 'not_owner') $cf.text
+  $t0 = Get-Date
+  $rq = Tool 'request_ownership' @{ session = $sid; reason = 'smoke #460'; timeout_secs = 2 } 30000
+  $took = ((Get-Date) - $t0).TotalSeconds
+  Check 'request_ownership: ohne Antwort des Nutzers result timeout, question_open (#460)' (-not $rq.err -and $rq.data.result -eq 'timeout' -and $rq.data.question_open -eq $true -and $rq.data.owner -eq 'user' -and $took -ge 1.5 -and $took -lt 20) "$took s: $($rq.text)"
+  $rq2 = Tool 'request_ownership' @{ session = $usr.handle; timeout_secs = 1 } 30000
+  Check 'request_ownership mit Kurzname: dieselbe offene Frage, wieder timeout (#460)' (-not $rq2.err -and $rq2.data.result -eq 'timeout' -and $rq2.data.session -eq $sid) $rq2.text
+  $wd = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz: zieht die offene Frage zurueck (#460)' (-not $wd.err -and $wd.data.withdrawn -eq $true -and $wd.data.released -eq $false) $wd.text
+  $wd2 = Tool 'release_ownership' @{ session = $sid }
+  Check 'release_ownership ohne Besitz und ohne Frage: forbidden not_owner (#460)' ((Code $wd2) -eq 'forbidden' -and $wd2.text -match 'not_owner') $wd2.text
+  $ra = Tool 'request_ownership' @{ session = $OW; timeout_secs = 5 }
+  Check 'request_ownership auf eigene Sitzung: sofort granted, already (#460)' (-not $ra.err -and $ra.data.result -eq 'granted' -and $ra.data.already -eq $true) $ra.text
+  [void](Tool 'release_ownership' @{ session = $sid })
+  # Zurueckgeben: danach gehoert die Sitzung keinem Agenten - auch der Anleger darf sie nicht mehr schliessen.
+  $rl = Tool 'release_ownership' @{ session = $OW }
+  Check 'release_ownership: released, owner none (#460)' (-not $rl.err -and $rl.data.released -eq $true -and $rl.data.owner -eq 'none') $rl.text
+  $cl2 = Tool 'close_session' @{ session = $OW }
+  Check 'nach release_ownership: close_session forbidden (not_owner) (#460)' ((Code $cl2) -eq 'forbidden' -and $cl2.text -match 'not_owner') $cl2.text
+  # Die Sitzung bleibt (nur der Nutzer kann sie jetzt schliessen); ihr Prozess wird beendet, damit nichts weiterlaeuft.
+  [void](Tool 'send_text' @{ session = $OW; text = 'exit'; submit = $true })
   Check 'unbekannte Shell' ((Code (Tool 'create_session' @{ shell = 'gibtsnicht' })) -eq 'bad_args')
   Check 'ungueltiger Ordner' ((Code (Tool 'create_session' @{ cwd = "$work\gibtsnicht" })) -eq 'bad_args')
 
@@ -604,12 +790,20 @@ $wait
   Start-Sleep 4
   $kl = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $K })
   Check 'list_sessions: parent und group des Kindes' ($kl.parent -eq $A -and $kl.group -like '*Eltern-Agent*')
+  # #455/#447: neu angelegt = nicht wiederhergestellt; input_draft gibt es nur bei Claude (sonst null).
+  Check 'list_sessions: neue Sitzung restored = false, restored_at/restored_as/input_draft = null (#455, #447)' ($kl.restored -eq $false -and $null -eq $kl.restored_at -and $null -eq $kl.restored_as -and $null -eq $kl.input_draft -and ($kl.PSObject.Properties.Name -contains 'input_draft')) ($kl | ConvertTo-Json -Compress)
   Check 'whoami listet die Kinder' ((InA 'whoami' @{}).structuredContent.children -contains $K)
   Check 'fremder Agent darf das Kind nicht schliessen' ((Code (Tool 'close_session' @{ session = $K })) -eq 'forbidden')
   $rc = InA 'run_command' @{ session = $K; command = 'echo kind-ok'; timeout_secs = 25 }
   Check 'Eltern-Agent steuert sein Kind (run_command)' ($rc.structuredContent.output.Trim() -eq 'kind-ok') ($rc | ConvertTo-Json -Compress -Depth 5)
   $self = InA 'send_text' @{ session = $A; text = 'x' }
   Check 'Eltern-Agent darf nicht in die eigene Sitzung schreiben' ($self.isError -eq $true -and $self.content[0].text -like 'forbidden*')
+  $ownSelf = InA 'request_ownership' @{ session = $A; timeout_secs = 1 }
+  Check 'request_ownership auf die eigene Sitzung: forbidden (#460)' ($ownSelf.isError -eq $true -and $ownSelf.content[0].text -like 'forbidden*') ($ownSelf | ConvertTo-Json -Compress -Depth 5)
+  $kOwn = InA 'request_ownership' @{ session = $K; timeout_secs = 1 }
+  Check 'Agent in Sitzung: angelegtes Kind gehoert ihm (granted, already) (#460)' ($kOwn.isError -ne $true -and $kOwn.structuredContent.result -eq 'granted' -and $kOwn.structuredContent.already -eq $true) ($kOwn | ConvertTo-Json -Compress -Depth 5)
+  $kl2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $K })
+  Check 'list_sessions: Kind gehoert der Eltern-Sitzung (owner session:<id>), nicht der Bruecke (#460)' ($kl2.owner -eq "session:$A" -and $kl2.you_own -eq $false) ($kl2 | ConvertTo-Json -Compress -Depth 3)
   # Agenten-Kette, gelockert (#152, Entscheidung des Nutzers): Der Eltern-Agent wurde vom Nutzer gestartet (keine Kette),
   # also ist sein Kind nicht markiert und darf in ihn zurueckschreiben.
   $kw = InS $K 'whoami' @{}
@@ -679,11 +873,67 @@ $wait
     Check 'wait_for_status nach SessionStart' ((Tool 'wait_for_status' @{ session = $cid; status = @('ready'); timeout_secs = 5 }).data.matched -eq $true)
     $q = Tool 'queue_prompt' @{ session = $cid; prompt = 'hallo' }
     Check 'queue_prompt sendet sofort' ($q.data.sent_immediately -eq $true)
+    # #447: ohne Eingabe des Nutzers nie ein Entwurf (Agenten-Eingaben zaehlen nicht); list_sessions meldet input_draft.
+    $qd = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }
+    Check 'queue_prompt/list_sessions (#447): input_draft = false ohne Eingabe des Nutzers' ($q.data.input_draft -eq $false -and $qd.input_draft -eq $false) "$($q.text) | input_draft=$($qd.input_draft)"
     Check 'queue_prompt kommt beim Ersatz-claude an (fakebin\input.txt: hallo)' ((Wait-FakeFile $inputs 'hallo' 10000) -match 'hallo') "input.txt='$(Wait-FakeFile $inputs 'hallo' 1)'"
     Send-Raw (@{ jsonrpc = '2.0'; id = 900; method = 'tools/call'; params = @{ name = 'wait_for_status'; arguments = @{ session = $cid; status = @('ready'); timeout_secs = 20 } } } | ConvertTo-Json -Depth 8 -Compress)
     Start-Sleep 2; Hook 'Stop'
     $wr = (Read-Line 15000).result.structuredContent
     Check 'asynchrones wait_for_status endet mit Stop-Hook' ($wr.matched -eq $true -and $wr.waited_ms -ge 1500)
+    # #457: Meldung der Statuszeile (--statusline) an den Hub: gleicher Zugang wie die Hooks, aber eigener Nachrichtentyp.
+    # Seit dem Review: nur mit dem Schluessel des laufenden Starts ($hookKey) einer Claude-Sitzung (wie die Hooks, #260).
+    function Status-Msg($wire, $sess = [uint64]$cid, $tk = $hookTok, $key = $hookKey) {
+      $msg = @{ token = $tk; session = $sess; statusline = $wire }
+      if ($null -ne $key) { $msg.key = $key }
+      $body = $msg | ConvertTo-Json -Compress -Depth 6
+      $cl = New-Object Net.Sockets.TcpClient('127.0.0.1', [int]$port); $st = $cl.GetStream(); $by = [Text.Encoding]::UTF8.GetBytes($body)
+      $st.Write($by, 0, $by.Length); $cl.Client.Shutdown('Send'); Start-Sleep -Milliseconds 700; $cl.Close()
+    }
+    $u0 = (Tool 'get_usage').data
+    Check 'get_usage (#457): ohne Statuszeilen-Meldung weder claude_limits noch statusline' ($null -eq $u0.claude_limits -and $null -eq (Tool 'get_usage' @{ session = $cid }).data.statusline) ($u0 | ConvertTo-Json -Compress)
+    $now = [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    $wireOk = @{ model = 'Smoke Model'; cwd = "$proj"; ctx_used = 120000; ctx_size = 1000000; ctx_percent = 12; five_hour = @{ percent = 37.5; resets_at = ($now + 3600) }; seven_day = @{ percent = 12; resets_at = ($now + 86400) } }
+    Status-Msg @{ junk = 1 } $cid 'falsches-token'
+    Check 'Statuszeile (#457): Meldung mit falschem Token wird ignoriert' ($null -eq (Tool 'get_usage').data.claude_limits)
+    # Seit 3.12.1 (#572) zaehlen Meldungen nur, solange "Nutzung in der Seitenleiste" an ist (Eintrag statusLine in der
+    # settings.json des Schein-Profils); der Hub liest den Stand hoechstens alle 3 s neu.
+    $slFile = "$($script:iso.Profile)\.claude\settings.json"
+    Start-Sleep 4; Status-Msg $wireOk
+    Check 'Statuszeile: Schalter aus, gueltige Meldung zaehlt nicht (#572)' ($null -eq (Tool 'get_usage').data.claude_limits)
+    [IO.File]::WriteAllText($slFile, (@{ statusLine = [ordered]@{ type = 'command'; command = '"' + ("$work\hub\paneldeck.exe" -replace '\\', '/') + '" --statusline' } } | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding $false))
+    Start-Sleep 4; Status-Msg $wireOk
+    $ul = (Tool 'get_usage').data
+    Check 'get_usage (#457): claude_limits.five_hour (used_percent, resets_at, updated_at, stale)' ($ul.claude_limits.five_hour.used_percent -eq 37.5 -and $ul.claude_limits.five_hour.resets_at -eq ($now + 3600) -and $ul.claude_limits.five_hour.updated_at -gt 0 -and $ul.claude_limits.five_hour.stale -eq $false) ($ul | ConvertTo-Json -Compress -Depth 6)
+    Check 'get_usage (#457): claude_limits.seven_day' ($ul.claude_limits.seven_day.used_percent -eq 12 -and $ul.claude_limits.seven_day.stale -eq $false)
+    Check 'get_usage (#457): bisherige Felder unveraendert' ($null -ne $ul.total_cost_usd -and $null -ne $ul.today_cost_usd -and $null -ne $ul.total_tokens -and $null -ne $ul.daily_budget_usd -and $null -ne $ul.session_budget_usd -and $ul.note)
+    $us = (Tool 'get_usage' @{ session = $cid }).data
+    Check 'get_usage mit session (#457): statusline mit Modell und Kontext' ($us.statusline.model -eq 'Smoke Model' -and $us.statusline.context_used_tokens -eq 120000 -and $us.statusline.context_window_tokens -eq 1000000 -and $us.statusline.context_used_percent -eq 12 -and $us.statusline.updated_at -gt 0) ($us | ConvertTo-Json -Compress -Depth 6)
+    Check 'get_usage mit session (#457): statusline.note kennzeichnet die Angaben als nicht vertrauenswuerdig' ([string]$us.statusline.note -match 'untrusted|vertrauensw') ($us.statusline | ConvertTo-Json -Compress)
+    Check 'get_usage (#457): Sitzung ohne Meldung hat kein statusline' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline)
+    # Limits gelten kontoweit: ein niedrigerer Prozentwert im selben Fenster senkt die Anzeige nie (Regel „Prozent sinkt nie“),
+    # ein Wert eines aelteren Fensters wird ignoriert.
+    Status-Msg @{ five_hour = @{ percent = 5; resets_at = ($now + 3600) } }
+    Check 'Statuszeile (#457): niedrigerer Prozentwert im selben Fenster sinkt nicht' ((Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 37.5)
+    Status-Msg @{ five_hour = @{ percent = 90; resets_at = ($now + 600) } }
+    Check 'Statuszeile (#457): Meldung eines aelteren Fensters wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 37.5 -and (Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600))
+    Status-Msg @{ five_hour = @{ percent = 41; resets_at = ($now + 3600) } }
+    Check 'Statuszeile (#457): hoeherer Prozentwert im selben Fenster gilt' ((Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Fremd'; five_hour = @{ percent = 60; resets_at = ($now + 3600) } } 999999
+    Check 'Statuszeile (#457): unbekannte Sitzungsnummer aendert nichts (auch nicht die Limits), legt keine Sitzung an' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline -and (Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Falscher Schluessel'; five_hour = @{ percent = 70; resets_at = ($now + 3600) } } $cid $hookTok '0123456789abcdef0123456789abcdef'
+    Check 'Statuszeile (#457): Meldung mit fremdem Schluessel aendert nichts' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Ohne Schluessel'; five_hour = @{ percent = 71; resets_at = ($now + 3600) } } $cid $hookTok $null
+    Check 'Statuszeile (#457): Meldung ohne Schluessel aendert nichts' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Smoke Model' -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ model = 'Terminal'; five_hour = @{ percent = 72; resets_at = ($now + 3600) } } ([uint64]$psid)
+    Check 'Statuszeile (#457): Meldung fuer ein Terminal ohne Claude aendert nichts' ($null -eq (Tool 'get_usage' @{ session = $psid }).data.statusline -and (Tool 'get_usage').data.claude_limits.five_hour.used_percent -eq 41)
+    Status-Msg @{ five_hour = @{ percent = 1; resets_at = ($now + 30 * 86400) }; seven_day = @{ percent = 1; resets_at = ($now + 90 * 86400) } }
+    Check 'Statuszeile (#457): Reset-Zeit weit in der Zukunft wird ignoriert' ((Tool 'get_usage').data.claude_limits.five_hour.resets_at -eq ($now + 3600) -and (Tool 'get_usage').data.claude_limits.seven_day.resets_at -eq ($now + 86400))
+    Status-Msg @{ model = 'Evil <b>; `rm`!' }
+    Check 'Statuszeile (#457): Modellname nur mit einfachen Zeichen' ((Tool 'get_usage' @{ session = $cid }).data.statusline.model -eq 'Evil b rm') ((Tool 'get_usage' @{ session = $cid }).data.statusline | ConvertTo-Json -Compress)
+    Remove-Item -LiteralPath $slFile
+    Start-Sleep 4; Status-Msg @{ model = 'Nach dem Ausschalten' }
+    Check 'Statuszeile: nach dem Ausschalten verschwinden die Angaben und kommen nicht wieder (#572)' ($null -eq (Tool 'get_usage').data.claude_limits -and $null -eq (Tool 'get_usage' @{ session = $cid }).data.statusline) (Tool 'get_usage').text
     # #260: Meldungen ohne bzw. mit fremdem Schluessel oder aus einer anderen Konversation aendern den Status nicht.
     $stOf = { ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $cid }).status }
     Hook 'Notification' @{ notification_type = 'permission_prompt'; message = 'gefaelscht' } ''; Start-Sleep 0.5
@@ -735,6 +985,16 @@ $wait
     Hook 'UserPromptSubmit' @{ transcript_path = $trFile }; Start-Sleep 0.5
     $q2 = Tool 'queue_prompt' @{ session = $cid; prompt = 'nach-der-unterbrechung' }
     Check 'queue_prompt waehrend working: wartet' ($q2.data.sent_immediately -eq $false -and $q2.data.queue_len -eq 1) $q2.text
+    # #460 Teil 4: Kennungen der Warteschlange
+    $row = & $rowOf; $qe = @($row.queue | Where-Object { $_.queue_id -eq $q2.data.queue_id })
+    Check 'queue_prompt: queue_id; list_sessions zeigt den Eintrag (waiting, by_you, ohne Text) (#460)' ($q2.data.queue_id -gt 0 -and $qe.Count -eq 1 -and $qe[0].state -eq 'waiting' -and $qe[0].by_you -eq $true -and -not ($qe[0].PSObject.Properties.Name -contains 'text')) ($row.queue | ConvertTo-Json -Compress)
+    $qx = Tool 'queue_prompt' @{ session = $cid; prompt = 'zum-zuruecknehmen' }
+    $cx = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: eigener wartender Eintrag -> ok, queue_len wieder 1 (#460)' (-not $cx.err -and $cx.data.ok -and $cx.data.queue_len -eq 1 -and $qx.data.queue_id -ne $q2.data.queue_id) "$($qx.text) | $($cx.text)"
+    $cy = Tool 'cancel_queued' @{ session = $cid; queue_id = $qx.data.queue_id }
+    Check 'cancel_queued: schon zurueckgenommen -> not_found/unknown_queue_id (#460)' ((Code $cy) -eq 'not_found' -and $cy.data.error.reason -eq 'unknown_queue_id') $cy.text
+    $cz = Tool 'cancel_queued' @{ session = $cid; queue_id = $q.data.queue_id }
+    Check 'cancel_queued: schon gesendet -> not_found/already_sent (#460)' ($q.data.queue_id -gt 0 -and (Code $cz) -eq 'not_found' -and $cz.data.error.reason -eq 'already_sent') $cz.text
     Start-Sleep 6
     Check 'Ohne Stop bleibt working; eine Unterbrechung von vor der Meldung ist kein Beleg (#282)' ((& $stOf) -eq 'working') "status=$(& $stOf)"
     [IO.File]::AppendAllText($trFile, ($trPrompt + $trStop), $u8n)
@@ -974,6 +1234,11 @@ $wait
   Check 'template: template_ignored nennt die weggelassenen Optionen' (-not $t1.err -and $ign -contains 'add_dir' -and $ign -contains 'allowed_tools' -and $ign -contains 'mcp_config' -and $ign -contains 'safe-mode' -and $ign -contains 'plugin_dir' -and $ign -contains 'system_prompt') $t1.text
   Check 'template ohne riskante Optionen: template_ignored leer' (-not $t4.err -and ($t4.data.PSObject.Properties.Name -contains 'template_ignored') -and @($t4.data.template_ignored).Count -eq 0) $t4.text
   Check 'template mit kind=chat -> bad_args' ((Code (Tool 'create_session' @{ template = 'smoke-plain'; kind = 'chat' })) -eq 'bad_args')
+  # #460 Teil 4: list_templates nennt Vorlagen ohne Prompt-Texte, Startbefehle, System-Prompts oder MCP-Konfiguration
+  $lt = Tool 'list_templates'
+  $ltT = @($lt.data.templates | Where-Object name -eq 'smoke-tpl') | Select-Object -First 1
+  Check 'list_templates: smoke-tpl mit Shell, Modell, Tags; Gruppen-Vorlage mit items; Admin-Profil markiert (#460)' (-not $lt.err -and $ltT.kind -eq 'terminal' -and $ltT.shell -eq 'powershell' -and $ltT.model -eq 'haiku' -and (@($ltT.tags) -contains 'smoke') -and @((@($lt.data.templates | Where-Object name -eq 'smoke-group'))[0].items).Count -eq 2 -and (@($lt.data.profiles | Where-Object { $_.id -eq 77 }))[0].admin -eq $true -and (@($lt.data.shells | Where-Object default))[0].id -eq 'powershell') $lt.text
+  Check 'list_templates: nie System-Prompt, Notizen, MCP-Datei, Startbefehle oder Programm-Argumente (#460)' ($lt.text -notmatch 'Template prompt' -and $lt.text -notmatch 'tpl-note' -and $lt.text -notmatch [regex]::Escape((Split-Path $mcpCfg -Leaf)) -and $lt.text -notmatch 'echo smoke-custom' -and $lt.text -notmatch 'dangerously') $lt.text
   foreach ($x in @($t1, $t2, $t3, $t4)) { if ($x.data.id) { [void](Tool 'close_session' @{ session = $x.data.id }) } }
   # Sitzung des Nutzers: Start von aussen (wie aus dem Explorer) per --open --claude -> alle Standards.
   $before = @((Tool 'list_sessions').data.sessions | ForEach-Object id)
@@ -1026,6 +1291,25 @@ $wait
   Check 'einfacher Modus: create_ticket -> wrong_mode' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x' })) -eq 'wrong_mode')
   Check 'einfacher Modus: get_ticket -> wrong_mode (englische Meldung)' ((Tool 'get_ticket' @{ ticket = 'PAN-1' }).text -match 'Expert mode is off')
   Check 'Todo-Aufruf im Protokoll ohne Langtext' ((Get-Content "$data\mcp-log.jsonl" -Raw) -notmatch '2 Liter')
+  # App-Befehle der einfachen Todo-Liste (#527, Testplan 155): bearbeiten, verschieben, Tags; Tags umbenennen braucht Verwalten.
+  $cu = Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'Milch und Brot'; due = $null } }
+  $cuUndo = @($cu.data.undo)
+  Check 'todo.card.update: Titel geaendert, Tags bleiben, undo mit altem Titel (#527)' (-not $cu.err -and $cu.data.todo.title -eq 'Milch und Brot' -and $cu.data.todo.tags.Count -eq 2 -and $null -eq $cu.data.todo.due -and $cuUndo.Count -eq 1 -and $cuUndo[0].args.title -eq 'Milch kaufen') $cu.text
+  if ($cuUndo.Count -eq 1) {
+    $cuU = Tool 'run_app_command' @{ command = $cuUndo[0].command; args = $cuUndo[0].args }
+    Check 'todo.card.update: undo stellt Titel und Faelligkeit wieder her (#527)' (-not $cuU.err -and $cuU.data.todo.title -eq 'Milch kaufen' -and $cuU.data.todo.due -eq '2026-11-20T18:00') $cuU.text
+  }
+  # Keine weiteren Karten anlegen (spaetere Pruefungen zaehlen genau eine): einzige Karte ans Ende = keine Aenderung.
+  $cmv = Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1 } }
+  Check 'todo.card.move: einzige Karte, keine Aenderung, undo null (#527)' (-not $cmv.err -and $cmv.data.changed -eq $false -and $null -eq $cmv.data.undo) $cmv.text
+  Check 'todo.card.move: before = die Karte selbst -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.move'; args = @{ card = 1; before = 1 } })) -eq 'bad_args')
+  Check 'todo.card.update: unbekannte Karte -> not_found (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 99999; title = 'x' } })) -eq 'not_found')
+  $tl = Tool 'run_app_command' @{ command = 'todo.tag.list' }
+  Check 'todo.tag.list: Tags mit Zahl der Karten (#527)' (-not $tl.err -and @($tl.data.tags | Where-Object { $_.name -eq 'Haushalt' -and $_.cards -eq 1 }).Count -eq 1) $tl.text
+  $tu = Tool 'run_app_command' @{ command = 'todo.tag.update'; args = @{ tag = [int]@($tl.data.tags)[0].id; name = 'umbenannt' } }
+  Check 'todo.tag.update mit Steuern -> forbidden/manage_level (#527)' ((Code $tu) -eq 'forbidden' -and $tu.data.error.reason -eq 'manage_level') $tu.text
+  $tdl = Tool 'run_app_command' @{ command = 'todo.tag.delete'; args = @{ tag = 1 } }
+  Check 'todo.tag.delete -> never_for_agents (#527)' ((Code $tdl) -eq 'forbidden' -and $tdl.data.error.reason -eq 'never_for_agents') $tdl.text
 
   Write-Host "== Aufgaben-Werkzeuge: Stufe Nur lesen" -ForegroundColor Cyan
   Set-Level 'Read'
@@ -1033,6 +1317,20 @@ $wait
   Check 'Nur lesen: list_todos ja, add_todo nein' ($names -contains 'list_todos' -and $names -notcontains 'add_todo' -and $names -notcontains 'set_todo_done')
   Check 'Nur lesen: add_todo verboten' ((Code (Tool 'add_todo' @{ title = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: list_todos liest die Karte' ((Tool 'list_todos' @{ state = 'all' }).data.total -eq 1)
+  # #479: Agenten koennen keinen Systemprompt eines Chats setzen oder aendern (kein Werkzeug, kein Parameter).
+  Set-Level 'Control'
+  $sp = @((Rpc 'tools/list').result.tools | Where-Object { ($_.name -match 'system_?prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'system_prompt') -or ($_.inputSchema.properties.PSObject.Properties.Name -contains 'user_prompt') })
+  Check '#479: kein MCP-Werkzeug setzt einen Chat-Systemprompt (weder Name noch Parameter system_prompt)' ($sp.Count -eq 0) (($sp | ForEach-Object name) -join ',')
+  # #525: kein MCP-Werkzeug aendert das Kontextmenue (Sicherheitsfunktion, nur die Einstellungsseite schreibt es): kein
+  # Werkzeugname und kein Parameter dafuer, auch nicht auf Stufe Steuern; settings.json -> context_menu bleibt aus.
+  $cmTools = @((Rpc 'tools/list').result.tools | Where-Object { ($_.name -match 'ctx|context_?menu|shell_?menu|explorer|win11') -or (@($_.inputSchema.properties.PSObject.Properties.Name) | Where-Object { $_ -match '^(ctx|context_?menu|shell_?menu|win11|profile_submenu)$' }) })
+  Check '#525: kein MCP-Werkzeug aendert das Kontextmenue (weder Name noch Parameter)' ($cmTools.Count -eq 0) (($cmTools | ForEach-Object name) -join ',')
+  $cmFt = Tool 'find_tool' @{ query = 'context menu explorer'; limit = 10 }
+  $cmHits = @($cmFt.data.tools | Where-Object { $_.name -match 'ctx|context_?menu|shell_?menu|explorer|win11' })
+  Check '#525: find_tool findet kein Kontextmenue-Werkzeug' ((-not $cmFt.err) -and $cmHits.Count -eq 0) (($cmHits | ForEach-Object name) -join ',')
+  $cmSj = [IO.File]::ReadAllText("$data\settings.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
+  Check '#525: settings.json context_menu der Testkopie: nichts an, kein Windows-11-Menue' (($cmSj.PSObject.Properties.Name -contains 'context_menu') -and @($cmSj.context_menu.on).Count -eq 0 -and -not $cmSj.context_menu.win11) ($cmSj.context_menu | ConvertTo-Json -Compress)
+  Set-Level 'Read'
 
   Write-Host "== Aufgaben-Werkzeuge: Projekte und Tickets (Expertenmodus an)" -ForegroundColor Cyan
   $py = Get-Command python -ErrorAction SilentlyContinue
@@ -1193,13 +1491,315 @@ c.close()
     Check 'Verlauf: Aufruf von aussen ohne Sitzung hat Quelle agent ohne Namen' (@((Tool 'get_ticket' @{ ticket = 'PAN-1' }).data.history | Where-Object { $_.source -eq 'agent' -and $null -eq $_.source_detail }).Count -ge 1)
     [void](Tool 'close_session' @{ session = $A }); [void](Tool 'close_session' @{ session = $O })
 
+    Write-Host "== App-Befehle (#527): list_app_commands, run_app_command, Stufe Verwalten" -ForegroundColor Cyan
+    $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+    Check 'App-Befehle: tools/list hat list_app_commands und run_app_command (#527)' ($names -contains 'list_app_commands' -and $names -contains 'run_app_command')
+    $lc = Tool 'list_app_commands'
+    $mk = @($lc.data.commands | Where-Object id -eq 'tickets.type.create')[0]
+    Check 'list_app_commands: Stufe, Parameter, available (Steuern: manage nicht verfuegbar), never_for_agents (#527)' (-not $lc.err -and $lc.data.your_level -eq 'control' -and $mk.level -eq 'manage' -and $mk.available -eq $false -and @($mk.params | Where-Object name -eq 'project').Count -eq 1 -and @($lc.data.never_for_agents).Count -gt 5) $lc.text
+    $lr = Tool 'list_app_commands' @{ level = 'read'; include_params = $false }
+    Check 'list_app_commands: Filter level=read, ohne params (#527)' (-not $lr.err -and @($lr.data.commands).Count -ge 1 -and @($lr.data.commands | Where-Object { $_.level -ne 'read' -or $null -ne $_.params }).Count -eq 0) $lr.text
+    $lq = Tool 'list_app_commands' @{ query = 'quick_action' }
+    Check 'list_app_commands: Suche query (#527)' (-not $lq.err -and @($lq.data.commands).Count -ge 1 -and @($lq.data.commands | Where-Object { $_.id -notlike '*quick_action*' }).Count -eq 0) $lq.text
+    $sg = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN' } }
+    $taskT = @($sg.data.types | Where-Object name -eq 'Task')[0]
+    Check 'run_app_command tickets.schema.get: Status, Typen, Felder (#527)' (-not $sg.err -and @($sg.data.statuses).Count -ge 3 -and $null -ne $taskT -and @($taskT.fields).Count -ge 3) $sg.text
+    $tc = Tool 'run_app_command' @{ command = 'tickets.type.create'; args = @{ project = 'PAN'; name = 'Smoke' } }
+    Check 'run_app_command: Struktur mit Steuern -> forbidden/manage_level im Hub (#527)' ((Code $tc) -eq 'forbidden' -and $tc.data.error.reason -eq 'manage_level') $tc.text
+    $nv = Tool 'run_app_command' @{ command = 'settings.set_level'; args = @{} }
+    Check 'run_app_command: nie fuer Agenten -> forbidden/never_for_agents (#527)' ((Code $nv) -eq 'forbidden' -and $nv.data.error.reason -eq 'never_for_agents') $nv.text
+    $uk = Tool 'run_app_command' @{ command = 'tickets.nope.make' }
+    Check 'run_app_command: unbekannt -> not_found/unknown_command (#527)' ((Code $uk) -eq 'not_found' -and $uk.data.error.reason -eq 'unknown_command') $uk.text
+    $ba = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN'; x = 1 } }
+    Check 'run_app_command: unbekannter Parameter -> bad_args (#527)' ((Code $ba) -eq 'bad_args') $ba.text
+    # Bereiche editor und knowledge (#527): in beiden Todo-Modi, Wissensdatenbank im Test aus -> knowledge_off.
+    $lck = Tool 'list_app_commands' @{ area = 'knowledge'; include_params = $false }
+    $lce = Tool 'list_app_commands' @{ area = 'editor'; include_params = $false }
+    Check 'list_app_commands: Bereiche editor und knowledge mit je 6 Befehlen (#527)' (@($lck.data.commands).Count -eq 6 -and @($lce.data.commands).Count -eq 6 -and @($lck.data.commands | Where-Object { $_.id -eq 'knowledge.base.create' -and $_.level -eq 'manage' -and -not $_.available }).Count -eq 1) $lck.text
+    $kof = Tool 'run_app_command' @{ command = 'knowledge.base.get'; args = @{ base = 'books' } }
+    Check 'run_app_command knowledge.base.get: Wissensdatenbank aus -> knowledge_off (#527)' ((Code $kof) -eq 'knowledge_off') $kof.text
+    $kmc = Tool 'run_app_command' @{ command = 'knowledge.base.create'; args = @{ name = 'Smoke' } }
+    Check 'run_app_command knowledge.base.create mit Steuern -> forbidden/manage_level (#527)' ((Code $kmc) -eq 'forbidden' -and $kmc.data.error.reason -eq 'manage_level') $kmc.text
+    Check 'run_app_command knowledge: loeschen/privat nie fuer Agenten (#527)' ((Tool 'run_app_command' @{ command = 'knowledge.base.delete'; args = @{ base = 'x' } }).data.error.reason -eq 'never_for_agents' -and (Tool 'run_app_command' @{ command = 'knowledge.base.set_private' }).data.error.reason -eq 'never_for_agents')
+    # Sitzungsbaum und Prozessliste (#527): Lesen und Steuern bei Stufe Steuern, Struktur scheitert im Hub.
+    $fl = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    Check 'run_app_command sessions.folder.list: Projekt, Ordner, top_level (#527)' (-not $fl.err -and $null -ne $fl.data.project.id -and $null -ne $fl.data.folders -and $null -ne $fl.data.top_level) $fl.text
+    $fx = Tool 'run_app_command' @{ command = 'sessions.folder.list'; args = @{ project = 'Gibt-es-nicht-527' } }
+    Check 'run_app_command sessions.folder.list: unbekanntes Projekt -> not_found (#527)' ((Code $fx) -eq 'not_found') $fx.text
+    $fc = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'run_app_command sessions.folder.create mit Steuern -> forbidden/manage_level (#527)' ((Code $fc) -eq 'forbidden' -and $fc.data.error.reason -eq 'manage_level') $fc.text
+    $cs = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Befehle-527' }; $CS = $cs.data.id
+    $sc = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = '#aa0000' } }
+    $scu = @($sc.data.undo)
+    Check 'run_app_command sessions.session.set_color: Farbe, undo (#527)' (-not $sc.err -and $sc.data.color -eq '#AA0000' -and $scu.Count -eq 1 -and $scu[0].command -eq 'sessions.session.set_color') $sc.text
+    $st = Tool 'run_app_command' @{ command = 'sessions.session.set_tags'; args = @{ session = $CS; tags = 'api, #dev, API' } }
+    Check 'run_app_command sessions.session.set_tags: bereinigt (#527)' (-not $st.err -and @($st.data.tags).Count -eq 2) $st.text
+    $sn = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = 987654; color = '#aa0000' } }
+    Check 'run_app_command sessions.session.set_color: unbekannte Sitzung -> not_found (#527)' ((Code $sn) -eq 'not_found') $sn.text
+    $sb = Tool 'run_app_command' @{ command = 'sessions.session.set_color'; args = @{ session = $CS; color = 'rot' } }
+    Check 'run_app_command sessions.session.set_color: keine Farbe -> bad_args (#527)' ((Code $sb) -eq 'bad_args') $sb.text
+    [void](Tool 'close_session' @{ session = $CS })
+    $pn = Tool 'run_app_command' @{ command = 'processes.process.set_autostart'; args = @{ process = 1 } }
+    Check 'run_app_command processes.process.set_autostart -> never_for_agents (#527)' ((Code $pn) -eq 'forbidden' -and $pn.data.error.reason -eq 'never_for_agents') $pn.text
+    # Verwalten: global Verwalten und PAN ausdruecklich auf Verwalten („Wie global“ bliebe Steuern); Allgemein bleibt „Wie global“.
+    $pmSeed = @'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("UPDATE projects SET agent_level='manage', agent_for_all=1 WHERE key='PAN'")
+c.commit()
+c.close()
+'@
+    $pmFile = "$work\pan-manage.py"; [IO.File]::WriteAllText($pmFile, $pmSeed, (New-Object Text.UTF8Encoding $false))
+    $script:prestart = { $env:PYTHONUTF8 = '1'; & python -I $pmFile "$data\paneldeck.db"; if ($LASTEXITCODE -ne 0) { throw 'pan-manage.py fehlgeschlagen' } }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $capM = Tool 'get_capabilities'
+    Check 'Verwalten: get_capabilities level manage (#527)' (-not $capM.err -and $capM.data.level -eq 'manage') $capM.text
+    $lcM = Tool 'list_app_commands' @{ area = 'tickets' }
+    Check 'Verwalten: list_app_commands your_level manage, tickets.type.create verfuegbar (#527)' ($lcM.data.your_level -eq 'manage' -and @($lcM.data.commands | Where-Object { $_.id -eq 'tickets.type.create' -and $_.available }).Count -eq 1) $lcM.text
+    $scM = Tool 'run_app_command' @{ command = 'tickets.status.create'; args = @{ project = 'PAN'; name = 'Review'; category = 'progress' } }
+    Check 'Verwalten: tickets.status.create legt an, undo null mit Hinweis (#527)' (-not $scM.err -and $scM.data.status.name -eq 'Review' -and $null -eq $scM.data.undo -and $scM.data.undo_note) $scM.text
+    $tuM = Tool 'run_app_command' @{ command = 'tickets.type.update'; args = @{ type = [int]$taskT.id; color = '#aa0000' } }
+    $undo = @($tuM.data.undo)
+    Check 'Verwalten: tickets.type.update liefert undo mit altem Wert (#527)' (-not $tuM.err -and $tuM.data.type.color -eq '#aa0000' -and $undo.Count -eq 1 -and $undo[0].command -eq 'tickets.type.update' -and $undo[0].args.color -eq '#3366cc') $tuM.text
+    if ($undo.Count -eq 1) {
+      $ruM = Tool 'run_app_command' @{ command = $undo[0].command; args = $undo[0].args }
+      $sgM = Tool 'run_app_command' @{ command = 'tickets.schema.get'; args = @{ project = 'PAN' } }
+      Check 'Verwalten: undo stellt die alte Farbe wieder her (#527)' (-not $ruM.err -and @($sgM.data.types | Where-Object { $_.name -eq 'Task' -and $_.color -eq '#3366cc' }).Count -eq 1) $ruM.text
+    }
+    $ltM = Tool 'run_app_command' @{ command = 'tickets.link_type.create'; args = @{ name_out = 'smokes'; name_in = 'is smoked by' } }
+    Check 'Verwalten: Verknuepfungstyp braucht Verwalten in Allgemein (Wie global = Steuern) -> manage_level (#527)' ((Code $ltM) -eq 'forbidden' -and $ltM.data.error.reason -eq 'manage_level') $ltM.text
+    $dlM = Tool 'run_app_command' @{ command = 'tickets.status.delete'; args = @{ status = 1 } }
+    Check 'Verwalten: loeschen bleibt nie fuer Agenten (#527)' ((Code $dlM) -eq 'forbidden' -and $dlM.data.error.reason -eq 'never_for_agents') $dlM.text
+    # Projektstruktur (#554 A, Testplan 160): Versionen, Sprints, Boards, Filter, get_board, export_project; PAN steht auf Verwalten.
+    $puS = Tool 'run_app_command' @{ command = 'tickets.project.update'; args = @{ project = 'PAN'; use_sprints = $true; use_versions = $true } }
+    $vcS = Tool 'run_app_command' @{ command = 'tickets.version.create'; args = @{ project = 'PAN'; name = 'Smoke 1.0'; due = '2027-01-31' } }
+    Check 'Struktur: tickets.version.create legt an, undo null mit Hinweis (#554)' (-not $puS.err -and -not $vcS.err -and $vcS.data.version.name -eq 'Smoke 1.0' -and $null -eq $vcS.data.undo -and $vcS.data.undo_note) $vcS.text
+    $vrS = Tool 'run_app_command' @{ command = 'tickets.version.release'; args = @{ version = [int]$vcS.data.version.id; released_at = '2026-11-30' } }
+    Check 'Struktur: version.release mit released_at -> importiert, undo reopen (#554)' (-not $vrS.err -and $vrS.data.version.done_at_imported -eq $true -and $vrS.data.version.done_at -eq '2026-11-30T00:00:00' -and @($vrS.data.undo)[0].command -eq 'tickets.version.reopen') $vrS.text
+    $vfS = Tool 'run_app_command' @{ command = 'tickets.version.release'; args = @{ version = [int]$vcS.data.version.id; released_at = '2999-01-01' } }
+    Check 'Struktur: released_at in der Zukunft -> bad_args (#554)' ((Code $vfS) -eq 'bad_args') $vfS.text
+    $snS = Tool 'run_app_command' @{ command = 'tickets.version.update'; args = @{ version = 99999; name = 'x' } }
+    Check 'Struktur: unbekannte Version -> not_found (#554)' ((Code $snS) -eq 'not_found') $snS.text
+    $spS = Tool 'run_app_command' @{ command = 'tickets.sprint.create'; args = @{ project = 'PAN'; name = 'Smoke-Sprint' } }
+    $saS = Tool 'run_app_command' @{ command = 'tickets.sprint.add_tickets'; args = @{ sprint = [int]$spS.data.sprint.id; tickets = @('PAN-1') } }
+    Check 'Struktur: Sprint anlegen, Ticket hinein, undo remove_tickets (#554)' (-not $spS.err -and -not $saS.err -and $saS.data.moved -eq 1 -and @($saS.data.undo)[0].command -eq 'tickets.sprint.remove_tickets') $saS.text
+    $scS = Tool 'run_app_command' @{ command = 'tickets.sprint.complete'; args = @{ sprint = [int]$spS.data.sprint.id; move_open_to = 'backlog' } }
+    Check 'Struktur: geplanten Sprint abschliessen -> bad_args (#554)' ((Code $scS) -eq 'bad_args') $scS.text
+    $bcS = Tool 'run_app_command' @{ command = 'tickets.board.create'; args = @{ project = 'PAN'; name = 'Smoke-Board' } }
+    $gbS = Tool 'get_board' @{ project = 'PAN'; board = 'Smoke-Board'; sprint = [int]$spS.data.sprint.id }
+    Check 'Struktur: Board anlegen, get_board nur mit Sprint-Tickets (#554)' (-not $bcS.err -and -not $gbS.err -and @($gbS.data.columns).Count -ge 2 -and @($gbS.data.columns | ForEach-Object { $_.tickets } | Where-Object { $_.key -eq 'PAN-1' }).Count -eq 1) $gbS.text
+    $fcS = Tool 'run_app_command' @{ command = 'tickets.filter.create'; args = @{ project = 'PAN'; name = 'Smoke offen'; jql = 'statusCategory != done' } }
+    $sfS = Tool 'search_tickets' @{ project = 'PAN'; filter = 'smoke offen'; query = 'key = PAN-1' }
+    Check 'Struktur: gespeicherter Filter in search_tickets, mit query verbunden (#554)' (-not $fcS.err -and -not $sfS.err -and $sfS.data.filter.name -eq 'Smoke offen' -and @($sfS.data.tickets).Count -le 1) $sfS.text
+    $sxS = Tool 'search_tickets' @{ project = 'PAN'; filter = 'gibt es nicht' }
+    Check 'Struktur: unbekannter Filter -> not_found (#554)' ((Code $sxS) -eq 'not_found') $sxS.text
+    $exS = Tool 'export_project' @{ project = 'PAN'; limit = 5 }
+    Check 'Struktur: export_project Seite 1 mit Schema und Seiten (#554)' (-not $exS.err -and $null -ne $exS.data.schema -and $exS.data.tickets_total -ge 1 -and $exS.data.pages -ge 1 -and @($exS.data.tickets).Count -ge 1) $exS.text
+    Check 'Struktur: tickets.board.delete -> never_for_agents (#554)' ((Tool 'run_app_command' @{ command = 'tickets.board.delete'; args = @{ board = 1 } }).data.error.reason -eq 'never_for_agents')
+    # Kalender und Reiter „Zeit“ (#527, Testplan 155): Allgemein steht auf „Wie global“ = Steuern.
+    $coM = Tool 'run_app_command' @{ command = 'calendar.options.get' }
+    Check 'calendar.options.get: Ansicht, Erinnerungen, Quellen (#527)' (-not $coM.err -and $coM.data.view -and $null -ne $coM.data.reminders -and $null -ne $coM.data.sources.default.due) $coM.text
+    $cvM = Tool 'run_app_command' @{ command = 'calendar.view.show'; args = @{ view = 'week'; date = '2026-12-14' } }
+    Check 'calendar.view.show: Woche, undo zur alten Ansicht (#527)' (-not $cvM.err -and $cvM.data.view -eq 'week' -and $cvM.data.date -eq '2026-12-14' -and @($cvM.data.undo).Count -eq 1) $cvM.text
+    if (@($cvM.data.undo).Count -eq 1) { [void](Tool 'run_app_command' @{ command = $cvM.data.undo[0].command; args = $cvM.data.undo[0].args }) }
+    $ccM = Tool 'run_app_command' @{ command = 'calendar.clock.create'; args = @{ zone = 'Asia/Tokyo' } }
+    Check 'calendar.clock.create: Allgemein nur Steuern -> forbidden/manage_level (#527)' ((Code $ccM) -eq 'forbidden' -and $ccM.data.error.reason -eq 'manage_level') $ccM.text
+    $csM = Tool 'run_app_command' @{ command = 'calendar.sources.set'; args = @{ project = 'PAN'; sprints = $true } }
+    $csU = @($csM.data.undo)
+    Check 'calendar.sources.set: Quellen von PAN (Verwalten), undo use_default (#527)' (-not $csM.err -and $csM.data.sources.sprints -eq $true -and $csU.Count -eq 1 -and $csU[0].args.use_default -eq $true) $csM.text
+    if ($csU.Count -eq 1) { [void](Tool 'run_app_command' @{ command = $csU[0].command; args = $csU[0].args }) }
+    $ctM = Tool 'create_timer' @{ duration = 60; start = $false; name = 'Smoke-Timer' }
+    $clM = Tool 'run_app_command' @{ command = 'calendar.timer.link_ticket'; args = @{ timer = [int]$ctM.data.timer.id; ticket = 'PAN-1' } }
+    Check 'calendar.timer.link_ticket: Buchen aus -> forbidden (#527)' ((Code $clM) -eq 'forbidden') $clM.text
+    Check 'calendar.birthday.delete -> never_for_agents (#527)' ((Tool 'run_app_command' @{ command = 'calendar.birthday.delete' }).data.error.reason -eq 'never_for_agents')
+    Check 'todo.card.update im Expertenmodus -> wrong_mode (#527)' ((Code (Tool 'run_app_command' @{ command = 'todo.card.update'; args = @{ card = 1; title = 'x' } })) -eq 'wrong_mode')
+    # Sitzungsbaum/Prozesse mit Verwalten (#527): das Seitenleisten-Projekt steht auf „Wie global“ = höchstens Steuern.
+    $fcM = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke' } }
+    Check 'Verwalten: sessions.folder.create im Projekt Wie global -> manage_level (#527)' ((Code $fcM) -eq 'forbidden' -and $fcM.data.error.reason -eq 'manage_level') $fcM.text
+    $prM = Tool 'run_app_command' @{ command = 'processes.process.rename'; args = @{ process = 987654; name = 'x' } }
+    Check 'Verwalten: processes.process.rename unbekannter Prozess -> not_found (#527)' ((Code $prM) -eq 'not_found') $prM.text
+    $trM = Tool 'run_app_command' @{ command = 'sessions.template.rename'; args = @{ template = 'gibt-es-nicht'; name = 'x' } }
+    Check 'Verwalten: sessions.template.rename braucht Verwalten in Allgemein -> manage_level (#527)' ((Code $trM) -eq 'forbidden' -and $trM.data.error.reason -eq 'manage_level') $trM.text
+    # Erfolgsfall (#527 Review): Seitenleisten-Projekte ausdruecklich auf Verwalten (state.json agent_access), dann Ordner
+    # anlegen, umbenennen, verschieben – und nach einem Neustart des Hubs noch da.
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'manage'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+    }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fk = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = 'smoke527/sub' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.create legt an, undo null (#527)' (-not $fk.err -and $fk.data.folder -eq 'smoke527/sub' -and $null -eq $fk.data.undo -and $fk.data.undo_note) $fk.text
+    $fr = Tool 'run_app_command' @{ command = 'sessions.folder.rename'; args = @{ folder = 'smoke527'; name = 'smoke527b' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.rename mit undo (#527)' (-not $fr.err -and $fr.data.folder -eq 'smoke527b' -and @($fr.data.undo).Count -eq 1 -and @($fr.data.undo)[0].args.name -eq 'smoke527') $fr.text
+    $fm = Tool 'run_app_command' @{ command = 'sessions.folder.move'; args = @{ folder = 'smoke527b/sub'; parent = '' } }
+    Check 'Verwalten (Projekt Verwalten): sessions.folder.move auf die oberste Ebene (#527)' (-not $fm.err -and $fm.data.folder -eq 'sub') $fm.text
+    $fb = Tool 'run_app_command' @{ command = 'sessions.folder.create'; args = @{ path = "x$([char]0x202E)y" } }
+    Check 'Verwalten (Projekt Verwalten): Bidi-Zeichen im Ordnernamen -> bad_args (#527)' ((Code $fb) -eq 'bad_args') $fb.text
+    Set-Level 'Manage'
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $fp = Tool 'run_app_command' @{ command = 'sessions.folder.list' }
+    $paths = @($fp.data.folders | ForEach-Object { $_.path })
+    Check 'Verwalten: Ordner nach Neustart gespeichert (smoke527b, sub; kein smoke527) (#527)' (-not $fp.err -and $paths -contains 'smoke527b' -and $paths -contains 'sub' -and $paths -notcontains 'smoke527' -and $paths -notcontains 'smoke527b/sub') $fp.text
+    # Beim naechsten Neustart die Projekte wieder auf „Wie global“ (einmalig; die folgenden Abschnitte erwarten das).
+    $script:prestart = {
+      $sf = "$data\state.json"
+      if (Test-Path $sf) {
+        $s = [IO.File]::ReadAllText($sf).TrimStart([char]0xFEFF) | ConvertFrom-Json
+        foreach ($p in @($s.projects)) { $p | Add-Member -Force agent_access ([pscustomobject]@{ level = 'global'; for_all = $true }) }
+        [IO.File]::WriteAllText($sf, ($s | ConvertTo-Json -Depth 40), (New-Object Text.UTF8Encoding $false))
+      }
+      $script:prestart = $null
+    }
+    # Lokale KI und Themes (#527, Bereiche ai/themes): Allgemein bleibt hier „Wie global“ -> Themes brauchen Verwalten dort.
+    $thC = Tool 'run_app_command' @{ command = 'themes.theme.activate'; args = @{ theme = 'One Dark' } }
+    Check 'Themes: activate ohne Verwalten in Allgemein -> manage_level (#527)' ((Code $thC) -eq 'forbidden' -and $thC.data.error.reason -eq 'manage_level') $thC.text
+    $apl = Tool 'run_app_command' @{ command = 'ai.prompt.list' }
+    Check 'ai.prompt.list liest die Systemprompt-Bibliothek (#527)' (-not $apl.err -and $null -ne $apl.data.prompts -and $apl.data.note) $apl.text
+    $ail = Tool 'run_app_command' @{ command = 'ai.image.list' }
+    Check 'ai.image.list ohne Schalter -> forbidden/switch_off (#527)' ((Code $ail) -eq 'forbidden' -and $ail.data.error.reason -eq 'switch_off') $ail.text
+    $actl = Tool 'run_app_command' @{ command = 'ai.chain_template.rename'; args = @{ template = 'x'; name = 'y' } }
+    # Stufe vor Schalter (be6685f): Vorlagen sind global, ohne Verwalten in Allgemein kommt manage_level zuerst.
+    Check 'ai.chain_template.rename ohne Verwalten in Allgemein -> manage_level (#527)' ((Code $actl) -eq 'forbidden' -and $actl.data.error.reason -eq 'manage_level') $actl.text
+    # Allgemein ausdruecklich auf Verwalten (fuer alle, die Bruecke ist ein externer Agent).
+    $gmSeed = @'
+import json, sys
+p = sys.argv[1]
+with open(p, encoding='utf-8-sig') as f:
+    j = json.load(f)
+j['agent_general'] = {'level': 'manage', 'for_all': True}
+with open(p, 'w', encoding='utf-8') as f:
+    json.dump(j, f, indent=2)
+'@
+    $gmFile = "$work\general-manage.py"; [IO.File]::WriteAllText($gmFile, $gmSeed, (New-Object Text.UTF8Encoding $false))
+    $script:prestart = { $env:PYTHONUTF8 = '1'; & python -I $gmFile "$data\settings.json"; if ($LASTEXITCODE -ne 0) { throw 'general-manage.py fehlgeschlagen' } }
+    Set-Level 'Manage'
+    $script:prestart = $null
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $thA = Tool 'run_app_command' @{ command = 'themes.theme.activate'; args = @{ theme = 'One Dark' } }
+    $thU = @($thA.data.undo)
+    Check 'Themes: activate wechselt, undo nennt das alte Theme (#527)' (-not $thA.err -and $thA.data.theme -eq 'One Dark' -and $thU.Count -eq 1 -and $thU[0].args.theme -eq 'Dracula' -and (Tool 'theme_list').data.active -eq 'One Dark') $thA.text
+    if ($thU.Count -eq 1) {
+      $thR = Tool 'run_app_command' @{ command = $thU[0].command; args = $thU[0].args }
+      Check 'Themes: undo stellt das alte Theme wieder her (#527)' (-not $thR.err -and (Tool 'theme_list').data.active -eq 'Dracula') $thR.text
+    }
+    $thK = Tool 'run_app_command' @{ command = 'themes.theme.copy'; args = @{ theme = 'One Dark'; name = 'Agent Copy' } }
+    Check 'Themes: copy legt eine Datei an, undo null mit Hinweis (#527)' (-not $thK.err -and $thK.data.theme -eq 'Agent Copy' -and $null -eq $thK.data.undo -and $thK.data.undo_note -and @((Tool 'theme_list').data.themes | Where-Object { $_.name -eq 'Agent Copy' -and -not $_.builtin -and $_.file }).Count -eq 1) $thK.text
+    $thS = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'Agent Copy'; colors = @{ cursor = '#ffcc66'; link = $null } } }
+    $thSU = @($thS.data.undo)
+    Check 'Themes: color.set an der eigenen Kopie, undo mit alten Werten (#527)' (-not $thS.err -and $thS.data.changed -eq 2 -and $thSU.Count -eq 1 -and $thSU[0].args.colors.cursor -match '^#[0-9a-f]{6}$' -and (Tool 'theme_get' @{ name = 'Agent Copy' }).data.terminal.cursor -eq '#ffcc66') $thS.text
+    $thBg = (Tool 'theme_get' @{ name = 'Agent Copy' }).data.colors.window_bg
+    $thX = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'Agent Copy'; colors = @{ text = $thBg } } }
+    Check 'Themes: unlesbarer Text -> bad_args, nichts geaendert (#527)' ((Code $thX) -eq 'bad_args' -and (Tool 'theme_get' @{ name = 'Agent Copy' }).data.colors.text -ne $thBg) $thX.text
+    $thF = Tool 'run_app_command' @{ command = 'themes.color.set'; args = @{ theme = 'One Dark'; colors = @{ cursor = '#ffcc66' } } }
+    Check 'Themes: color.set an fremdem Theme -> forbidden (#527)' ((Code $thF) -eq 'forbidden') $thF.text
+    $thN = Tool 'run_app_command' @{ command = 'themes.theme.rename'; args = @{ theme = 'Agent Copy'; name = "Agent$([char]0x202E)Copy" } }
+    Check 'Themes: Name mit Bidi-Zeichen -> bad_args (#527)' ((Code $thN) -eq 'bad_args') $thN.text
+    $thM = Tool 'run_app_command' @{ command = 'themes.theme.rename'; args = @{ theme = 'Agent Copy'; name = 'Agent Copy 2' } }
+    Check 'Themes: rename benennt um, undo nennt den alten Namen (#527)' (-not $thM.err -and $thM.data.theme -eq 'Agent Copy 2' -and @($thM.data.undo)[0].args.name -eq 'Agent Copy') $thM.text
+    $thD = Tool 'run_app_command' @{ command = 'themes.theme.delete'; args = @{ theme = 'Agent Copy 2' } }
+    Check 'Themes: loeschen nie fuer Agenten (#527)' ((Code $thD) -eq 'forbidden' -and $thD.data.error.reason -eq 'never_for_agents') $thD.text
+
+    Write-Host "== #554 Inhalt: Import, externe Kennung, Stapel, Klonen, Verknuepfung loesen, Zeiten, Verlauf, Lese-Kommandozeile" -ForegroundColor Cyan
+    # Stufe hier: Verwalten, PAN ausdruecklich Verwalten (siehe oben); Schalter "Loeschen" aus.
+    $tid = ((Tool 'get_project' @{ project = 'PAN' }).data.types | Where-Object name -eq 'Task').id
+    $xf = Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'Jira'; kind = 'external_id'; url_template = 'https://jira.example/browse/{id}' } }
+    Check '#554 tickets.field.create kind external_id' (-not $xf.err -and $xf.data.field.kind -eq 'external_id') $xf.text
+    Check '#554 url_template ohne https -> abgelehnt' ((Code (Tool 'run_app_command' @{ command = 'tickets.field.create'; args = @{ type = $tid; name = 'J2'; kind = 'external_id'; url_template = 'javascript:{id}' } })) -ne '')
+    $im = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'Alt importiert'; fields = @{ Area = 'import' }; status = 'Done'; created_at = '2024-03-01'; resolved_at = '2024-03-05T10:00'; sprint = 'Sprint 1'; external_id = 'OLD-559' }
+    $imk = $im.data.ticket.key
+    Check '#554 create_ticket: Status, Ursprungsdaten, externe Kennung mit Link' (-not $im.err -and $im.data.ticket.status -eq 'Done' -and $im.data.ticket.imported -eq $true -and $im.data.ticket.external_url -eq 'https://jira.example/browse/OLD-559') $im.text
+    Check '#554 create_ticket: created_at in der Zukunft -> bad_args' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x'; fields = @{ Area = 'a' }; created_at = '2099-01-01' })) -eq 'bad_args')
+    $dup = Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x'; fields = @{ Area = 'a' }; external_id = 'old-559' }
+    Check '#554 externe Kennung doppelt -> conflict mit vorhandenem Schluessel' ((Code $dup) -eq 'conflict' -and $dup.data.error.details.existing -eq $imk) $dup.text
+    Check '#554 Typ ohne Feld -> bad_args mit Hinweis' ((Tool 'create_ticket' @{ project = 'PAN'; type = 'Note'; title = 'x'; external_id = 'n1' }).text -like '*has no External ID field*')
+    $sx = Tool 'search_tickets' @{ project = 'PAN'; query = 'external_id = "OLD-559"' }
+    $sj = Tool 'search_tickets' @{ project = 'PAN'; query = 'Jira = OLD-559' }
+    Check '#554 search_tickets ueber external_id und Feldnamen' ($sx.data.total -eq 1 -and $sj.data.total -eq 1 -and $sx.data.tickets[0].key -eq $imk) $sx.text
+    $before = (Tool 'search_tickets' @{ project = 'PAN'; include_archived = $true }).data.total
+    $bad = Tool 'create_tickets' @{ project = 'PAN'; items = @(@{ ref = 'a'; type = 'Task'; title = 'A'; fields = @{ Area = 'x' } }, @{ type = 'Task'; title = 'B'; fields = @{ Area = 'x' }; status = 'Gibt es nicht' }) }
+    Check '#554 create_tickets: Fehler nennt Index, nichts angelegt' ((Code $bad) -eq 'not_found' -and $bad.data.error.details.index -eq 1 -and (Tool 'search_tickets' @{ project = 'PAN'; include_archived = $true }).data.total -eq $before) $bad.text
+    $ok = Tool 'create_tickets' @{ project = 'PAN'; items = @(
+        @{ ref = 'a'; type = 'Task'; title = 'Stapel A'; fields = @{ Area = 'x' }; comments = @(@{ body = 'alt'; original_author = 'Jane Doe'; original_date = '2024-01-02' }) },
+        @{ ref = 'b'; type = 'Task'; title = 'Stapel B'; fields = @{ Area = 'x' }; external_id = 'OLD-560'; links = @(@{ to_ticket = 'a'; type = 'blocks' }) }) }
+    $ka = $ok.data.tickets[0].key; $kb = $ok.data.tickets[1].key
+    Check '#554 create_tickets: Schluessel in Reihenfolge, ref' (-not $ok.err -and $ok.data.tickets.Count -eq 2 -and $ok.data.tickets[1].ref -eq 'b') $ok.text
+    $ga = (Tool 'get_ticket' @{ ticket = $ka }).data
+    Check '#554 Kommentar mit Originalautor und -datum' ($ga.comments[0].original_author -eq 'Jane Doe' -and $ga.comments[0].original_date -like '2024-01-02*') ($ga.comments | ConvertTo-Json -Compress -Depth 4)
+    Check '#554 add_comment: Autor mit Bidi-Zeichen -> bad_args' ((Code (Tool 'add_comment' @{ ticket = $ka; body = 'x'; original_author = "a$([char]0x202E)b" })) -eq 'bad_args')
+    $up = Tool 'update_ticket' @{ ticket = $kb; rank_before = $ka; sprint = 'backlog' }
+    Check '#554 update_ticket: Rang, Sprint' (-not $up.err) $up.text
+    $cl = Tool 'clone_ticket' @{ ticket = $kb; with_links = $true; with_comments = $true }
+    Check '#554 clone_ticket: ohne externe Kennung, mit Verknuepfungen' (-not $cl.err -and $null -eq $cl.data.ticket.external_id -and @((Tool 'get_ticket' @{ ticket = $cl.data.ticket.key }).data.links).Count -ge 1) $cl.text
+    $lid = (@((Tool 'get_ticket' @{ ticket = $kb }).data.links) | Where-Object kind -eq 'ticket' | Select-Object -First 1).id
+    $ul = Tool 'unlink_ticket' @{ ticket = $kb; link = $lid }
+    Check '#554 unlink_ticket mit undo' (-not $ul.err -and $ul.data.undo.tool -eq 'link_ticket') $ul.text
+    if (-not $ul.err) { $ur = Tool $ul.data.undo.tool $ul.data.undo.arguments; Check '#554 unlink_ticket: undo stellt wieder her' (-not $ur.err) $ur.text }
+    $te = Tool 'log_time' @{ ticket = $ka; duration = '1h' }
+    $ue = Tool 'update_time_entry' @{ entry = $te.data.entry.id; duration = '30m' }
+    Check '#554 update_time_entry: eigener Eintrag' (-not $ue.err -and $ue.data.entry.minutes -eq 30 -and $ue.data.entry.origin -eq 'agent') $ue.text
+    Check '#554 update_time_entry: unbekannt -> not_found' ((Code (Tool 'update_time_entry' @{ entry = 987654; duration = '1m' })) -eq 'not_found')
+    Check '#554 delete_time_entry ohne Schalter -> forbidden' ((Code (Tool 'delete_time_entry' @{ entry = $te.data.entry.id })) -eq 'forbidden')
+    $hp = Tool 'get_ticket' @{ ticket = $imk; history = $true; history_limit = 2 }
+    Check '#554 get_ticket: Verlauf seitenweise mit Quelle import' (-not $hp.err -and $hp.data.history_paged.page -eq 1 -and $hp.data.history_paged.total -ge 2 -and @((Tool 'get_ticket' @{ ticket = $imk; history = $true }).data.history_paged.entries | Where-Object source -eq 'import').Count -eq 1) $hp.text
+    Check '#554 restore_ticket: nicht im Papierkorb -> bad_args' ((Code (Tool 'restore_ticket' @{ ticket = $ka })) -eq 'bad_args')
+    # Lese-Kommandozeile (I17): stdout JSON, Fehler auf stderr, Exit-Codes
+    $cliRun = {
+      param([string]$argline)
+      $psi = New-Object System.Diagnostics.ProcessStartInfo
+      $psi.FileName = "$dir\paneldeck.exe"; $psi.Arguments = $argline
+      $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+      $psi.StandardOutputEncoding = [Text.Encoding]::UTF8; $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+      $p = [System.Diagnostics.Process]::Start($psi)
+      $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+      if (-not $p.WaitForExit(20000)) { $p.Kill(); return [pscustomobject]@{ code = -1; out = ''; err = 'TIMEOUT' } }
+      [pscustomobject]@{ code = $p.ExitCode; out = $o.Result; err = $e.Result }
+    }
+    $cg = & $cliRun "tickets get $imk --history --json"
+    $cgj = $null; try { $cgj = $cg.out | ConvertFrom-Json } catch {}
+    Check '#554 CLI tickets get: JSON auf stdout, Exit 0' ($cg.code -eq 0 -and $cgj.key -eq $imk -and $null -ne $cgj.history_paged -and $cg.out -notmatch [char]27) "$($cg.code) $($cg.err)"
+    $cs = & $cliRun 'tickets search --project PAN --query "external_id = OLD-560"'
+    $csj = $null; try { $csj = $cs.out | ConvertFrom-Json } catch {}
+    Check '#554 CLI tickets search mit query' ($cs.code -eq 0 -and $csj.total -eq 1) "$($cs.code) $($cs.err)"
+    $cn = & $cliRun 'tickets get PAN-99999'
+    Check '#554 CLI: Fehler auf stderr, stdout leer, Exit 1' ($cn.code -eq 1 -and $cn.out.Trim() -eq '' -and $cn.err -like '*not_found*') "$($cn.code) $($cn.err)"
+    $cu = & $cliRun 'tickets delete PAN-1'
+    Check '#554 CLI: unbekannter Befehl -> Exit 2' ($cu.code -eq 2 -and $cu.out.Trim() -eq '') "$($cu.code) $($cu.err)"
+    $outF = "$work\cli-export.json"; Set-Content -LiteralPath $outF -Value 'keep' -Encoding ASCII
+    $ce = & $cliRun "tickets export --project PAN --out `"$outF`""
+    Check '#554 CLI export: vorhandene Datei nicht ueberschrieben' ($ce.code -eq 1 -and $ce.err -like '*exists*' -and (Get-Content -LiteralPath $outF -Raw).Trim() -eq 'keep') "$($ce.code) $($ce.err)"
+    $ce2 = & $cliRun "tickets export --project PAN --out `"$outF`" --force"
+    Check '#554 CLI export --force schreibt' ($ce2.code -eq 0 -and (Get-Content -LiteralPath $outF -Raw).Trim() -ne 'keep') "$($ce2.code) $($ce2.err)"
+    # Export (Teil A, export_project; die Kommandozeile haengt alle Seiten an) mit der Import-Herkunft wie get_ticket (Fund 9).
+    $cej = $null; try { $cej = [IO.File]::ReadAllText($outF) | ConvertFrom-Json } catch {}
+    $ceI = @($cej.tickets | Where-Object { $_.key -eq $imk }) | Select-Object -First 1
+    $ceA = @($cej.tickets | Where-Object { $_.key -eq $ka }) | Select-Object -First 1
+    Check '#554 CLI export: Import-Herkunft und Originalautor, ohne page/next_page' ($null -ne $cej -and $null -ne $cej.schema -and $null -ne $ceI -and $null -ne $ceA -and $ceI.imported -eq $true -and $ceI.external_id -eq 'OLD-559' -and $ceI.resolved_at -like '2024-03-05*' -and $ceA.comments[0].original_author -eq 'Jane Doe' -and $cej.PSObject.Properties.Name -notcontains 'next_page') "$(@($cej.tickets).Count) $($ce2.err)"
+    # Gespeicherter Filter (Teil A: „Smoke offen“ = statusCategory != done) mit query: $ka ist offen, $imk erledigt.
+    $cf = & $cliRun "tickets search --project PAN --filter `"Smoke offen`" --query `"key = $ka`""
+    $cfj = $null; try { $cfj = $cf.out | ConvertFrom-Json } catch {}
+    $cf2 = & $cliRun "tickets search --project PAN --filter `"Smoke offen`" --query `"key = $imk`""
+    $cf2j = $null; try { $cf2j = $cf2.out | ConvertFrom-Json } catch {}
+    Check '#554 CLI tickets search --filter mit query' ($cf.code -eq 0 -and $cfj.total -eq 1 -and $cfj.filter.name -eq 'Smoke offen' -and $cf2.code -eq 0 -and $cf2j.total -eq 0) "$($cf.code) $($cf.err) $($cf2.err)"
+    $ch = & $cliRun 'tickets --help --lang de'
+    Check '#554 CLI --help deutsch' ($ch.code -eq 0 -and $ch.out -like '*Aufruf*') "$($ch.code) $($ch.err)"
+
     Write-Host "== Aufgaben-Werkzeuge: Expertenmodus, Stufe Nur lesen" -ForegroundColor Cyan
     Set-Level 'Read'
     $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
     Check 'Expert + Nur lesen: Ticket-Lesewerkzeuge ja, schreibende nein' ($names -contains 'get_ticket' -and $names -contains 'search_tickets' -and $names -notcontains 'create_ticket' -and $names -notcontains 'link_terminal')
     Check 'Expert + Nur lesen: create_ticket verboten' ((Code (Tool 'create_ticket' @{ project = 'PAN'; type = 'Task'; title = 'x' })) -eq 'forbidden')
     Check 'Expert + Nur lesen: get_ticket liest' ((Tool 'get_ticket' @{ ticket = 'PAN-1' }).data.key -eq 'PAN-1')
-    Check 'Expert + Nur lesen: list_sprints, list_versions und query lesen' ($names -contains 'list_sprints' -and $names -contains 'get_sprint' -and $names -contains 'list_versions' -and (Tool 'list_sprints' @{ project = 'PAN' }).data.total -eq 1 -and (Tool 'search_tickets' @{ query = 'type = Task' }).data.total -ge 1)
+    # Der Struktur-Block (#554 A) legt in PAN den geplanten „Smoke-Sprint“ an: nur den aktiven Sprint zaehlen.
+    $lsR = Tool 'list_sprints' @{ project = 'PAN'; state = 'active' }
+    Check 'Expert + Nur lesen: list_sprints, list_versions und query lesen' ($names -contains 'list_sprints' -and $names -contains 'get_sprint' -and $names -contains 'list_versions' -and $lsR.data.total -eq 1 -and $lsR.data.sprints[0].name -eq 'Sprint 1' -and (Tool 'search_tickets' @{ query = 'type = Task' }).data.total -ge 1) $lsR.text
     Check 'Expert + Nur lesen: get_sprint und list_versions lesen' ((Tool 'get_sprint' @{ project = 'PAN'; sprint = 'Sprint 1' }).data.sprint.state -eq 'active' -and (Tool 'list_versions' @{ project = 'PAN' }).data.versions_total -ge 1)
     Write-Host "== Wartung: maintenance_report, Archiv, busy (#308)" -ForegroundColor Cyan
     # Zweites Projekt MNT mit bekannten Problemen: MNT-1 nie begonnen und alt (ignoriert), MNT-2 in Arbeit und alt, MNT-3/MNT-4
@@ -1276,7 +1876,9 @@ c.close()
   Set-Level 'Read'
   $i = Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } }
   $ins = [string]$i.result.instructions
-  Check 'initialize: instructions nennt whoami und Werkzeuge der Stufe Nur lesen' ($ins -match 'whoami' -and $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins -match 'Read only') ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  Check 'initialize: instructions nennt whoami und die Stufe Nur lesen, ohne Werkzeugliste (#453)' ($ins -match 'whoami' -and $ins -match 'Your level: Read only' -and -not $ins.Contains('- `list_sessions` (') -and -not $ins.Contains('- `send_text` (') -and $ins.Length -le 2048) ($ins.Substring(0, [Math]::Min(200, $ins.Length)))
+  $tl = Rpc 'tools/list'; $tn = @($tl.result.tools | ForEach-Object name)
+  Check 'tools/list (Nur lesen): list_sessions ja, send_text nein' ($tn -contains 'list_sessions' -and $tn -notcontains 'send_text')
   $ver = [string]$i.result.serverInfo.version
   $spFile = "$data\system-prompt.md"
   [IO.File]::WriteAllText($spFile, 'Eigener Prompt {{version}} / {{level}} / {{gibtsnicht}}', (New-Object Text.UTF8Encoding $true))
@@ -1353,6 +1955,29 @@ c.close()
   Check 'Fehlermeldung beachtet --lang trotz Fehler' ($ue.code -eq 2 -and $ue.err -match 'Unbekannte Option') $ue.err
   $me = Run-Exe 'mcp --tray'
   Check 'mcp-Fehler nur auf stderr (stdout bleibt leer)' ($me.code -eq 2 -and $me.out -eq '' -and $me.err -match '--tray') "$($me.out)|$($me.err)"
+  # #460 Teil 4: Werkzeug-Profil der Bruecke (mcp --tools) – nur ein Filter von tools/list, keine Grenze
+  $tw = Run-Exe '--tools core'
+  Check '--tools ohne mcp: Exit-Code 2 (#460)' ($tw.code -eq 2 -and $tw.err -match '--tools') "$($tw.code) $($tw.err)"
+  $tn = Run-Exe 'mcp --tools core,gibts_nicht'
+  Check 'mcp --tools mit unbekanntem Werkzeug: Exit-Code 2, nennt es (#460)' ($tn.code -eq 2 -and $tn.err -match 'gibts_nicht' -and $tn.out -eq '') "$($tn.code) $($tn.err)"
+  $keepB = $script:bridge
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = "$dir\paneldeck.exe"; $psi.Arguments = 'mcp --tools core'
+  $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+  $script:bridge = [System.Diagnostics.Process]::Start($psi); $script:rpc = 0
+  try {
+    [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+    $core = @('overview', 'whoami', 'list_sessions', 'get_session', 'read_terminal', 'wait_for_status', 'wait_for_output', 'send_text', 'send_keys', 'run_command', 'queue_prompt', 'create_session', 'find_tool', 'help')
+    $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+    Check 'mcp --tools core: tools/list nur mit Werkzeugen aus core (#460)' ($names.Count -ge 3 -and ($names -contains 'whoami') -and -not ($names | Where-Object { $core -notcontains $_ })) ($names -join ',')
+    $hid = Tool 'list_todos'
+    Check 'mcp --tools core: ausgeblendetes Werkzeug ist trotzdem aufrufbar (kein unknown_tool) (#460)' ($hid.data.error.reason -ne 'unknown_tool') $hid.text
+  } finally {
+    try { $script:bridge.StandardInput.Close(); [void]$script:bridge.WaitForExit(3000) } catch {}
+    if (-not $script:bridge.HasExited) { $script:bridge.Kill() }
+    $script:bridge = $keepB; $script:rpc = 0
+  }
 
   # Standard-Hub (Stufe Aus) + Hub mit --data-dir + Hub mit --profile p1 + Hub mit PANELDECK_DATA, alle gleichzeitig
   Set-Level 'Off'
@@ -1365,6 +1990,11 @@ c.close()
   Check 'mcp --profile im Hub-Terminal: Profil unter der Basis dieses Hubs' ($hpq.code -eq 'hub_not_running' -and $hpq.text -match [regex]::Escape("$dd\profiles\q")) $hpq.text
   $nf = Probe-Bridge "mcp --data-dir `"$work\leer`""
   Check 'mcp mit leerem Ordner: hub_not_running nennt den Ordner' ($nf.code -eq 'hub_not_running' -and $nf.text -match [regex]::Escape("$work\leer")) $nf.text
+  # #554 Lese-Kommandozeile: Stufe Aus -> mcp_disabled, kein Hub -> hub_not_running; stdout leer, Exit 1
+  $tko = Run-Exe "tickets get PAN-1 --data-dir `"$dd`""
+  Check '#554 CLI tickets bei Stufe Aus -> mcp_disabled auf stderr, Exit 1' ($tko.code -eq 1 -and $tko.out.Trim() -eq '' -and $tko.err -like '*mcp_disabled*') "$($tko.code) $($tko.err)"
+  $tkn = Run-Exe "tickets get PAN-1 --data-dir `"$work\leer`""
+  Check '#554 CLI tickets ohne Hub -> hub_not_running auf stderr, Exit 1' ($tkn.code -eq 1 -and $tkn.out.Trim() -eq '' -and $tkn.err -like '*hub_not_running*') "$($tkn.code) $($tkn.err)"
   $p1 = "$data\profiles\p1"
   $hp = Start-ExtraHub '--profile p1' $p1
   Check 'Hub mit --profile p1 laeuft parallel zum Standard-Hub' ((Test-Path "$p1\ipc.json") -and -not $hp.HasExited -and -not $script:hub.HasExited)
@@ -1401,7 +2031,17 @@ c.close()
     extra_windows = @([ordered]@{ id = 2; tab = 'terminals'; project = 1; focused = 900 })
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+  # Nur fuer diesen Abschnitt: Agenten duerfen Dateien oeffnen (editor_open mit window_id, #574); danach wieder zurueckgesetzt.
+  $w3Ed = $null
+  $w3Set = { param($ed)
+    $f = "$data\settings.json"; $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    if ($null -eq $ed) { $j.PSObject.Properties.Remove('editor') } else { $j | Add-Member -Force editor $ed }
+    [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  }
+  if (Test-Path "$data\settings.json") { $w3Ed = ([IO.File]::ReadAllText("$data\settings.json").TrimStart([char]0xFEFF) | ConvertFrom-Json).editor }
+  $script:prestart = { & $w3Set ([pscustomobject]@{ agent_open = $true }) }
   Set-Level 'Control' -Tray
+  $script:prestart = $null
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 4
   $w2 = ((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq 900 })
@@ -1414,6 +2054,40 @@ c.close()
   $kx = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-F' }
   Check 'create_session von aussen: Hauptfenster (window = 0)' (((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kx.data.id }).window -eq 0)
   [void](InA 'close_session' @{ session = $K2 }); [void](Tool 'close_session' @{ session = $kx.data.id })
+  # #574: Fensternummern nach aussen ab 1 (gespeichertes Fenster 2 = #3), Ziel ueber window_id, unbekannte Nummer legt nichts an
+  $lw = Tool 'list_windows'
+  Check 'list_windows: Hauptfenster 1 und wiederhergestelltes Fenster 3 (#574)' ((@($lw.data.windows | ForEach-Object window_id) -join ',') -eq '1,3' -and $lw.data.windows[1].main -eq $false) $lw.text
+  Check 'list_sessions: window_id = window + 1 (#574)' ($w2.window_id -eq 3) ($w2 | ConvertTo-Json -Compress)
+  $lwA = InA 'list_windows' @{}
+  Check 'list_windows aus Fenster 3: yours nur dort (#574)' ((@($lwA.structuredContent.windows | Where-Object yours | ForEach-Object window_id) -join ',') -eq '3') ($lwA | ConvertTo-Json -Compress -Depth 6)
+  $wa = InA 'whoami' @{}
+  Check 'whoami aus Fenster 3: window_id 3 (#574)' ($wa.structuredContent.window_id -eq 3) ($wa | ConvertTo-Json -Compress -Depth 6)
+  $kw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Von-aussen-W3'; window_id = 3 }
+  $kwL = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $kw.data.id }
+  Check 'create_session window_id = 3 von aussen: dort angelegt, Projekt wie sonst (#574)' (-not $kw.err -and $kw.data.window_id -eq 3 -and $kwL.window -eq 2 -and $kwL.project -eq 'Standard') $kw.text
+  $km = InA 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'A-nach-1'; window_id = 1 }
+  Check 'create_session window_id = 1 aus Fenster 3: Hauptfenster, weiter Kind des Agenten (#574)' ($km.structuredContent.window_id -eq 1 -and $km.structuredContent.parent -eq 900) ($km | ConvertTo-Json -Compress -Depth 5)
+  [void](InA 'close_session' @{ session = $km.structuredContent.id }); [void](Tool 'close_session' @{ session = $kw.data.id })
+  $n0 = @((Tool 'list_sessions').data.sessions).Count
+  $uw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'Nirgends'; window_id = 2 }
+  Check 'create_session unbekannte window_id -> window_not_found, Hinweis auf list_windows (#574)' ((Code $uw) -eq 'window_not_found' -and $uw.text -match 'list_windows' -and $uw.data.error.reason -eq 'window_not_found') $uw.text
+  foreach ($bad in @(0, -1, '3', 1.5)) {
+    Check "create_session window_id = $bad ($($bad.GetType().Name)) -> bad_args (#574)" ((Code (Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; window_id = $bad })) -eq 'bad_args')
+  }
+  Check 'create_session mit falscher window_id legt nichts an (#574)' (@((Tool 'list_sessions').data.sessions).Count -eq $n0)
+  # Zuletzt, weil Fenster 3 danach den Editor statt des Terminal Hub zeigt: Datei dort zeigen, Fenster 1 behaelt seinen Reiter.
+  $w3File = "$work\fenster3.txt"; [IO.File]::WriteAllText($w3File, "eins`r`n", (New-Object Text.UTF8Encoding $false))
+  $tabs0 = @((Tool 'list_windows').data.windows)
+  $tab1 = ($tabs0 | Where-Object { $_.window_id -eq 1 }).tab
+  Check 'list_windows: Fenster 3 zeigt vorher nicht den Editor (#574)' ($tab1 -and $tab1 -ne 'editor' -and ($tabs0 | Where-Object { $_.window_id -eq 3 }).tab -eq 'terminals') ($tabs0 | ConvertTo-Json -Compress)
+  Check 'editor_open unbekannte window_id -> window_not_found (#574)' ((Code (Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 2 })) -eq 'window_not_found')
+  $eo3 = Tool 'editor_open' @{ path = $w3File; show = $true; window_id = 3 }
+  $tabs1 = @((Tool 'list_windows').data.windows)
+  Check 'editor_open window_id = 3, show: Fenster 3 zeigt den Editor, Reiter von Fenster 1 unveraendert (#574)' (-not $eo3.err -and ($tabs1 | Where-Object { $_.window_id -eq 3 }).tab -eq 'editor' -and ($tabs1 | Where-Object { $_.window_id -eq 1 }).tab -eq $tab1) "$($eo3.text) $($tabs1 | ConvertTo-Json -Compress)"
+  # Spuren fuer die folgenden Abschnitte entfernen: Schalter zurueck, die offene Datei vergessen.
+  Stop-Hub
+  & $w3Set $w3Ed
+  Remove-Item -LiteralPath "$data\editor-state.json" -ErrorAction SilentlyContinue
 
   Write-Host "== Chat-Sitzung (#63): Wiederherstellung aus state.json, kind/model, Terminal-Werkzeuge" -ForegroundColor Cyan
   Stop-Hub
@@ -1421,8 +2095,10 @@ c.close()
     sessions = @(
       [ordered]@{ id = 950; name = 'Smoke-Chat'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
       [ordered]@{ id = 951; name = 'Smoke-Term'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 },
-      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } })
-    next_id = 953; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 952; name = 'Smoke-Big'; custom_name = $true; cwd = "$proj"; project = 1; kind = 'chat'; chat = [ordered]@{ server = 'echo'; model = 'smoke-model' } },
+      # #533: als Administrator gespeichert - beim Programmstart wartet sie (keine UAC-Abfrage), Agenten steuern sie nie.
+      [ordered]@{ id = 953; name = 'Smoke-Admin'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; admin = $true })
+    next_id = 954; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   New-Item -ItemType Directory -Force "$data\chats" | Out-Null
   $hist = [ordered]@{ version = 1; messages = @([ordered]@{ role = 'user'; content = 'hi'; ts = 1 }, [ordered]@{ role = 'assistant'; content = 'smoke-answer'; ts = 2 }) }
@@ -1440,6 +2116,11 @@ c.close()
   Check 'list_sessions: wiederhergestelltes Terminal hat kind = terminal' ($te.kind -eq 'terminal' -and $null -eq $te.model) ($te | ConvertTo-Json -Compress)
   Check 'read_terminal auf einem Chat -> not_a_terminal' ((Code (Tool 'read_terminal' @{ session = 950 })) -eq 'not_a_terminal')
   Check 'send_text auf einem Chat -> not_a_terminal' ((Code (Tool 'send_text' @{ session = 950; text = 'x' })) -eq 'not_a_terminal')
+  $ad = $ss | Where-Object { $_.id -eq 953 }
+  Check 'list_sessions: Administrator-Sitzung (#533) admin = true, wartet (kein Start beim Programmstart)' ($ad.admin -eq $true -and $ad.status -eq 'exited' -and $te.admin -eq $false) ($ad | ConvertTo-Json -Compress)
+  Check 'send_text auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_text' @{ session = 953; text = 'x' })) -eq 'admin_profile')
+  Check 'send_keys auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'send_keys' @{ session = 953; keys = @('enter') })) -eq 'admin_profile')
+  Check 'close_session auf eine Administrator-Sitzung -> admin_profile (#533)' ((Code (Tool 'close_session' @{ session = 953 })) -eq 'admin_profile')
   Check 'Chatverlauf chats/950.json bleibt beim Start erhalten' ([IO.File]::ReadAllText("$data\chats\950.json") -match 'smoke-answer')
 
   Write-Host "== Fortsetzen nach Neustart (#302): Programmstart mit Fortsetzen/Aus/Auswaehlen" -ForegroundColor Cyan
@@ -1450,7 +2131,7 @@ c.close()
   # Je Sitzung ein eigener Arbeitsordner (die Zeilen in calls.txt unterscheiden sich an cwd=). Konversationen liegen im
   # Schein-Profil unter .claude\projects\<Ordnername> (wie Claude Code: alles ausser a-z A-Z 0-9 wird '-').
   $rsDirs = @{}
-  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
+  foreach ($n in 'r302-cont', 'r302-empty', 'r302-pick', 'r302-off', 'r535-own', 'r535-gone', 'r535-noid') { $rsDirs[$n] = (New-Item -ItemType Directory -Force "$work\$n").FullName.TrimEnd('\') }
   $slugOf = { param($p) $p -replace '[^A-Za-z0-9]', '-' }
   $u8r = New-Object Text.UTF8Encoding $false
   foreach ($n in 'r302-cont', 'r302-off') {
@@ -1458,13 +2139,28 @@ c.close()
     New-Item -ItemType Directory -Force $pd | Out-Null
     [IO.File]::WriteAllText((Join-Path $pd "$([guid]::NewGuid()).jsonl"), '{"type":"user","message":{"role":"user","content":"smoke 302"}}' + "`n", $u8r)
   }
+  # #535 (Eigene Konversation fortsetzen): A und B teilen sich einen Ordner, in dem eine dritte Konversation die neueste ist;
+  # die von R535-Gone ist geloescht (ihr Ordner projects ist lesbar), von R535-NoId ist keine ID bekannt.
+  $id535 = @{ A = "$([guid]::NewGuid())"; B = "$([guid]::NewGuid())"; Neu = "$([guid]::NewGuid())"; Gone = "$([guid]::NewGuid())" }
+  $file535 = { param($n, $id) Join-Path (Join-Path "$($script:iso.Profile)\.claude\projects" (& $slugOf $rsDirs[$n])) "$id.jsonl" }
+  foreach ($x in @(@('r535-own', $id535.A), @('r535-own', $id535.B), @('r535-own', $id535.Neu), @('r535-gone', "$([guid]::NewGuid())"), @('r535-noid', "$([guid]::NewGuid())"))) {
+    $f535 = & $file535 $x[0] $x[1]; New-Item -ItemType Directory -Force (Split-Path $f535) | Out-Null
+    [IO.File]::WriteAllText($f535, '{"type":"user","message":{"role":"user","content":"smoke 535"}}' + "`n", $u8r)
+    if ($x[1] -ne $id535.Neu) { (Get-Item -LiteralPath $f535).LastWriteTime = (Get-Date).AddHours(-1) }
+  }
+  $own535 = { param($i, $name, $dir, $conv)
+    $o = [ordered]@{ id = $i; name = $name; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs[$dir]; project = 1; claude = $true; claude_resume_mode = 'own' }
+    if ($conv) { $o.claude_session = $conv; $o.claude_started = $true; $o.transcript = (& $file535 $dir $conv) }
+    $o }
   $st = [ordered]@{
     sessions = @(
       [ordered]@{ id = 970; name = 'R302-Cont'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-cont']; project = 1; claude = $true },
       [ordered]@{ id = 971; name = 'R302-Empty'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-empty']; project = 1; claude = $true },
       [ordered]@{ id = 972; name = 'R302-Pick'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-pick']; project = 1; claude = $true; claude_resume_mode = 'pick' },
-      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' })
-    next_id = 974; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+      [ordered]@{ id = 973; name = 'R302-Off'; custom_name = $true; shell_id = 'powershell'; cwd = $rsDirs['r302-off']; project = 1; claude = $true; claude_continue = $false; claude_resume_mode = 'off' },
+      (& $own535 974 'R535-A' 'r535-own' $id535.A), (& $own535 975 'R535-B' 'r535-own' $id535.B),
+      (& $own535 976 'R535-Gone' 'r535-gone' $id535.Gone), (& $own535 977 'R535-NoId' 'r535-noid' ''))
+    next_id = 978; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
   }
   [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8r)
   Set-Level 'Control' -Tray
@@ -1490,11 +2186,75 @@ c.close()
   Check 'Programmstart, Auswaehlen ohne Konversation: ohne Rueckfrage neu (#302)' ($lp -and $lp -notmatch '--cont|--sess|--resu') "line='$lp'"
   $lo = & $lineOf 'r302-off' 973
   Check 'Programmstart, Aus: neu trotz Konversation im Ordner (#302)' ($lo -and $lo -notmatch '--cont|--sess|--resu') "line='$lo'"
+  # #535: die Befehlszeile steht im Terminal der Sitzung (zwei Sitzungen teilen sich den Ordner, cwd= reicht hier nicht).
+  $scr535 = { param($sid)
+    for ($w = 0; $w -lt 40; $w++) {
+      $x = (Tool 'read_terminal' @{ session = $sid; lines = 60 }).data.text -replace '\s+', ''
+      if ($x -match 'FakeClaude') { return $x }
+      Start-Sleep -Milliseconds 500
+    }
+    $x }
+  $a5 = & $scr535 974; $b5 = & $scr535 975; $g5 = & $scr535 976; $n5 = & $scr535 977
+  Check 'Eigene Konversation: A setzt im geteilten Ordner A fort (--resume, nicht --continue) (#535)' ($a5 -match "--resume$($id535.A)" -and $a5 -notmatch '--continue') $a5
+  Check 'Eigene Konversation: B setzt im geteilten Ordner B fort (#535)' ($b5 -match "--resume$($id535.B)" -and $b5 -notmatch '--continue') $b5
+  Check 'Eigene Konversation geloescht: neu, weder --resume noch --continue (#535)' ($g5 -match 'FakeClaude' -and $g5 -notmatch '--resume|--continue') $g5
+  Check 'Eigene Konversation ohne bekannte ID: wie Fortsetzen (--continue) (#535)' ($n5 -match '--continue' -and $n5 -notmatch '--resume') $n5
+  # #455: wie die Claude-Sitzungen zurueckkamen (fortgesetzt bzw. neu); geprueft nach dem Beenden unten.
+  $rl = @((Tool 'list_sessions').data.sessions)
+  $script:r455 = @{ cont = ($rl | Where-Object { $_.id -eq 970 }).restored_as; off = ($rl | Where-Object { $_.id -eq 973 }).restored_as }
   # Die Sitzungen behalten ihren Modus (state.json bleibt lesbar fuer aeltere Versionen: claude_continue)
   Stop-Hub
   $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
   $sp = $sj.sessions | Where-Object { $_.id -eq 972 }; $so = $sj.sessions | Where-Object { $_.id -eq 973 }; $sc = $sj.sessions | Where-Object { $_.id -eq 970 }
   Check 'state.json: claude_resume_mode bleibt (pick/off), claude_continue fuer aeltere Versionen (#302)' ($sp.claude_resume_mode -eq 'pick' -and $so.claude_resume_mode -eq 'off' -and $so.claude_continue -eq $false -and $null -eq $sc.claude_resume_mode) ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
+  $s5 = @{}; foreach ($i in 974, 975) { $s5[$i] = $sj.sessions | Where-Object { $_.id -eq $i } }
+  Check 'state.json: Modus own und die IDs von A und B bleiben, claude_continue nicht false (#535)' ($s5[974].claude_resume_mode -eq 'own' -and $s5[974].claude_session -eq $id535.A -and $s5[975].claude_session -eq $id535.B -and $s5[974].claude_continue -ne $false) ($s5[974] | ConvertTo-Json -Compress)
+  Check 'list_sessions nach Programmstart (#455): Claude fortgesetzt = restored_as claude_resumed' ($script:r455.cont -eq 'claude_resumed' -and $script:r455.off -eq 'claude_new') "cont=$($script:r455.cont) off=$($script:r455.off)"
+
+  Write-Host "== Herkunft und Wiederherstellung nach Neustart (#450, #455)" -ForegroundColor Cyan
+  # Agent in 990 legte 991 an; 992 legte ein externer Agent an; 993 gehoerte einer geschlossenen Sitzung; 994 nennt einen
+  # Anleger, den es nicht gibt; 996 hat einen unlesbaren Wert; 995 hat einen eigenen Startbefehl (#422).
+  $st = [ordered]@{
+    sessions = @(
+      [ordered]@{ id = 990; name = 'R450-Agent'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1 },
+      [ordered]@{ id = 991; name = 'R450-Kind'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 990 },
+      [ordered]@{ id = 992; name = 'R450-Extern'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'external' },
+      [ordered]@{ id = 993; name = 'R450-Waise'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'closed' },
+      [ordered]@{ id = 994; name = 'R450-Fremd'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 42 },
+      [ordered]@{ id = 995; name = 'R455-Start'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; startup = 'echo r455-startbefehl' },
+      [ordered]@{ id = 996; name = 'R450-Kaputt'; custom_name = $true; shell_id = 'powershell'; cwd = "$proj"; project = 1; agent_creator = 'irgendwer' })
+    next_id = 997; projects = @([ordered]@{ id = 1; name = 'Standard' }); active_project = 1
+  }
+  [IO.File]::WriteAllText("$data\state.json", ($st | ConvertTo-Json -Depth 8), $u8r)
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 4
+  $ss = @((Tool 'list_sessions').data.sessions); $row = { param($i) $ss | Where-Object { $_.id -eq $i } }
+  $k = & $row 991
+  Check 'Neustart (#450): Kind behaelt created_by_agent und parent' ($k.created_by_agent -eq $true -and $k.parent -eq 990) ($k | ConvertTo-Json -Compress)
+  Check 'Neustart (#450): extern/geschlossen/fehlender Anleger -> vom Agenten, aber ohne parent' (@(992, 993, 994 | Where-Object { (& $row $_).created_by_agent -eq $true -and $null -eq (& $row $_).parent }).Count -eq 3) ((992, 993, 994 | ForEach-Object { & $row $_ }) | ConvertTo-Json -Compress)
+  Check 'Neustart (#450): Nutzer-Sitzung und unlesbarer Wert -> nicht vom Agenten' ((& $row 990).created_by_agent -eq $false -and (& $row 996).created_by_agent -eq $false)
+  Check 'Neustart (#455): restored = true mit restored_at, Shell ohne Startbefehl = shell' ($k.restored -eq $true -and [long]$k.restored_at -gt 1700000000 -and $k.restored_as -eq 'shell') ($k | ConvertTo-Json -Compress)
+  Check 'Neustart (#455): Shell mit eigenem Startbefehl = startup_command' ((& $row 995).restored_as -eq 'startup_command') ((& $row 995) | ConvertTo-Json -Compress)
+  Check 'Neustart (#447): Shells haben input_draft = null' (@($ss | Where-Object { $null -ne $_.input_draft }).Count -eq 0)
+  $wk = InS 990 'whoami' @{}
+  Check 'Neustart (#450): whoami des Agenten in 990 nennt sein Kind wieder (nur dieses)' ((@($wk.structuredContent.children) -join ',') -eq '991') ($wk | ConvertTo-Json -Compress -Depth 5)
+  foreach ($i in 991, 993, 994, 996) { Check "Neustart (#450): externer Agent darf $i nicht schliessen" ((Code (Tool 'close_session' @{ session = $i })) -eq 'forbidden') }
+  foreach ($i in 993, 994, 992) {
+    $c = InS 990 'close_session' @{ session = $i }
+    Check "Neustart (#450): Agent in 990 erbt $i nicht (forbidden)" ($c.isError -eq $true -and $c.content[0].text -like 'forbidden*') ($c | ConvertTo-Json -Compress -Depth 5)
+  }
+  $c = InS 990 'close_session' @{ session = 991 }
+  Check 'Neustart (#450): Agent in 990 schliesst sein Kind wieder' ($c.isError -ne $true) ($c | ConvertTo-Json -Compress -Depth 5)
+  Check 'Neustart (#450): externer Agent schliesst seine Sitzung 992 wieder' (-not (Tool 'close_session' @{ session = 992 }).err)
+  # Neu angelegt (extern) und hart beendet: die Herkunft steht sofort in state.json.
+  $nw = Tool 'create_session' @{ shell = 'powershell'; cwd = "$proj"; name = 'R450-Neu' }; $N = $nw.data.id
+  $nr = (Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $N }
+  Check 'Neu angelegt (#455): restored = false' ($nr.restored -eq $false -and $null -eq $nr.restored_at) ($nr | ConvertTo-Json -Compress)
+  Stop-Hub
+  $sj = [IO.File]::ReadAllText("$data\state.json").TrimStart([char]0xFEFF) | ConvertFrom-Json
+  $sn = $sj.sessions | Where-Object { $_.id -eq $N }; $s9 = $sj.sessions | Where-Object { $_.id -eq 990 }; $s4 = $sj.sessions | Where-Object { $_.id -eq 994 }
+  Check 'state.json (#450): agent_creator = "external" sofort gespeichert, Nutzer-Sitzung ohne Feld, fehlender Anleger -> "closed"' ($sn.agent_creator -eq 'external' -and -not ($s9.PSObject.Properties.Name -contains 'agent_creator') -and $s4.agent_creator -eq 'closed') ($sj.sessions | ConvertTo-Json -Compress -Depth 4)
   [IO.File]::WriteAllText("$data\state.json", $prevState, $u8r)
 
   Write-Host "== Chats ueber MCP (#63): Fake-Ollama-Server, create_session kind=chat, send_chat_message, read_chat" -ForegroundColor Cyan
@@ -1587,10 +2347,14 @@ c.close()
   if ($FakeLlama) {
     $llDir = New-Item -ItemType Directory -Force "$work\llama"; $llModels = New-Item -ItemType Directory -Force "$work\llama\models"
     Copy-Item $FakeLlama "$llDir\llama-server.exe"
+    Copy-Item $FakeLlama "$llDir\llama-fit-params.exe"   # #409: der Ersatz antwortet unter diesem Namen wie llama-fit-params
     [IO.File]::WriteAllBytes("$llModels\Smoke-Llama-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
     $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPort = $pl.LocalEndpoint.Port; $pl.Stop()
+    # Agentenmodus (#328): zweites Modell mit Jinja (Werkzeuge), 3 Plaetzen und 393216 Kontext (= 131072 je Platz).
+    [IO.File]::WriteAllBytes("$llModels\Smoke-Agent-8B-Q4_K_M.gguf", [byte[]](0x47, 0x47, 0x55, 0x46, 3, 0, 0, 0))
+    $pl = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $pl.Start(); $llPortA = $pl.LocalEndpoint.Port; $pl.Stop()
     $jp = { param($x) ([string]$x) -replace '\\', '\\' }
-    $llamaPart = ',{"id":"srv-llama","name":"FakeLlama","kind":"llamacpp","url":"","llamacpp":{"program":"' + (& $jp "$llDir\llama-server.exe") + '","model_dirs":["' + (& $jp "$llModels") + '"]},"models":[{"name":"smoke-llama","level":"Read","level_chosen":true,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Llama-8B-Q4_K_M.gguf") + '","port":' + $llPort + '}}]}'
+    $llamaPart = ',{"id":"srv-llama","name":"FakeLlama","kind":"llamacpp","url":"","llamacpp":{"program":"' + (& $jp "$llDir\llama-server.exe") + '","model_dirs":["' + (& $jp "$llModels") + '"]},"models":[{"name":"smoke-llama","level":"Read","level_chosen":true,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Llama-8B-Q4_K_M.gguf") + '","port":' + $llPort + '}},{"name":"smoke-agent","level":"Control","level_chosen":true,"ask_write":false,"tools":true,"context_length":393216,"llamacpp":{"file":"' + (& $jp "$llModels\Smoke-Agent-8B-Q4_K_M.gguf") + '","port":' + $llPortA + ',"jinja":true,"parallel":3}}]}'
   }
   # Server in settings.json eintragen (vor jedem Start; als Text, damit ConvertTo-Json von PowerShell 5.1 nichts verbiegt).
   $srvJson = '{"id":"srv-smoke","name":"Fake","kind":"ollama","url":"http://127.0.0.1:' + $fakePort + '","models":[{"name":"fake-model","level":"Control","level_chosen":true,"ask_write":false,"tools":true},{"name":"fake-raw","context_length":6000}],"last_models":[{"name":"fake-model","tools":true,"context_length":131072},{"name":"fake-raw","tools":true,"context_length":131072}]}'
@@ -1598,6 +2362,8 @@ c.close()
     $f = "$data\settings.json"
     $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
     foreach ($p in @('llm_servers', 'last_chat_model')) { if ($j.PSObject.Properties.Name -contains $p) { $j.PSObject.Properties.Remove($p) } }
+    # Bildgenerierung (#484): Schalter image_gen.agents nur fuer den Block mit $script:imgAgents
+    if ($script:imgAgents) { $j | Add-Member -Force image_gen ([pscustomobject]@{ agents = $true }) } elseif ($j.PSObject.Properties.Name -contains 'image_gen') { $j.PSObject.Properties.Remove('image_gen') }
     $t = ($j | ConvertTo-Json -Depth 10) -replace '^\s*\{', ('{"llm_servers":[' + $srvJson + $llamaPart + '],')
     [IO.File]::WriteAllText($f, $t, (New-Object Text.UTF8Encoding $false))
   }
@@ -1606,6 +2372,16 @@ c.close()
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'tools/list (Steuern): read_chat, send_chat_message, list_models' ($names -contains 'read_chat' -and $names -contains 'send_chat_message' -and $names -contains 'list_models')
+  # Bildgenerierung (#484): vier Werkzeuge; der Schalter image_gen.agents ist standardmaessig aus -> forbidden/switch_off
+  Check 'Bilder (Steuern): list_image_models, generate_image, get_image_job, read_image in tools/list (#484)' ($names -contains 'list_image_models' -and $names -contains 'generate_image' -and $names -contains 'get_image_job' -and $names -contains 'read_image') ($names -join ',')
+  $gi = Tool 'generate_image' @{ prompt = 'smoke' }
+  Check 'Bilder: generate_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $gi) -eq 'forbidden' -and $gi.data.error.reason -eq 'switch_off' -and $gi.text -match 'image_gen.agents') $gi.text
+  $li = Tool 'list_image_models'
+  Check 'Bilder: list_image_models ohne Schalter -> forbidden/switch_off (#484)' ((Code $li) -eq 'forbidden' -and $li.data.error.reason -eq 'switch_off') $li.text
+  $ri = Tool 'read_image' @{ image = 'x' }
+  Check 'Bilder: read_image ohne Schalter -> forbidden/switch_off (#484)' ((Code $ri) -eq 'forbidden' -and $ri.data.error.reason -eq 'switch_off') $ri.text
+  $gt = Tool 'get_instructions' @{ topic = 'images' }
+  Check 'get_instructions: Thema images nennt die Bild-Werkzeuge (#484)' (-not $gt.err -and $gt.text -match 'generate_image' -and $gt.text -match 'switch_off') $gt.text
   $lm = Tool 'list_models'
   $fs = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-smoke' }
   Check 'list_models: Fake-Server mit Modell und Host:Port, ohne Schluessel und Adresse' ($fs.name -eq 'Fake' -and $fs.host -eq "127.0.0.1:$fakePort" -and @($fs.models).Count -eq 2 -and $fs.models[0].name -eq 'fake-model' -and $fs.models[0].level -eq 'Control' -and $fs.models[0].level_chosen -eq $true -and $fs.models[1].level_chosen -eq $false -and $lm.text -notmatch 'http://' -and $lm.text -notmatch 'api_key') $lm.text
@@ -1649,6 +2425,32 @@ c.close()
   Check 'send_chat_message an einen Chat ohne eingerichteten Server -> no_model' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'no_model')
   Check 'read_chat liest den wiederhergestellten Chat' ((Tool 'read_chat' @{ session = 950 }).data.messages[1].content -eq 'smoke-answer')
   Check 'send_chat_message mit leerem Text -> bad_args' ((Code (Tool 'send_chat_message' @{ session = $C; text = '  ' })) -eq 'bad_args')
+  # Agentenmodus (#328): Parameter mode, stop_chat und die neuen Felder von read_chat (Fake-Ollama: Werkzeuge, 131072 Kontext).
+  Check 'Agentenmodus: tools/list (Steuern) enthaelt stop_chat' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'stop_chat')
+  Check 'Agentenmodus: send_chat_message mit mode "robot" -> bad_args' ((Code (Tool 'send_chat_message' @{ session = $C; text = 'x'; mode = 'robot' })) -eq 'bad_args')
+  Check 'Agentenmodus: stop_chat an ein Terminal -> not_a_chat' ((Code (Tool 'stop_chat' @{ session = $term })) -eq 'not_a_chat')
+  $sc0 = Tool 'stop_chat' @{ session = $C }
+  Check 'Agentenmodus: stop_chat ohne laufende Antwort -> ok, stopped false' (-not $sc0.err -and $sc0.data.ok -eq $true -and $sc0.data.stopped -eq $false) $sc0.text
+  $rc = Tool 'read_chat' @{ session = $C; last = 2 }
+  Check 'Agentenmodus: read_chat im Chat-Modus -> mode chat, agent null, subagents leer, todos da' (-not $rc.err -and $rc.data.mode -eq 'chat' -and $null -eq $rc.data.agent -and @($rc.data.subagents).Count -eq 0 -and $null -ne $rc.data.PSObject.Properties['todos']) $rc.text
+  $am = Tool 'send_chat_message' @{ session = $C; text = 'ping'; mode = 'agent' }
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 30 } 40000
+  $rc = Tool 'read_chat' @{ session = $C; last = 4 }
+  $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
+  Check 'Agentenmodus: send_chat_message mode agent -> Lauf endet mit Text (mode agent, agent.state done, step 0, max_steps 50)' (-not $am.err -and $w.data.matched -eq $true -and $rc.data.mode -eq 'agent' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -eq 0 -and $rc.data.agent.max_steps -eq 50 -and $lastA.content -eq 'pong') $rc.text
+  Check 'Agentenmodus: Antwort hat stats (completion_tokens, total_ms)' ($null -ne $lastA.stats -and $null -ne $lastA.stats.PSObject.Properties['total_ms'] -and $null -ne $lastA.stats.PSObject.Properties['exact']) ($lastA | ConvertTo-Json -Compress -Depth 6)
+  $agentReq = @($script:fakeLog | Where-Object { $_ -like '/api/chat *' }) | Select-Object -Last 1
+  Check 'Agentenmodus: Anfrage mit Agenten-Prompt und num_ctx 131072 (Ollama)' ($agentReq -match 'Agent mode' -and $agentReq -match 'tool calls for this task' -and $agentReq -match '"num_ctx"\s*:\s*131072') ($agentReq -replace '(.{300}).*', '$1')
+  [void](Tool 'send_chat_message' @{ session = $C; text = 'slow ping' })
+  Start-Sleep -Milliseconds 400
+  $sc = Tool 'stop_chat' @{ session = $C }
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 20 } 30000
+  $rc = Tool 'read_chat' @{ session = $C; last = 2 }
+  Check 'Agentenmodus: stop_chat haelt den laufenden Lauf an (stopped true, agent.state stopped)' (-not $sc.err -and $sc.data.stopped -eq $true -and $w.data.matched -eq $true -and $rc.data.agent.state -eq 'stopped') "$($sc.text) / $($rc.text)"
+  # Zurueck in den Chat-Modus fuer die folgenden Pruefungen.
+  [void](Tool 'send_chat_message' @{ session = $C; text = 'ping'; mode = 'chat' })
+  $w = Tool 'wait_for_status' @{ session = $C; status = @('ready'); timeout_secs = 30 } 40000
+  Check 'Agentenmodus: mode chat stellt zurueck (agent null)' ((Tool 'read_chat' @{ session = $C; last = 1 }).data.mode -eq 'chat')
   $hadTools = @($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"tools"\s*:\s*\[\s*\{' }).Count -gt 0
   Check 'Modell bekommt Werkzeuge (Stufe Steuern, level_chosen)' $hadTools
   # ---- llama.cpp (#404): Ersatz-llama-server, list_models, load_model, Prozess-Werkzeuge, Chat
@@ -1660,6 +2462,12 @@ c.close()
     $ls = @($lm.data.servers) | Where-Object { $_.id -eq 'srv-llama' }
     $lmod = @($ls.models)[0]
     Check 'llamacpp_list_models: kind llamacpp, host leer, Modell mit state off, jinja aus, keine Werkzeuge' ($ls.kind -eq 'llamacpp' -and $ls.host -eq '' -and $lmod.name -eq 'smoke-llama' -and $lmod.state -eq 'off' -and $lmod.jinja -eq $false -and $lmod.tools -eq $false -and $lmod.context_current -eq 32768 -and $lmod.quantization -eq 'Q4_K_M' -and $lmod.parameters -eq '8B') $lm.text
+    # Genaue Speicher-Vorschau (#409): list_models.fit stoesst die Berechnung an (pending), kurz danach exact.
+    $fit = $lmod.fit
+    Check 'llamacpp_fit: list_models hat fit mit quality/verdict/need_mb/recommended' ($null -ne $fit -and @('pending', 'exact', 'approx') -contains $fit.quality -and $null -ne $fit.PSObject.Properties['recommended']) ($fit | ConvertTo-Json -Compress)
+    for ($i = 0; $i -lt 40 -and $fit.quality -ne 'exact'; $i++) { Start-Sleep -Milliseconds 500; $fit = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].fit }
+    Check 'llamacpp_fit: exact mit verdict ok und need_mb.ram > 0, ohne Pfade' ($fit.quality -eq 'exact' -and $fit.verdict -eq 'ok' -and $fit.need_mb.ram -gt 0 -and ($fit | ConvertTo-Json -Compress) -notmatch [regex]::Escape("$work")) ($fit | ConvertTo-Json -Compress)
+    Check 'llamacpp_fit: recommended nennt nur berechnete Felder (CPU: keine GPU-Schichten, kein Kontext)' ($null -eq $fit.recommended.gpu_layers -and $null -eq $fit.recommended.context) ($fit | ConvertTo-Json -Compress)
     Check 'llamacpp_list_models: keine Pfade, kein Port' ($lm.text -notmatch [regex]::Escape("$work") -and $lm.text -notmatch "\b$llPort\b" -and $lm.text -notmatch 'llama-server\.exe') $lm.text
     Check 'llamacpp_tools_list: load_model (Steuern)' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'load_model')
     Check 'llamacpp_load_model: unbekanntes Modell -> not_found' ((Code (Tool 'load_model' @{ model = 'gibts-nicht' })) -eq 'not_found')
@@ -1690,9 +2498,51 @@ c.close()
     $st = ''
     for ($i = 0; $i -lt 40 -and $st -ne 'off'; $i++) { Start-Sleep -Milliseconds 250; $st = (@((Tool 'list_models').data.servers | Where-Object { $_.id -eq 'srv-llama' }).models)[0].state }
     Check 'llamacpp_list_models: state off nach stop_process' ($st -eq 'off') $st
-    $rs = Tool 'start_process' @{ process = $pe.id }
-    Check 'llamacpp_start_process: laedt wieder' (-not $rs.err) $rs.text
+    # #431: ein normal beendeter Server verschwindet aus der Prozessliste; neu laden geht ueber load_model.
+    $gone = $true
+    for ($i = 0; $i -lt 20; $i++) { $gone = -not (@((Tool 'list_processes').data.processes) | Where-Object { $_.id -eq $pe.id }); if ($gone) { break }; Start-Sleep -Milliseconds 250 }
+    Check 'llamacpp_list_processes: gestoppter Server verschwindet (#431)' $gone
+    Check 'llamacpp_start_process: entfernter Server -> not_found (#431)' ((Code (Tool 'start_process' @{ process = $pe.id })) -eq 'not_found')
+    $rl = Tool 'load_model' @{ server = 'FakeLlama'; model = 'smoke-llama' }
+    Check 'llamacpp_load_model: laedt nach dem Stopp wieder' (-not $rl.err -and @('loading', 'loaded') -contains $rl.data.state) $rl.text
+    # Agentenmodus (#328): ohne Jinja keine Werkzeuge -> agent_unavailable; der Modus bleibt chat.
+    $au = Tool 'send_chat_message' @{ session = $LC; text = 'x'; mode = 'agent' }
+    Check 'llamacpp_agent: mode agent ohne Werkzeuge -> agent_unavailable' ((Code $au) -eq 'agent_unavailable' -and (Tool 'read_chat' @{ session = $LC; last = 1 }).data.mode -eq 'chat') $au.text
     [void](Tool 'close_session' @{ session = $LC })
+    # Agenten-Lauf mit zwei Subagenten auf eigenen Plaetzen; Antworten nach fake-llama-script.json (neben dem Ersatz).
+    # Hauptagent: startet die Subagenten, nach ihren Berichten "agent finished". Subagent A (general) ruft list_sessions auf
+    # (mcp-log how agent) - Explore hat keine Hub-Werkzeuge (nur Dateien, Git, Web, Wissensdatenbank), sein list_sessions
+    # endete schon in der Werkzeug-Pruefung als forbidden, ohne mcp-log. Subagent B bleibt explore.
+    $rules = '{"rules":[' +
+      '{"last_role":"user","last_contains":"agent sub please","has_tool":"run_subagent","tool_calls":[{"name":"run_subagent","arguments":{"type":"general","task":"sub-task A: list the sessions"}},{"name":"run_subagent","arguments":{"type":"explore","task":"sub-task B: say hello"}}]},' +
+      '{"last_role":"user","last_contains":"sub-task A","tool_calls":[{"name":"list_sessions","arguments":{}}]},' +
+      '{"last_role":"user","last_contains":"sub-task B","content":"sub report B"},' +
+      '{"last_role":"tool","has_tool":"run_subagent","content":"agent finished"},' +
+      '{"last_role":"tool","content":"sub report A"}]}'
+    [IO.File]::WriteAllText("$llDir\fake-llama-script.json", $rules, (New-Object Text.UTF8Encoding $false))
+    Remove-Item "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue
+    $AC = (Tool 'create_session' @{ kind = 'chat'; server = 'FakeLlama'; model = 'smoke-agent'; name = 'Smoke-Agent'; cwd = "$proj" }).data.id
+    $as = Tool 'send_chat_message' @{ session = $AC; text = 'agent sub please'; mode = 'agent' }
+    Check 'llamacpp_agent: send_chat_message mode agent -> ok' (-not $as.err -and $as.data.ok -eq $true) $as.text
+    $w = Tool 'wait_for_status' @{ session = $AC; status = @('ready', 'approval'); timeout_secs = 90 } 100000
+    $rc = Tool 'read_chat' @{ session = $AC; last = 20 }
+    $lastA = @($rc.data.messages | Where-Object { $_.role -eq 'assistant' })[-1]
+    $subs = @($rc.data.subagents)
+    Check 'llamacpp_agent: Lauf endet nach den Subagenten mit "agent finished" (state done)' ($w.data.status -eq 'ready' -and $lastA.content -eq 'agent finished' -and $rc.data.agent.state -eq 'done' -and $rc.data.agent.step -ge 2) $rc.text
+    Check 'llamacpp_agent: zwei Berichte (general + explore, done, "sub report A/B", Aufgabe und Modell)' ($subs.Count -eq 2 -and (($subs.type | Sort-Object) -join ',') -eq 'explore,general' -and -not ($subs | Where-Object { $_.status -ne 'done' }) -and ($subs.report -join ' ') -match 'sub report A' -and ($subs.report -join ' ') -match 'sub report B' -and $subs[0].model -eq 'smoke-agent' -and $subs[0].task -match 'sub-task') ($subs | ConvertTo-Json -Compress -Depth 5)
+    $rr = @($rc.data.messages | Where-Object { $_.role -eq 'tool' -and $_.tool_name -eq 'run_subagent' })
+    Check 'llamacpp_agent: Bericht als Werkzeug-Ergebnis von run_subagent im Hauptchat' ($rr.Count -eq 2 -and ($rr.content -join ' ') -match 'sub report') ($rr | ConvertTo-Json -Compress -Depth 4)
+    $reqs = @(Get-Content "$llDir\fake-llama-requests.log" -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json })
+    # Platz 0 gehoert dem Hauptagenten (seit 3.8.0, Plaetze - 1 fuer Subagenten); der Ersatz meldet run_subagent = Anfrage des Hauptagenten.
+    $mainReqs = @($reqs | Where-Object { $_.run_subagent -eq $true })
+    $subReqs = @($reqs | Where-Object { $_.run_subagent -eq $false })
+    $slots = @($subReqs | Where-Object { $null -ne $_.id_slot } | ForEach-Object { [int]$_.id_slot } | Sort-Object -Unique)
+    Check 'llamacpp_agent: Subagenten an eigene Plaetze gebunden (id_slot 1 und 2, nie 0), Hauptagent auf Platz 0' ($subReqs.Count -ge 3 -and -not ($subReqs | Where-Object { $null -eq $_.id_slot }) -and $slots.Count -eq 2 -and $slots[0] -eq 1 -and $slots[1] -eq 2 -and $mainReqs.Count -ge 2 -and -not ($mainReqs | Where-Object { $null -eq $_.id_slot -or [int]$_.id_slot -ne 0 })) (($reqs | ConvertTo-Json -Compress) -replace '(.{600}).*', '$1')
+    $subFile = "$data\chats\$AC.sub-1.json"
+    Check 'llamacpp_agent: Verlauf des Subagenten in chats/<id>.sub-1.json mit parent' ((Test-Path $subFile) -and ((Get-Content $subFile -Raw | ConvertFrom-Json).parent -eq $AC)) $subFile
+    Check 'llamacpp_agent: list_sessions des Subagenten im mcp-log mit how agent' (@(Get-Content "$data\mcp-log.jsonl" -ErrorAction SilentlyContinue | Where-Object { $_ -match '"tool":"list_sessions"' -and $_ -match '"how":"agent"' }).Count -ge 1)
+    Remove-Item "$llDir\fake-llama-script.json" -ErrorAction SilentlyContinue
+    [void](Tool 'close_session' @{ session = $AC })
   }
   Check 'Stufe Steuern ohne eigene Kontextlaenge: num_ctx nach Bedarf (32768/65536, #340), kein Kontext-Hinweis' (@($script:fakeLog | Where-Object { $_ -like '/api/chat *' -and $_ -match '"num_ctx"\s*:\s*(32768|65536)' }).Count -ge 1 -and -not ((Tool 'read_chat' @{ session = $C; last = 50 }).text -match 'larger than the model|too small for its tool level'))
   [void](Tool 'send_chat_message' @{ session = $C; text = 'tools please' })
@@ -1732,7 +2582,7 @@ c.close()
   [IO.File]::WriteAllText("$agDir\.env", "TOKEN=needle-secret`n", (New-Object Text.UTF8Encoding $false))
   [IO.File]::WriteAllText("$proj\outside.txt", "outside-content`n", (New-Object Text.UTF8Encoding $false))
   $tl = @((Rpc 'tools/list').result.tools | ForEach-Object name)
-  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'update_todos'))
+  Check 'Agenten-Werkzeuge (#338) nicht im externen MCP-Server' (-not ($tl -contains 'read_file' -or $tl -contains 'grep' -or $tl -contains 'edit_file' -or $tl -contains 'multi_edit' -or $tl -contains 'update_todos'))
   $AG = (Tool 'create_session' @{ kind = 'chat'; server = 'Fake'; model = 'fake-model'; name = 'Smoke-Agent'; cwd = "$agDir" }).data.id
   $agentStep = {
     param($text, $tool, $timeout = 40)
@@ -1897,11 +2747,33 @@ c.close()
   Check 'wait_for_status bei offener Frage: Zeitlimit mit needs_you' ($wq.data.timed_out -eq $true -and $wq.data.needs_you -eq $true -and $wq.data.status -eq 'approval') $wq.text
   [void](Tool 'close_session' @{ session = $raw.data.id })
   Check 'close_session: selbst angelegter Chat' (-not (Tool 'close_session' @{ session = $C }).err)
+  # Bildgenerierung mit Schalter (#484, 3.11.0): ohne Bildmodell im Arbeitsordner -> leere Listen, nie Pfade; Auftraege und
+  # Bilder des Nutzers bzw. unbekannte Kennungen -> not_found. Nichts wird erzeugt (kein Modell, kein sd-server).
+  $script:imgAgents = $true
+  Set-Level 'Control' -Tray
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 2
+  $li = Tool 'list_image_models'
+  Check 'Bilder mit Schalter: list_image_models ohne Modelle -> leere Listen, keine Pfade (#484)' (-not $li.err -and @($li.data.models).Count -eq 0 -and @($li.data.controlnets).Count -eq 0 -and @($li.data.text_encoders).Count -eq 0 -and $null -ne $li.data.chain_templates -and $li.text -notmatch '"path"') $li.text
+  $gi = Tool 'generate_image' @{ prompt = 'smoke'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image ohne Bildmodell -> not_found (#484)' ((Code $gi) -eq 'not_found') $gi.text
+  $gb = Tool 'generate_image' @{ prompt = 'smoke'; model = 'C:\Windows\x.safetensors'; timeout_secs = 0 }
+  Check 'Bilder mit Schalter: generate_image mit Pfad als Modell -> not_found (#484)' ((Code $gb) -eq 'not_found') $gb.text
+  $gj = Tool 'get_image_job' @{ job = 999999 }
+  Check 'Bilder mit Schalter: get_image_job unbekannt -> not_found (#484)' ((Code $gj) -eq 'not_found') $gj.text
+  $ri = Tool 'read_image' @{ image = 'nope' }
+  Check 'Bilder mit Schalter: read_image unbekannt -> not_found (#484)' ((Code $ri) -eq 'not_found') $ri.text
+  $script:imgAgents = $false
   Set-Level 'Read' -Tray
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Nur lesen: read_chat und list_models ja, send_chat_message nein' ($names -contains 'read_chat' -and $names -contains 'list_models' -and $names -notcontains 'send_chat_message')
+  Check 'Nur lesen: keins der vier Bild-Werkzeuge (nur Steuern, #484)' ($names -notcontains 'list_image_models' -and $names -notcontains 'get_image_job' -and $names -notcontains 'read_image' -and $names -notcontains 'generate_image') ($names -join ',')
+  $gr = Tool 'generate_image' @{ prompt = 'x' }
+  Check 'Nur lesen: generate_image verboten (forbidden/level) (#484)' ((Code $gr) -eq 'forbidden' -and $gr.data.error.reason -eq 'level') $gr.text
+  $lr = Tool 'list_image_models'
+  Check 'Nur lesen: list_image_models verboten (forbidden/level) (#484)' ((Code $lr) -eq 'forbidden' -and $lr.data.error.reason -eq 'level') $lr.text
   Check 'Nur lesen: send_chat_message verboten (forbidden)' ((Code (Tool 'send_chat_message' @{ session = 950; text = 'x' })) -eq 'forbidden')
   Check 'Nur lesen: create_session kind=chat verboten (forbidden)' ((Code (Tool 'create_session' @{ kind = 'chat' })) -eq 'forbidden')
   # Themes (#309): nur lesen, Stufe Lesen.
@@ -2124,7 +2996,7 @@ c.close()
       $me = @((Tool 'list_sessions').data.sessions | Where-Object { $_.id -eq $c.data.id })
       Check "ConPTY: list_sessions console_host = $want ($sh)" ($me.Count -eq 1 -and $me[0].console_host -eq $want) ($me | ConvertTo-Json -Compress)
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'echo conpty-ok'; timeout_secs = 25 }
-      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality)"
+      Check "ConPTY: run_command $sh (Ausgabe)" ($r.data.finished -and $r.data.output.Trim() -eq 'conpty-ok') "out='$($r.data.output)' q=$($r.data.quality) $($r.text)"
       $r = Tool 'run_command' @{ session = $c.data.id; command = 'cmd /c exit 4'; timeout_secs = 25 }
       if ($sh -eq 'cmd') { Check 'ConPTY: run_command cmd (Befehl beendet)' ($r.data.finished) $r.text }
       else { Check 'ConPTY: run_command powershell (Exit-Code 4)' ($r.data.exit_code -eq 4) $r.text; Test-WrapWidth $c.data.id $sh 'ConPTY: ' }
@@ -2188,7 +3060,10 @@ c.close()
       }
     }
     # WSL (falls eine Distribution eingerichtet ist; docker-desktop-Distributionen haben keine Shell).
-    $distro = @(& wsl.exe -l -q 2>$null | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ -and $_ -notlike 'docker-desktop*' }) | Select-Object -First 1
+    # Ohne WSL meldet wsl.exe das auf stderr (bricht mit ErrorActionPreference Stop ab) und stdout (kein Distributionsname).
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $distros = @(& wsl.exe -l -q 2>$null | ForEach-Object { "$_".Replace("`0", '').Trim() }); if ($LASTEXITCODE) { $distros = @() } } catch { $distros = @() } finally { $ErrorActionPreference = $eap }
+    $distro = $distros | Where-Object { $_ -and $_ -notmatch '\s' -and $_ -notlike 'docker-desktop*' } | Select-Object -First 1
     if ($distro) {
       $w = Tool 'create_session' @{ shell = "wsl:$distro"; cwd = "$plant"; name = 'smoke-conpty-wsl' }
       Check "ConPTY: create_session wsl:$distro" (-not $w.err) $w.text
@@ -2217,6 +3092,54 @@ c.close()
   } else {
     Skip 'Konsolen-Host und DLL-Suche' 'keine conpty.dll/OpenConsole.exe neben der .exe (tools\fetch-conpty.ps1)'
   }
+
+  Write-Host "== PDF-Werkzeuge (#524): pdf_tool (Stufe Steuern, nur neue Dateien)" -ForegroundColor Cyan
+  Set-Level 'Read' -Empty
+  Check 'pdf_tool: fehlt in tools/list bei Lesen' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -notcontains 'pdf_tool')
+  Set-Level 'Control' -Empty
+  Check 'pdf_tool: in tools/list bei Steuern' (@((Rpc 'tools/list').result.tools | ForEach-Object name) -contains 'pdf_tool')
+  $pdfDir = New-Item -ItemType Directory -Force "$work\pdf"
+  $md = "$pdfDir\notiz.md"
+  [IO.File]::WriteAllText($md, "# Titel Smoke`n`nAbsatz mit **fett** und einem [Link](https://example.org).`n`n- eins`n- zwei`n", (New-Object Text.UTF8Encoding $false))
+  $r = Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @($md) } 120000
+  $out = if ($r.data) { @($r.data.files)[0].outputs } else { @() }
+  Check 'pdf_tool text_to_pdf: neue Datei notiz.pdf' (-not $r.err -and $r.data.ok -eq 1 -and @($out).Count -eq 1 -and (Test-Path -LiteralPath @($out)[0]) -and @($out)[0] -like '*notiz.pdf') $r.text
+  $pdf = "$pdfDir\notiz.pdf"
+  $r = Tool 'pdf_tool' @{ tool = 'pdf_to_text'; files = @($pdf) } 120000
+  $txt = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool pdf_to_text: Text mit Titel' (-not $r.err -and $txt -and (Test-Path -LiteralPath $txt) -and ([IO.File]::ReadAllText($txt) -match 'Titel Smoke')) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @($md) } 120000
+  $out2 = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool: zweiter Lauf ueberschreibt nicht (notiz (2).pdf)' (-not $r.err -and $out2 -like '*notiz (2).pdf' -and (Test-Path -LiteralPath $pdf)) $r.text
+  foreach ($t in 'protect', 'unlock', 'redact', 'sign') {
+    Check "pdf_tool: $t -> forbidden" ((Code (Tool 'pdf_tool' @{ tool = $t; files = @($pdf) })) -eq 'forbidden')
+  }
+  Check 'pdf_tool: Passwort-Argument abgelehnt' (@('forbidden', 'bad_args') -contains (Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @($pdf); password = 'geheim' })))
+  Check 'pdf_tool: text_to_pdf auf ipc.json -> bad_args (Endung)' ((Code (Tool 'pdf_tool' @{ tool = 'text_to_pdf'; files = @("$data\ipc.json") })) -eq 'bad_args')
+  Copy-Item -LiteralPath $pdf "$data\smoke-x.pdf" -Force
+  Check 'pdf_tool: PDF im Datenordner -> forbidden' ((Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @("$data\smoke-x.pdf") })) -eq 'forbidden')
+  Remove-Item -LiteralPath "$data\smoke-x.pdf" -Force -ErrorAction SilentlyContinue
+  Check 'pdf_tool: fehlende Datei -> not_found' ((Code (Tool 'pdf_tool' @{ tool = 'compress'; files = @("$pdfDir\fehlt.pdf") })) -eq 'not_found')
+  Check 'pdf_tool: compare mit einer Datei -> bad_args' ((Code (Tool 'pdf_tool' @{ tool = 'compare'; files = @($pdf) })) -eq 'bad_args')
+  # Zusammenfuegen (#524): dieselbe Datei zweimal erlaubt, Ergebnis neben der ersten Datei, nie ueberschreiben
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $pdf) } 120000
+  $mrg = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: neue Datei notiz-merged/-zusammengefuegt.pdf' (-not $r.err -and $r.data.ok -eq 1 -and $mrg -and (Test-Path -LiteralPath $mrg) -and (Split-Path -Leaf $mrg) -like 'notiz-*.pdf' -and (Split-Path -Parent $mrg) -eq $pdfDir.FullName) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'pdf_to_text'; files = @($mrg) } 120000
+  $mtxt = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: Text zweimal enthalten' (-not $r.err -and $mtxt -and (Test-Path -LiteralPath $mtxt) -and ([regex]::Matches([IO.File]::ReadAllText($mtxt), 'Titel Smoke').Count -eq 2)) $r.text
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $pdf); bookmarks = $false } 120000
+  $mrg2 = if ($r.data) { @(@($r.data.files)[0].outputs)[0] } else { '' }
+  Check 'pdf_tool merge: zweiter Lauf ueberschreibt nicht ( (2).pdf)' (-not $r.err -and $mrg2 -like '* (2).pdf' -and (Test-Path -LiteralPath $mrg)) $r.text
+  Check 'pdf_tool merge: eine Datei -> bad_args' ((Code (Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf) })) -eq 'bad_args')
+  $kaputt = "$pdfDir\kaputt.pdf"
+  [IO.File]::WriteAllText($kaputt, "%PDF-1.4`nkaputt`n%%EOF")
+  $before = @(Get-ChildItem -LiteralPath $pdfDir).Count
+  $r = Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, $kaputt) } 120000
+  Check 'pdf_tool merge: defekte Datei -> Fehler je Datei, keine Ausgabe' (-not $r.err -and $r.data.ok -eq 0 -and $r.data.failed -eq 1 -and @($r.data.files)[0].input -eq $kaputt -and @(Get-ChildItem -LiteralPath $pdfDir).Count -eq $before) $r.text
+  Copy-Item -LiteralPath $pdf "$data\smoke-m.pdf" -Force
+  Check 'pdf_tool merge: PDF im Datenordner -> forbidden' ((Code (Tool 'pdf_tool' @{ tool = 'merge'; files = @($pdf, "$data\smoke-m.pdf") })) -eq 'forbidden')
+  Remove-Item -LiteralPath "$data\smoke-m.pdf" -Force -ErrorAction SilentlyContinue
 
   Write-Host "== Aufraeumen (#307): cleanup_sizes und vorgemerkter Lauf im Test-Datenordner" -ForegroundColor Cyan
   Set-Level 'Read' -Empty
@@ -2260,7 +3183,7 @@ c.close()
   $pdefs = @(
     @{ id = 1; name = 'Ping'; command = 'ping -n 30 127.0.0.1'; group = 'G'; order = 2 },
     @{ id = 2; name = 'Http'; command = '$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0); $l.Start(); Write-Output ("Listening on http://127.0.0.1:" + $l.LocalEndpoint.Port + "/"); Write-Output "ERROR: smoke-fehlerzeile"; Start-Sleep 60'; group = 'G'; order = 1 },
-    @{ id = 3; name = 'Crash'; command = 'Write-Output vor-dem-absturz; exit 3' },
+    @{ id = 3; name = 'Crash'; command = 'Write-Output vor-dem-absturz; exit 3'; project = 4242 },
     @{ id = 4; name = 'Missing'; command = 'gibtsnicht-pd-smoke-xyz' },
     @{ id = 5; name = 'Env'; command = 'Write-Output ("env=" + $env:PD_SMOKE_SECRET); Start-Sleep 30'; env = @(@{ name = 'PD_SMOKE_SECRET'; value_protected = $blob }) },
     @{ id = 6; name = 'Zaeh'; command = 'Start-Process ping -ArgumentList ''-n'',''117'',''127.0.0.1'' -WindowStyle Hidden; [Console]::TreatControlCAsInput=$true; Write-Output zaeh-laeuft; while($true){ Start-Sleep 1 }' },
@@ -2285,6 +3208,7 @@ c.close()
 
   Set-Level 'Read' -Empty
   $l = Tool 'list_processes'
+  # #449: 'Crash' zeigt auf ein Projekt, das es nicht gibt (wie nach einem frischen Start) und muss trotzdem erscheinen.
   Check 'Prozesse (Lesen): list_processes liefert alle Eintraege, nach dem Start gestoppt' (-not $l.err -and @($l.data.processes).Count -eq 8 -and -not (@($l.data.processes) | Where-Object { $_.status -ne 'stopped' -and $_.name -ne 'Auto' })) $l.text
   $p = Wait-Proc 'Auto' @('running') 5
   Check 'Prozesse: Autostart "Mit Paneldeck" laeuft' ($p.status -eq 'running' -and $p.autostart -eq 'paneldeck') ($p | ConvertTo-Json -Compress)
@@ -2328,7 +3252,9 @@ c.close()
   Check 'Prozesse: start_process group -> Reihenfolge Http, Ping' (-not $s.err -and ($s.data.processes.name -join ',') -eq 'Http,Ping') $s.text
   $p = Wait-Proc 'Http' @('running') 5
   $t0 = Get-Date
-  while (-not @($p.urls).Count -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
+  # Adresse und Fehlerzeile kommen als zwei Ausgabezeilen (evtl. in getrennten Bloecken): auf beide warten, sonst ist
+  # error_lines je nach Zeitpunkt noch 0 (wackelte in einem von zwei Laeufen)
+  while ((-not @($p.urls).Count -or -not ($p.error_lines -ge 1)) -and ((Get-Date) - $t0).TotalSeconds -lt 15) { Start-Sleep -Milliseconds 400; $p = Get-Proc 'Http' }
   $url = @($p.urls) | Select-Object -First 1
   Check 'Prozesse: lokale Adresse erkannt (urls)' ($url -match '^http://127\.0\.0\.1:\d+/$') ($p | ConvertTo-Json -Compress)
   Check 'Prozesse: Fehlerzeile gezaehlt (error_lines)' ($p.error_lines -ge 1) "error_lines=$($p.error_lines)"
@@ -2384,6 +3310,24 @@ c.close()
   $edJc = Join-Path $edDir 'tsconfig.json'; [IO.File]::WriteAllText($edJc, "{`n  // keep me`n  `"x`": 1,`n}`n", $utf8)
   $edBad = Join-Path $edDir 'bad.json'; [IO.File]::WriteAllText($edBad, "{`"a`": 1,,}`n", $utf8)
   $edX = Join-Path $edDir 'doc.xml'; [IO.File]::WriteAllText($edX, "<a><b>1</b><!-- c --></a>`n", $utf8)
+  # PDF (#523): eine Seite mit einem Textfeld "name", Querverweistabelle mit echten Offsets.
+  $edP = Join-Path $edDir 'form.pdf'
+  $pdfObjs = @(
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [4 0 R] >>',
+    '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [100 700 300 720] /P 3 0 R /F 4 >>'
+  )
+  $pdfSb = New-Object Text.StringBuilder
+  [void]$pdfSb.Append("%PDF-1.7`n")
+  $pdfOff = @()
+  for ($i = 0; $i -lt $pdfObjs.Count; $i++) { $pdfOff += $pdfSb.Length; [void]$pdfSb.Append("$($i + 1) 0 obj`n$($pdfObjs[$i])`nendobj`n") }
+  $pdfX = $pdfSb.Length
+  [void]$pdfSb.Append("xref`n0 $($pdfObjs.Count + 1)`n0000000000 65535 f `n")
+  foreach ($o in $pdfOff) { [void]$pdfSb.Append(("{0:D10} 00000 n `n" -f $o)) }
+  [void]$pdfSb.Append("trailer`n<< /Size $($pdfObjs.Count + 1) /Root 1 0 R >>`nstartxref`n$pdfX`n%%EOF`n")
+  [IO.File]::WriteAllText($edP, $pdfSb.ToString(), [Text.Encoding]::ASCII)
+  $edPBytes = [IO.File]::ReadAllBytes($edP)
   $edBig = Join-Path $edDir 'big.log'
   $sw = New-Object IO.StreamWriter($edBig, $false, $utf8)
   for ($i = 1; $i -le 40000; $i++) { $sw.WriteLine("line $i of a large file generated at runtime for the editor smoke test") }
@@ -2406,10 +3350,17 @@ c.close()
   $el = Tool 'editor_list'
   Check 'Editor, Nur lesen: editor_list ohne offene Dokumente, Schalter gemeldet' (-not $el.err -and @($el.data.docs).Count -eq 0 -and $el.data.agents.open -eq $true) $el.text
   Check 'Editor, Nur lesen: editor_open verboten (Stufe)' ((Code (Tool 'editor_open' @{ path = $edA })) -eq 'forbidden')
+  Check 'PDF, Nur lesen: pdf_read in tools/list, pdf_fill/pdf_annotate nicht (#523)' ($names -contains 'pdf_read' -and $names -notcontains 'pdf_fill' -and $names -notcontains 'pdf_annotate') ($names -join ',')
+  Check 'PDF, Nur lesen: pdf_fill verboten (Stufe)' ((Code (Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } })) -eq 'forbidden')
   # format_file (#381): validate ab Lesen, alles andere erst bei Steuern.
   Check 'Format, Nur lesen: format_file in tools/list' ($names -contains 'format_file') ($names -join ',')
   Check 'Format, Nur lesen: format_file op=format verboten (Stufe)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'format' })) -eq 'forbidden')
   Check 'Format, Nur lesen: format_file op=validate erlaubt (Datei nicht offen -> not_found)' ((Code (Tool 'format_file' @{ path = $edJ; op = 'validate' })) -eq 'not_found')
+  # Smart-Modus fuer Agenten (#397): get_diagnostics ab Lesen, fix_all erst bei Steuern.
+  Check 'Diagnosen, Nur lesen: get_diagnostics in tools/list, fix_all nicht' ($names -contains 'get_diagnostics' -and $names -notcontains 'fix_all') ($names -join ',')
+  $gd0 = Tool 'get_diagnostics'
+  Check 'Diagnosen, Nur lesen: get_diagnostics ohne offene Dokumente -> leere Liste' (-not $gd0.err -and @($gd0.data.docs).Count -eq 0 -and $gd0.data.note -match 'untrusted|vertrauensw') $gd0.text
+  Check 'Diagnosen, Nur lesen: fix_all verboten (Stufe)' ((Code (Tool 'fix_all' @{ path = $edA })) -eq 'forbidden')
   # Stufe Steuern, Schalter aus: forbidden mit Hinweis auf den Schalter.
   $script:edSw = @{ open = $false; edit = $false; save = $false; format = $false }
   Set-Level 'Control' -Empty
@@ -2421,9 +3372,15 @@ c.close()
   Check 'Editor, Schalter aus: editor_open forbidden mit Hinweis auf den Schalter' ((Code $eo) -eq 'forbidden' -and $eo.text -match 'Agents may open files|Agenten d') $eo.text
   Check 'Editor, Schalter aus: editor_edit forbidden' ((Code (Tool 'editor_edit' @{ doc = 1; old_text = 'a'; new_text = 'b' })) -eq 'forbidden')
   Check 'Editor, Schalter aus: editor_save forbidden' ((Code (Tool 'editor_save' @{ doc = 1 })) -eq 'forbidden')
+  $pf0 = Tool 'pdf_fill' @{ doc = 1; fields = @{ name = 'x' } }
+  Check 'PDF, Schalter aus: pdf_fill forbidden mit Hinweis auf den Schalter (#523)' ((Code $pf0) -eq 'forbidden' -and $pf0.text -match 'Agents may edit open files|Agenten d') $pf0.text
+  Check 'PDF, Schalter aus: pdf_annotate forbidden' ((Code (Tool 'pdf_annotate' @{ doc = 1; page = 1; type = 'note'; rect = @(10, 10, 30, 30) })) -eq 'forbidden')
   $ff = Tool 'format_file' @{ path = $edJ; op = 'format' }
   Check 'Format, Schalter aus: format_file op=format forbidden mit Hinweis auf den Schalter' ((Code $ff) -eq 'forbidden' -and $ff.text -match 'Agents may format|Agenten d') $ff.text
   Check 'Format: format_file ohne op -> bad_args' ((Code (Tool 'format_file' @{ path = $edJ })) -eq 'bad_args')
+  Check 'Diagnosen, Steuern: get_diagnostics und fix_all in tools/list' ($names -contains 'get_diagnostics' -and $names -contains 'fix_all') ($names -join ',')
+  $fa0 = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen, Schalter aus: fix_all forbidden mit Hinweis auf den Schalter' ((Code $fa0) -eq 'forbidden' -and $fa0.text -match 'Agents may format|Agenten d') $fa0.text
   # 3.4.0: ohne save-actions.json ist der Hauptschalter der Aktionen beim Speichern aus.
   $lsa = Tool 'list_save_actions'
   Check 'list_save_actions: Hauptschalter standardmaessig aus (3.4.0), keine Regeln' (-not $lsa.err -and $lsa.data.enabled -eq $false -and @($lsa.data.rules).Count -eq 0) $lsa.text
@@ -2442,6 +3399,13 @@ c.close()
   $oa = Tool 'editor_open' @{ path = $edA }
   $A = $oa.data.doc
   Check 'Editor: editor_open oeffnet die Datei in einem neuen Tab' (-not $oa.err -and $A -and $oa.data.already_open -eq $false -and $oa.data.opened_by_agent -eq $true -and $oa.data.eol -eq 'crlf') $oa.text
+  # #574: window_id wird vor dem Oeffnen geprueft (auch ohne show); mit show wechselt der Reiter des genannten Fensters
+  $edW = Join-Path $edDir 'fenster574.txt'; [IO.File]::WriteAllText($edW, 'w')
+  foreach ($sh574 in @($false, $true)) {
+    Check "Editor: editor_open unbekannte window_id -> window_not_found (show = $sh574, #574)" ((Code (Tool 'editor_open' @{ path = $edW; window_id = 9; show = $sh574 })) -eq 'window_not_found')
+  }
+  Check 'Editor: editor_open window_id = 0 -> bad_args (#574)' ((Code (Tool 'editor_open' @{ path = $edW; window_id = 0 })) -eq 'bad_args')
+  Check 'Editor: nach window_not_found ist nichts offen (#574)' (@((Tool 'editor_list').data.docs | Where-Object { $_.path -match 'fenster574' }).Count -eq 0)
   $oa2 = Tool 'editor_open' @{ path = $edA.ToUpper() }
   Check 'Editor: zweites editor_open (andere Schreibweise) -> derselbe Tab, already_open' ($oa2.data.doc -eq $A -and $oa2.data.already_open -eq $true) $oa2.text
   $rd = Tool 'editor_read' @{ doc = $A }
@@ -2462,7 +3426,40 @@ c.close()
   # Unbenannter Tab: anlegen ja, speichern nur der Nutzer.
   $un = Tool 'editor_open' @{ untitled = $true; text = "draft`r`ntext" }
   Check 'Editor: unbenannter Tab mit Text' (-not $un.err -and $un.data.untitled -eq $true -and $null -eq $un.data.path) $un.text
+  # Text "draft", Zeilenumbruch, "text": 10 Bytes, 2 Zeilen, utf-8, lf - die Antwort zaehlt NACH dem Einfuegen (#451)
+  Check 'Editor: editor_open untitled meldet bytes/lines/encoding/eol nach dem Einfuegen (#451)' ($un.data.bytes -eq 10 -and $un.data.lines -eq 2 -and $un.data.encoding -eq 'utf-8' -and $un.data.eol -eq 'lf') $un.text
   Check 'Editor: unbenannter Tab nicht speicherbar (forbidden)' ((Code (Tool 'editor_save' @{ doc = $un.data.doc })) -eq 'forbidden')
+  # App-Befehle Editor (#527): Reiterliste, Optionen, Teilen, Sprache/Modus (nie Smart), Schliessen nur eigener Dokumente ohne
+  # ungespeicherte Aenderungen. Eigene Datei, damit $A fuer die folgenden Pruefungen offen bleibt.
+  $etl = Tool 'run_app_command' @{ command = 'editor.tab.list' }
+  $etA = @($etl.data.splits | ForEach-Object { $_.tabs } | Where-Object { $_.doc -eq $A })
+  Check 'App-Befehle Editor: editor.tab.list nennt Reiter mit opened_by_agent (#527)' (-not $etl.err -and $etA.Count -ge 1 -and $etA[0].opened_by_agent -eq $true -and $etA[0].kind -eq 'file' -and $etl.data.note) $etl.text
+  $eop = Tool 'run_app_command' @{ command = 'editor.options.get' }
+  Check 'App-Befehle Editor: editor.options.get liefert Schalter und Sprachen (#527)' (-not $eop.err -and $eop.data.agent_switches.open -eq $true -and @($eop.data.languages | Where-Object id -eq 'python').Count -eq 1) $eop.text
+  $edK = Join-Path $edDir 'cmds.txt'; [IO.File]::WriteAllText($edK, "one`n", $utf8)
+  $K = (Tool 'editor_open' @{ path = $edK }).data.doc
+  $nSplits = @($etl.data.splits).Count
+  $focBefore = @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }
+  $esp = Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'down' } }
+  Check 'App-Befehle Editor: editor.tab.split legt eine Teilung an (#527)' (-not $esp.err -and $esp.data.doc -eq $K -and @((Tool 'run_app_command' @{ command = 'editor.tab.list' }).data.splits).Count -eq ($nSplits + 1)) $esp.text
+  $etl2 = Tool 'run_app_command' @{ command = 'editor.tab.list' }
+  Check 'App-Befehle Editor: Teilen behaelt den Fokus, eigenes Dokument opened_by_you (#527)' ((@($etl2.data.splits | Where-Object { $_.focused }) | ForEach-Object { $_.group }) -eq $focBefore -and @($etl2.data.splits | ForEach-Object { $_.tabs } | Where-Object { $_.doc -eq $K -and $_.opened_by_you -eq $true }).Count -ge 2) $etl2.text
+  Check 'App-Befehle Editor: editor.tab.split mit falscher Richtung -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.split'; args = @{ doc = $K; direction = 'up' } })) -eq 'bad_args')
+  $esl = Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K; language = 'python' } }
+  $eslU = @($esl.data.undo)
+  Check 'App-Befehle Editor: editor.doc.set_language mit undo (#527)' (-not $esl.err -and $esl.data.language -eq 'python' -and $eslU.Count -eq 1 -and $eslU[0].command -eq 'editor.doc.set_language' -and $null -eq $eslU[0].args.language) $esl.text
+  if ($eslU.Count -eq 1) { Check 'App-Befehle Editor: undo von set_language laeuft (#527)' (-not (Tool 'run_app_command' @{ command = $eslU[0].command; args = @{ doc = $K; language = $null } }).err) }
+  Check 'App-Befehle Editor: set_language ohne language -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: unbekannte Sprache -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_language'; args = @{ doc = $K; language = 'klingon' } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: set_mode syntax geht (#527)' (-not (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = $K; mode = 'syntax' } }).err)
+  Check 'App-Befehle Editor: set_mode smart -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = $K; mode = 'smart' } })) -eq 'forbidden')
+  $ecx = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 987654 } }
+  Check 'App-Befehle Editor: unbekanntes Dokument -> not_found (#527)' ((Code $ecx) -eq 'not_found') $ecx.text
+  Check 'App-Befehle Editor: doc 0 bzw. negativ -> bad_args (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = 0 } })) -eq 'bad_args' -and (Code (Tool 'run_app_command' @{ command = 'editor.doc.set_mode'; args = @{ doc = -3; mode = 'text' } })) -eq 'bad_args')
+  Check 'App-Befehle Editor: ungespeicherter Tab wird nie geschlossen -> forbidden (#527)' ((Code (Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $un.data.doc } })) -eq 'forbidden')
+  $ecl = Tool 'run_app_command' @{ command = 'editor.tab.close'; args = @{ doc = $K } }
+  Check 'App-Befehle Editor: editor.tab.close schliesst alle Reiter des eigenen Dokuments (#527)' (-not $ecl.err -and $ecl.data.tabs_closed -ge 2 -and @((Tool 'editor_list').data.docs | Where-Object { $_.id -eq $K }).Count -eq 0 -and [IO.File]::ReadAllText($edK) -eq "one`n") $ecl.text
+  Check 'App-Befehle Editor: Einstellungen und Regeln beim Speichern nie (#527)' ((Tool 'run_app_command' @{ command = 'editor.settings.set' }).data.error.reason -eq 'never_for_agents' -and (Tool 'run_app_command' @{ command = 'editor.save_rule.enable' }).data.error.reason -eq 'unknown_command')
   # Auf der Platte geloescht: nicht speichern.
   $ob = Tool 'editor_open' @{ path = $edB }
   [void](Tool 'editor_edit' @{ doc = $ob.data.doc; old_text = 'deleted'; new_text = 'kept' })
@@ -2484,6 +3481,19 @@ c.close()
   Check 'Format: validate -> valid, nichts geaendert' (-not $fv.err -and $fv.data.valid -eq $true -and $fv.data.changed -eq $false -and $fv.data.kind -eq 'json' -and $fv.data.dirty -eq $false) $fv.text
   $fm = Tool 'format_file' @{ doc = $J; op = 'format' }
   Check 'Format: format -> geaendert, ungespeichert, vom Agenten markiert' (-not $fm.err -and $fm.data.changed -eq $true -and $fm.data.dirty -eq $true -and $fm.data.agent_edited -eq $true -and $fm.data.lines -gt 2) $fm.text
+  Check 'Format: JSON ohne Smart-Modus -> engine builtin (#397)' ($fm.data.engine -eq 'builtin') $fm.text
+  # Smart-Modus fuer Agenten (#397): Dokumente im Textmodus sind nicht im Smart-Modus.
+  $gdA = Tool 'get_diagnostics' @{ path = $edA }
+  Check 'Diagnosen: Textdatei -> state not_smart mit reason off' (-not $gdA.err -and @($gdA.data.docs).Count -eq 1 -and $gdA.data.docs[0].state -eq 'not_smart' -and $gdA.data.docs[0].reason -eq 'off' -and $gdA.data.docs[0].message) $gdA.text
+  $gdAll = Tool 'get_diagnostics' @{ min_severity = 'warning'; limit = 50 }
+  Check 'Diagnosen: ohne Ziel nur Smart-Dokumente, die uebrigen in not_smart' (-not $gdAll.err -and @($gdAll.data.docs).Count -eq 0 -and $gdAll.data.not_smart -ge 1 -and $gdAll.data.truncated -eq $false) $gdAll.text
+  Check 'Diagnosen: path und doc zugleich -> bad_args' ((Code (Tool 'get_diagnostics' @{ path = $edA; doc = $A })) -eq 'bad_args')
+  Check 'Diagnosen: unbekannte min_severity -> bad_args' ((Code (Tool 'get_diagnostics' @{ min_severity = 'fatal' })) -eq 'bad_args')
+  Check 'Diagnosen: unbekanntes Feld -> bad_args' ((Code (Tool 'get_diagnostics' @{ severity = 'error' })) -eq 'bad_args')
+  $faA = Tool 'fix_all' @{ path = $edA }
+  Check 'Diagnosen: fix_all auf Textdatei -> not_smart, nichts geaendert' ((Code $faA) -eq 'not_smart' -and $faA.text -match 'off') $faA.text
+  Check 'Diagnosen: fix_all ohne Ziel -> bad_args' ((Code (Tool 'fix_all')) -eq 'bad_args')
+  Check 'Diagnosen: fix_all auf nicht offene Datei -> not_found' ((Code (Tool 'fix_all' @{ path = (Join-Path $edDir 'fehlt.rs') })) -eq 'not_found')
   Check 'Format: Datei auf der Platte unveraendert' ([IO.File]::ReadAllText($edJ) -eq "{`"b`":1,`"a`":[1,2]}`n")
   $fs = Tool 'format_file' @{ doc = $J; op = 'sort_keys' }
   $tj = (Tool 'editor_read' @{ doc = $J }).data.text
@@ -2504,6 +3514,25 @@ c.close()
   Check 'Format: XML format behaelt den Kommentar' (-not $fx.err -and $fx.data.kind -eq 'xml' -and (Tool 'editor_read' @{ doc = $edX }).data.text -match '<!-- c -->') $fx.text
   Check 'Format: XML sort_keys -> bad_args' ((Code (Tool 'format_file' @{ path = $edX; op = 'sort_keys' })) -eq 'bad_args')
   Check 'Format: Text ist weder JSON noch XML -> not_supported' ((Code (Tool 'format_file' @{ path = $edA; op = 'validate' })) -eq 'not_supported')
+  # PDF (#523): lesen, ausfuellen, Anmerkung - ungespeichert; Text-Werkzeuge lehnen PDFs ab, speichern nur der Nutzer.
+  $op = Tool 'editor_open' @{ path = $edP }
+  $P = $op.data.doc
+  Check 'PDF: editor_open oeffnet das PDF (kind = pdf)' (-not $op.err -and $op.data.kind -eq 'pdf') $op.text
+  Check 'PDF: editor_read auf PDF -> not_supported mit Hinweis auf pdf_read' ((Code (Tool 'editor_read' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: pdf_read auf Textdatei -> not_supported' ((Code (Tool 'pdf_read' @{ doc = $A })) -eq 'not_supported')
+  $pr = Tool 'pdf_read' @{ doc = $P; text = $false }
+  Check 'PDF: pdf_read liefert Seiten, Feld und Hinweis untrusted' (-not $pr.err -and $pr.data.pages -eq 1 -and @($pr.data.fields | Where-Object { $_.name -eq 'name' -and $_.type -eq 'text' }).Count -eq 1 -and $pr.data.page_info[0].width -eq 595 -and $pr.data.note -match 'untrusted|vertrauensw') $pr.text
+  $prt = Tool 'pdf_read' @{ doc = $P }
+  Check 'PDF: pdf_read mit Text -> text oder text_error (ohne PDF-Engine)' (-not $prt.err -and ($null -ne $prt.data.text -or $prt.data.text_error)) $prt.text
+  Check 'PDF: pdf_fill unbekanntes Feld -> not_found' ((Code (Tool 'pdf_fill' @{ doc = $P; fields = @{ nope = 'x' } })) -eq 'not_found')
+  $pf = Tool 'pdf_fill' @{ doc = $P; fields = @{ name = 'SmokeValue42' } }
+  Check 'PDF: pdf_fill ungespeichert, vom Agenten markiert' (-not $pf.err -and $pf.data.dirty -eq $true -and $pf.data.agent_edited -eq $true) $pf.text
+  Check 'PDF: pdf_read zeigt den neuen Wert' (@((Tool 'pdf_read' @{ doc = $P; text = $false }).data.fields | Where-Object { $_.name -eq 'name' })[0].value[0] -eq 'SmokeValue42')
+  $pa = Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'note'; rect = @(500, 760, 520, 780); contents = 'smoke note' }
+  Check 'PDF: pdf_annotate setzt eine Notiz' (-not $pa.err -and $pa.data.annotations_on_page -eq 1 -and $pa.data.page -eq 1) $pa.text
+  Check 'PDF: pdf_annotate type link -> bad_args' ((Code (Tool 'pdf_annotate' @{ doc = $P; page = 1; type = 'link'; rect = @(0, 0, 10, 10) })) -eq 'bad_args')
+  Check 'PDF: editor_save auf PDF -> not_supported (nur der Nutzer speichert)' ((Code (Tool 'editor_save' @{ doc = $P })) -eq 'not_supported')
+  Check 'PDF: Datei auf der Platte unveraendert' ([Convert]::ToBase64String([IO.File]::ReadAllBytes($edP)) -eq [Convert]::ToBase64String($edPBytes))
   # Grosse Datei (zur Laufzeit erzeugt): lesen ja (gedeckelt), bearbeiten nein.
   $og = Tool 'editor_open' @{ path = $edBig }
   Check 'Editor: grosse Datei geoeffnet (large)' (-not $og.err -and $og.data.large -eq $true -and $og.data.lines -ge 40000) $og.text
@@ -2524,6 +3553,8 @@ c.close()
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Editor: mcp-log.jsonl nennt editor_*, aber keinen Dateiinhalt' ($log -match 'editor_edit' -and $log -notmatch 'BETA' -and $log -notmatch 'draft') ''
   Check 'Format: mcp-log.jsonl nennt format_file, aber keinen Dateiinhalt' ($log -match 'format_file' -and $log -notmatch 'keep me') ''
+  Check 'Diagnosen: mcp-log.jsonl nennt get_diagnostics und fix_all' ($log -match 'get_diagnostics' -and $log -match 'fix_all') ''
+  Check 'PDF: mcp-log.jsonl nennt pdf_fill, aber keinen Feldwert' ($log -match 'pdf_fill' -and $log -notmatch 'SmokeValue42' -and $log -notmatch 'smoke note') ''
   $script:prestart = $null
 
   Write-Host "== Reiter Zeit (#164): Wecker, Timer, Stoppuhren, Weltuhren, Geburtstage ueber MCP" -ForegroundColor Cyan
@@ -2569,36 +3600,52 @@ c.close()
   Check 'Stoppuhr steht: Runde -> not_running' ((Code (Tool 'control_stopwatch' @{ stopwatch = $cs.data.stopwatch.id; action = 'lap' })) -eq 'not_running')
   $lc = Tool 'list_clocks'; $lb = Tool 'list_birthdays'
   Check 'list_clocks und list_birthdays lesbar' (-not $lc.err -and -not $lb.err -and $null -ne $lc.data.clocks -and $null -ne $lb.data.birthdays) "$($lc.text) / $($lb.text)"
+  # #412: additives Feld abbreviation (Kuerzel wie PST/CEST oder null, nie numerisch wie +03); Agenten legen keine Weltuhren an,
+  # darum pruefen wir die Werkzeugbeschreibung immer und das Feld je vorhandener Uhr
+  $lcDesc = [string](@((Rpc 'tools/list').result.tools | Where-Object { $_.name -eq 'list_clocks' })[0].description)
+  $badAbbr = @(@($lc.data.clocks) | Where-Object { $null -ne $_ -and (-not ($_.PSObject.Properties.Name -contains 'abbreviation') -or ($null -ne $_.abbreviation -and [string]$_.abbreviation -notmatch '^[A-Za-z]{2,5}$')) })
+  Check 'list_clocks (#412): Feld abbreviation beschrieben, je Uhr Kuerzel oder null (nie numerisch)' ($lcDesc -match 'abbreviation' -and $badAbbr.Count -eq 0) "$lcDesc / $($lc.text)"
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Zeit: Aufrufe im Agenten-Protokoll' ($log -match 'create_timer' -and $log -match 'control_stopwatch') ''
   $script:prestart = $null
   Write-Host "== Kalender (#164): list/create/update_calendar_event" -ForegroundColor Cyan
+  # Testwoche relativ zu heute (frueher ein festes Datum, das mit der Zeit veraltete): naechster Montag ab morgen, damit alle 10 Termine
+  # der Serie in der Zukunft liegen (5 naechste Termine). Liegt ein 13. in der Woche, eine Woche weiter: Der ODER-Fall
+  # (13. oder Freitag) traefe sonst zweimal, und sein Termin um 00:00 stuende vor der Serie.
+  $calD = (Get-Date).Date.AddDays(1)
+  while ($calD.DayOfWeek -ne [DayOfWeek]::Monday) { $calD = $calD.AddDays(1) }
+  while (@(0..6 | Where-Object { $calD.AddDays($_).Day -eq 13 }).Count -gt 0) { $calD = $calD.AddDays(7) }
+  $calInv = [Globalization.CultureInfo]::InvariantCulture
+  $calMon = $calD.ToString('yyyy-MM-dd', $calInv)
+  $calTue = $calD.AddDays(1).ToString('yyyy-MM-dd', $calInv)
+  $calWed = $calD.AddDays(2).ToString('yyyy-MM-dd', $calInv)
+  $calSun = $calD.AddDays(6).ToString('yyyy-MM-dd', $calInv)
   Set-Level 'Read' -Empty
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Kalender, Nur lesen: list_calendar_events ja, create/update nein' ($names -contains 'list_calendar_events' -and $names -notcontains 'create_calendar_event' -and $names -notcontains 'update_calendar_event') ($names -join ',')
-  $cl = Tool 'list_calendar_events' @{ from = '2026-11-23'; to = '2026-11-29' }
+  $cl = Tool 'list_calendar_events' @{ from = $calMon; to = $calSun }
   Check 'Kalender, Nur lesen: leere Woche, Zeitzone gemeldet' (-not $cl.err -and $cl.data.total -eq 0 -and [string]$cl.data.timezone -ne '') $cl.text
-  Check 'Kalender, Nur lesen: create_calendar_event verboten' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = '2026-11-23T09:00' })) -eq 'forbidden')
+  Check 'Kalender, Nur lesen: create_calendar_event verboten' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = "${calMon}T09:00" })) -eq 'forbidden')
   Set-Level 'Control' -Empty
   [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
   Start-Sleep 2
   $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
   Check 'Kalender, Steuern: alle drei Werkzeuge, kein Loeschen' (@('list_calendar_events', 'create_calendar_event', 'update_calendar_event' | Where-Object { $names -contains $_ }).Count -eq 3 -and -not ($names | Where-Object { $_ -match 'delete.*calendar' })) ($names -join ',')
-  $cc = Tool 'create_calendar_event' @{ title = 'Smoke-Standup'; start = '2026-11-23T09:00'; duration_minutes = 15; cron = '0 9 * * MON-FRI'; count = 10; note = 'geheime Notiz' }
+  $cc = Tool 'create_calendar_event' @{ title = 'Smoke-Standup'; start = "${calMon}T09:00"; duration_minutes = 15; cron = '0 9 * * MON-FRI'; count = 10; note = 'geheime Notiz' }
   Check 'create_calendar_event: Serie mit 5 naechsten Terminen' (-not $cc.err -and $cc.data.event.recurrence.cron -eq '0 9 * * MON-FRI' -and @($cc.data.next_occurrences).Count -eq 5 -and $cc.data.event.origin -eq 'agent') $cc.text
   $cid = $cc.data.event.event_id
   $co = Tool 'create_calendar_event' @{ title = 'Smoke-Odd'; start = '2026-11-13T00:00'; cron = '0 0 13 * FRI' }
   Check 'create_calendar_event: ODER-Fall mit warning' (-not $co.err -and [string]$co.data.warning -ne '') $co.text
-  $ca = Tool 'create_calendar_event' @{ title = 'Smoke-Trip'; start = '2026-11-25'; days = 3 }
+  $ca = Tool 'create_calendar_event' @{ title = 'Smoke-Trip'; start = $calWed; days = 3 }
   Check 'create_calendar_event: ganztaegig ueber mehrere Tage' ($ca.data.event.all_day -eq $true -and $ca.data.event.duration_minutes -eq 4320) $ca.text
-  $cl = Tool 'list_calendar_events' @{ from = '2026-11-23'; to = '2026-11-29'; limit = 3 }
+  $cl = Tool 'list_calendar_events' @{ from = $calMon; to = $calSun; limit = 3 }
   Check 'list_calendar_events: Woche mit Serie, Reise und ODER-Fall, seitenweise' ($cl.data.total -eq 7 -and @($cl.data.items).Count -eq 3 -and $cl.data.more -eq $true -and $cl.data.items[0].event_id -eq $cid) $cl.text
-  $cu = Tool 'update_calendar_event' @{ event = $cid; title = 'Smoke-Daily'; exceptions = @('2026-11-24') }
-  Check 'update_calendar_event: Titel und Ausnahme, Rest unveraendert' (-not $cu.err -and $cu.data.event.title -eq 'Smoke-Daily' -and $cu.data.event.duration_minutes -eq 15 -and @($cu.data.event.recurrence.exceptions)[0] -eq '2026-11-24') $cu.text
+  $cu = Tool 'update_calendar_event' @{ event = $cid; title = 'Smoke-Daily'; exceptions = @($calTue) }
+  Check 'update_calendar_event: Titel und Ausnahme, Rest unveraendert' (-not $cu.err -and $cu.data.event.title -eq 'Smoke-Daily' -and $cu.data.event.duration_minutes -eq 15 -and @($cu.data.event.recurrence.exceptions)[0] -eq $calTue) $cu.text
   Check 'update_calendar_event: unbekannte Kennung -> not_found' ((Code (Tool 'update_calendar_event' @{ event = 99999; title = 'x' })) -eq 'not_found')
-  Check 'create_calendar_event: kaputter Ausdruck -> bad_args' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = '2026-11-23T09:00'; cron = '61 * * * *' })) -eq 'bad_args')
+  Check 'create_calendar_event: kaputter Ausdruck -> bad_args' ((Code (Tool 'create_calendar_event' @{ title = 'x'; start = "${calMon}T09:00"; cron = '61 * * * *' })) -eq 'bad_args')
   Check 'list_calendar_events: mehr als 366 Tage -> bad_args' ((Code (Tool 'list_calendar_events' @{ from = '2026-01-01'; to = '2027-06-01' })) -eq 'bad_args')
   $log = if (Test-Path "$data\mcp-log.jsonl") { [IO.File]::ReadAllText("$data\mcp-log.jsonl") } else { '' }
   Check 'Kalender: mcp-log.jsonl nennt die Werkzeuge, aber keine Notiz' ($log -match 'create_calendar_event' -and $log -notmatch 'geheime Notiz') ''
@@ -2932,6 +3979,62 @@ c.close()
     Stop-Hub
     $dir = $mainDir; $data = $mainData
   }
+
+  # Wissensdatenbank (#458): kleine Datenbank nur mit Volltext aus einer Markdown-Datei (interner Schalter
+  # --knowledge-import-test, bei beendetem Hub), dazu eine private. Erst ausgeschaltet, dann eingeschaltet, nur lesen.
+  Write-Host "== Wissensdatenbank (#458)" -ForegroundColor Cyan
+  Stop-Hub
+  $kbFix = Join-Path $work 'kb-fixture'
+  New-Item -ItemType Directory -Force $kbFix | Out-Null
+  $kbMd = Join-Path $kbFix 'garten.md'
+  [IO.File]::WriteAllText($kbMd, "# Gemuese`n`nDas Mangoldbeet braucht im Sommer viel Wasser und halbschattigen Boden.`n`n## Kraeuter`n`nBasilikum mag Waerme und keine kalten Naechte.`n", (New-Object Text.UTF8Encoding $false))
+  $kbSecret = Join-Path $kbFix 'geheim.txt'
+  [IO.File]::WriteAllText($kbSecret, "Das Zauberwort Quarzlampe steht nur in der privaten Datenbank.`n", (New-Object Text.UTF8Encoding $false))
+  $p1 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Garten"', "`"$kbMd`"" -PassThru -Wait -WindowStyle Hidden
+  $p2 = Start-Process "$dir\paneldeck.exe" -ArgumentList '--knowledge-import-test', '"Smoke Privat"', "`"$kbSecret`"" -PassThru -Wait -WindowStyle Hidden
+  $kbReg = "$data\knowledge\bases.json"
+  Check 'Wissensdatenbank: Import fuer den Test (Exit 0, bases.json)' ($p1.ExitCode -eq 0 -and $p2.ExitCode -eq 0 -and (Test-Path $kbReg)) "exit=$($p1.ExitCode)/$($p2.ExitCode)"
+  if (Test-Path $kbReg) {
+    $reg = [IO.File]::ReadAllText($kbReg).TrimStart([char]0xFEFF) | ConvertFrom-Json
+    foreach ($b in $reg.bases) { if ($b.name -eq 'Smoke Privat') { $b.private = $true } }
+    [IO.File]::WriteAllText($kbReg, ($reg | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+    $kbId = @($reg.bases | Where-Object name -eq 'Smoke Garten')[0].id
+    $kbPrivId = @($reg.bases | Where-Object name -eq 'Smoke Privat')[0].id
+  }
+  # Ausgeschaltet (Standard): knowledge_off
+  Set-Level 'Read' -Empty
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  $names = @((Rpc 'tools/list').result.tools | ForEach-Object name)
+  Check 'Wissensdatenbank: drei Werkzeuge auf Stufe Lesen' ($names -contains 'list_knowledge_bases' -and $names -contains 'search_knowledge' -and $names -contains 'read_knowledge')
+  Check 'Wissensdatenbank: ausgeschaltet -> knowledge_off' ((Code (Tool 'search_knowledge' @{ query = 'Mangoldbeet' })) -eq 'knowledge_off')
+  # Einschalten (Hinweis zum Urheberrecht als gesehen)
+  $f = "$data\settings.json"
+  $j = [IO.File]::ReadAllText($f).TrimStart([char]0xFEFF) | ConvertFrom-Json
+  $j | Add-Member -Force knowledge ([pscustomobject]@{ enabled = $true; notice_seen = $true })
+  [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+  Set-Level 'Read' -Empty
+  [void](Rpc 'initialize' @{ protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'smoke'; version = '1' } })
+  Start-Sleep 2
+  $kl = Tool 'list_knowledge_bases'
+  $kbNames = @($kl.data.bases | ForEach-Object name)
+  Check 'Wissensdatenbank: list_knowledge_bases zeigt die Datenbank, nicht die private' (-not $kl.err -and $kbNames -contains 'Smoke Garten' -and $kbNames -notcontains 'Smoke Privat') "$($kbNames -join ', ') $($kl.text)"
+  $g = @($kl.data.bases | Where-Object name -eq 'Smoke Garten')[0]
+  Check 'Wissensdatenbank: Dokument und Abschnitte gezaehlt, keine Vektoren, Hinweis "untrusted"' ($g -and @($g.documents).Count -eq 1 -and $g.chunks -ge 1 -and $g.vectors -eq $false -and [string]$kl.data.note -ne '') ($g | ConvertTo-Json -Depth 5 -Compress)
+  $ks = Tool 'search_knowledge' @{ query = 'Mangoldbeet Wasser'; mode = 'fulltext' }
+  $hit = @($ks.data.results)[0]
+  Check 'Wissensdatenbank: Volltextsuche findet den Abschnitt mit Kapitel und Zitat' (-not $ks.err -and $hit -and $hit.text -match 'Mangoldbeet' -and $hit.chapter -match 'Gemuese' -and [string]$hit.citation -match 'garten|Gemuese') $ks.text
+  $kh = Tool 'search_knowledge' @{ query = 'Mangoldbeet' }
+  Check 'Wissensdatenbank: hybrid ohne Einbettungsmodell faellt auf Volltext zurueck' (-not $kh.err -and $kh.data.mode_used -eq 'fulltext' -and @($kh.data.results).Count -ge 1) $kh.text
+  Check 'Wissensdatenbank: vector ohne Einbettungsmodell -> vector_unavailable' ((Code (Tool 'search_knowledge' @{ query = 'Mangoldbeet'; mode = 'vector' })) -eq 'vector_unavailable')
+  $kp = Tool 'search_knowledge' @{ query = 'Quarzlampe'; mode = 'fulltext' }
+  Check 'Wissensdatenbank: private Datenbank nicht durchsuchbar' (-not $kp.err -and @($kp.data.results).Count -eq 0) $kp.text
+  Check 'Wissensdatenbank: private Datenbank per Kennung -> not_found' ((Code (Tool 'search_knowledge' @{ query = 'Quarzlampe'; base = "$kbPrivId" })) -eq 'not_found')
+  if ($hit) {
+    $kr = Tool 'read_knowledge' @{ base = "$kbId"; chunk = [int64]$hit.chunk; neighbours = 1 }
+    Check 'Wissensdatenbank: read_knowledge liefert Abschnitt, Nachbarn und Zitat' (-not $kr.err -and $kr.data.chunk.text -match 'Mangoldbeet' -and $null -ne $kr.data.after -and [string]$kr.data.citation -ne '') $kr.text
+  } else { Skip 'Wissensdatenbank: read_knowledge' 'kein Treffer' }
+  Check 'Wissensdatenbank: Pflichtfeld fehlt -> bad_args' ((Code (Tool 'search_knowledge' @{})) -eq 'bad_args')
+  Stop-Hub
 } catch {
   # Abbruch (z. B. Sicherheitspruefung): als Fehler zaehlen, aufraeumen und die Schutzpruefung trotzdem ausfuehren.
   $script:fail++; Write-Host "  ABBRUCH  $($_.Exception.Message)" -ForegroundColor Red

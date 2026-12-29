@@ -93,6 +93,10 @@ pub fn request_json(req: &ChatRequest) -> Value {
     if let Some(n) = req.max_tokens {
         body["max_tokens"] = json!(n);
     }
+    // llama.cpp reicht unbekannte Felder an die Anfrage durch und bindet sie mit `id_slot` an einen Platz (#328).
+    if let Some(s) = req.id_slot {
+        body["id_slot"] = json!(s);
+    }
     body
 }
 
@@ -246,6 +250,10 @@ impl Stream {
         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
             acc.prompt_tokens = as_u32(u.get("prompt_tokens")).or(acc.prompt_tokens);
             acc.completion_tokens = as_u32(u.get("completion_tokens")).or(acc.completion_tokens);
+        }
+        // llama.cpp hängt seine Zeiten (`timings`) an die letzte Nachricht des Stroms (#328).
+        if let Some(t) = v.get("timings").and_then(super::ServerTimings::from_llama) {
+            acc.timings = Some(t);
         }
     }
 

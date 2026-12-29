@@ -1,0 +1,4 @@
+Inno Setup 6 Command-Line Compiler
+Compiling [Setup] section
+Error on line 12 in C:\proj\setup.iss: Unrecognized parameter name "Sourc".
+Compile aborted.

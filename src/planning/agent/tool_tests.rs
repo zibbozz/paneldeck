@@ -154,6 +154,9 @@ fn read_tools_never_write_even_with_valid_arguments() {
         ("get_time_entries", json!({"ticket": "PAN-1"})),
         ("list_sprints", json!({"project": "PAN"})),
         ("list_versions", json!({"project": "PAN"})),
+        ("get_board", json!({"project": "PAN"})),
+        ("export_project", json!({"project": "PAN"})),
+        ("search_tickets", json!({"project": "PAN", "query": "statusCategory != done"})),
     ];
     for (tool, args) in valid {
         let before = f.c.total_changes();

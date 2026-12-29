@@ -14,6 +14,18 @@ pub fn error(text: &str) {
     emit(text, true);
 }
 
+/// Ausgabe der Lese-Kommandozeile `tickets` (#554): stdout (umgeleitet) oder die Konsole des Aufrufers, nie ein
+/// Meldungsfenster.
+pub fn print_plain(text: &str) {
+    emit_ex(text, false, false);
+}
+
+/// Fehler der Lese-Kommandozeile `tickets` (#554): stderr oder die Konsole des Aufrufers, nie stdout (bleibt bei
+/// Fehlern leer) und nie ein Meldungsfenster.
+pub fn error_plain(text: &str) {
+    emit_ex(text, true, false);
+}
+
 /// Nur stderr, nie stdout, Konsole oder Meldungsfenster (für `mcp`: stdout ist der Protokollkanal).
 pub fn error_stderr(text: &str) {
     use std::io::Write;
@@ -25,12 +37,28 @@ fn emit(text: &str, is_err: bool) {
     if is_err { eprintln!("{text}") } else { println!("{text}") }
 }
 
+#[cfg(not(windows))]
+fn emit_ex(text: &str, is_err: bool, _classic: bool) {
+    emit(text, is_err)
+}
+
 #[cfg(windows)]
 fn emit(text: &str, is_err: bool) {
+    emit_ex(text, is_err, true)
+}
+
+/// `classic`: wie bisher (Fehler notfalls auf stdout, zuletzt ein Meldungsfenster); sonst nur der eigene Kanal und die
+/// Konsole des Aufrufers.
+#[cfg(windows)]
+fn emit_ex(text: &str, is_err: bool, classic: bool) {
     use windows_sys::Win32::System::Console::{AttachConsole, FreeConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
     let text = if text.ends_with('\n') { text.to_string() } else { format!("{text}\n") };
-    // 1. Umgeleitete oder geerbte Standard-Handles (bei Fehlern zuerst stderr, dann stdout).
-    let ids: &[_] = if is_err { &[STD_ERROR_HANDLE, STD_OUTPUT_HANDLE] } else { &[STD_OUTPUT_HANDLE] };
+    // 1. Umgeleitete oder geerbte Standard-Handles (bei Fehlern zuerst stderr, dann – nur klassisch – stdout).
+    let ids: &[_] = match (is_err, classic) {
+        (true, true) => &[STD_ERROR_HANDLE, STD_OUTPUT_HANDLE],
+        (true, false) => &[STD_ERROR_HANDLE],
+        _ => &[STD_OUTPUT_HANDLE],
+    };
     for &id in ids {
         // SAFETY: GetStdHandle hat keine Vorbedingungen.
         let h = unsafe { GetStdHandle(id) };
@@ -52,7 +80,9 @@ fn emit(text: &str, is_err: bool) {
         }
     }
     // 3. Meldungsfenster.
-    message_box(&text, is_err);
+    if classic {
+        message_box(&text, is_err);
+    }
 }
 
 /// In ein Handle schreiben: Konsole → `WriteConsoleW`, sonst UTF-8-Bytes. `false` bei ungültigem Handle/Fehler.

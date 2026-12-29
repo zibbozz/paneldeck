@@ -9,7 +9,8 @@
   Jede Datei wird in einen frischen Ordner unter -WorkRoot (Standard: %TEMP%, also NICHT im Defender-Ausnahme-Ordner
   E:\paneldeck-test) kopiert und dort mit MpCmdRun ohne Entfernen gescannt (-DisableRemediation). Entfernt der
   Echtzeitschutz die Kopie schon vorher, zählt das ebenfalls als Treffer. Die Originale bleiben unberührt.
-  Exit-Code: 0 = alles sauber · 1 = mindestens ein Treffer · 3 = Defender nicht verfügbar (Prüfung nicht möglich).
+  Exit-Code: 0 = alles sauber · 1 = mindestens ein Treffer · 3 = Defender nicht verfügbar (Prüfung nicht möglich) ·
+  4 = Fehler im Skript bzw. Datei fehlt (G15: nie 1 – release.sh wertet nur 1 als Treffer, und --ignore-defender gilt nur dafür).
 #>
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -17,6 +18,8 @@ param(
   [string]$WorkRoot = $env:TEMP
 )
 $ErrorActionPreference = 'Stop'
+# G15: jede unbehandelte Ausnahme (z. B. Get-FileHash auf eine gesperrte Datei) ist ein Fehler des Skripts, kein Treffer
+trap { Write-Host "Fehler in defender-scan.ps1: $_" -ForegroundColor Red; exit 4 }
 
 $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 if (-not (Test-Path $mp)) { Write-Host "Defender (MpCmdRun.exe) nicht gefunden – Prüfung nicht möglich." -ForegroundColor Yellow; exit 3 }
@@ -26,7 +29,7 @@ try { $s = Get-MpComputerStatus; $sig = $s.AntivirusSignatureVersion; $eng = $s.
 
 $found = @()
 foreach ($f in $Files) {
-  if (-not (Test-Path $f)) { Write-Host "Datei fehlt: $f" -ForegroundColor Red; exit 1 }
+  if (-not (Test-Path $f)) { Write-Host "Datei fehlt: $f" -ForegroundColor Red; exit 4 }
   $full = (Resolve-Path $f).Path
   $name = Split-Path $full -Leaf
   $hash = (Get-FileHash $full -Algorithm SHA256).Hash

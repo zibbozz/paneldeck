@@ -14,6 +14,18 @@ Verwendung (immer mit PYTHONUTF8=1):
   python tools/llamacpp.py licenses <llamacpp> [--check]
                                               LICENSES.txt erzeugen bzw. prüfen (bricht ab, wenn eine Lizenz fehlt oder im
                                               Archiv eine Lizenzdatei liegt, die tools/llamacpp.json nicht nennt)
+  python tools/llamacpp.py content-hash <llamacpp>
+                                              Inhalts-Hash der Komponente (SHA-256 über die sortierten Zeilen
+                                              `<sha256>  <pfad>` aller Dateien, ohne CUDA-Ordner und ohne .content-sha256/
+                                              .source-sha256) – genauso rechnet app/update/llama.rs::content_hash; release.sh
+                                              schreibt ihn als `# paneldeck-llamacpp-content-sha256 <hex>` in SHA256SUMS.txt
+                                              (#404: das Selbst-Update frischt llama.cpp nur auf, wenn er sich ändert)
+  python tools/llamacpp.py zip-content-hash <zip> <präfix>
+                                              derselbe Hash über die Dateien unter <präfix> (z. B. paneldeck-<v>/llamacpp/)
+                                              eines ZIPs, ohne Auspacken (H18: Gegenprobe in release.sh vor dem Tag)
+
+Exit-Code von scan: 0 sauber · 1 Defender-Treffer · 3 Prüfung nicht möglich (aus tools/defender-scan.ps1) · 4 Fehler im Skript
+(fehlendes Archiv, Traceback …) – nie 1, damit release.sh einen Absturz nicht für einen Treffer hält (G15).
 
 Cache: PANELDECK_LLAMACPP_CACHE, sonst E:\\paneldeck-test\\llamacpp-cache (Windows) bzw. ~/.cache/paneldeck-llamacpp.
 Lizenztexte: tools/license-extra/llamacpp/ (aus dem Repository von llama.cpp zum gepinnten Commit bzw. aus den Archiven).
@@ -115,12 +127,34 @@ def fetch(locked):
         print(f"{v['asset']}: ok (pinned sha256 = upstream digest), {len(data) // 1024} KB")
 
 
+SCAN_SCRIPT_ERROR = 4
+
+
 def scan():
+    """Archive prüfen; liefert den Exit-Code von tools/defender-scan.ps1."""
     conf = load()
-    files = [str(archive_path(conf, v)) for v in conf["variants"]]
-    ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "defender-scan.ps1")] + files
-    r = subprocess.run(ps)
-    sys.exit(r.returncode)
+    files = [archive_path(conf, v) for v in conf["variants"]]
+    for f in files:
+        if not f.is_file():
+            sys.exit(f"{f} fehlt im Cache – zuerst: python tools/llamacpp.py fetch")
+    ps = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "defender-scan.ps1")] + [str(f) for f in files]
+    return subprocess.run(ps).returncode
+
+
+def scan_exit(f, *args):
+    """G15: nur das Ergebnis von defender-scan.ps1 durchreichen; jeder andere Fehler (sys.exit mit Text, Traceback) endet mit
+    SCAN_SCRIPT_ERROR statt mit 1 (= Treffer)."""
+    import traceback
+    try:
+        rc = f(*args)
+    except SystemExit as e:
+        if e.code not in (None, 0):
+            print(e.code if isinstance(e.code, str) else f"Abbruch (Exit {e.code})", file=sys.stderr)
+        sys.exit(SCAN_SCRIPT_ERROR)
+    except BaseException:
+        traceback.print_exc()
+        sys.exit(SCAN_SCRIPT_ERROR)
+    sys.exit(rc)
 
 
 def safe_member(base, name):
@@ -157,6 +191,51 @@ def is_license(name):
     return name.lower().startswith(LICENSE_NAMES)
 
 
+def is_cuda(rel):
+    """Liegt der relative Pfad (mit /) in einem CUDA-Ordner des Nutzers (erster Teil beginnt mit cuda)?"""
+    return rel.split("/", 1)[0].lower().startswith("cuda")
+
+
+def content_hash(comp):
+    """Inhalts-Hash der Komponente (siehe Kopf): unabhängig von Zeitstempeln, Reihenfolge und den CUDA-Ordnern."""
+    comp = pathlib.Path(comp)
+    lines = []
+    for p in comp.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            rel = p.relative_to(comp).as_posix()
+            if rel in (".content-sha256", ".source-sha256") or is_cuda(rel):
+                continue
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            lines.append((rel.encode("utf-8"), h.hexdigest(), rel))
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
+def zip_content_hash(zip_file, prefix):
+    """Derselbe Inhalts-Hash wie content_hash über die Dateien unter `prefix` eines ZIPs (ohne Auspacken, ohne CUDA-Ordner
+    und Markerdateien; H18)."""
+    lines = []
+    with zipfile.ZipFile(zip_file) as z:
+        for i in z.infolist():
+            if i.is_dir() or not i.filename.startswith(prefix):
+                continue
+            rel = i.filename[len(prefix):]
+            if not rel or rel in (".content-sha256", ".source-sha256") or is_cuda(rel):
+                continue
+            h = hashlib.sha256()
+            with z.open(i) as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            lines.append((rel.encode("utf-8"), h.hexdigest(), rel))
+    if not lines:
+        sys.exit(f"{zip_file}: keine Dateien unter {prefix}")
+    lines.sort(key=lambda x: x[0])
+    return hashlib.sha256("".join(f"{h}  {rel}\n" for _, h, rel in lines).encode("utf-8")).hexdigest()
+
+
 def dir_size(d):
     return sum(f.stat().st_size for f in pathlib.Path(d).rglob("*") if f.is_file())
 
@@ -179,6 +258,9 @@ def build(out, version):
         kept = [n for n in names if any(fnmatch.fnmatch(n.lower(), k.lower()) for k in conf["keep"])]
         if "llama-server.exe" not in kept:
             sys.exit(f"{v['asset']}: llama-server.exe fehlt")
+        for need in ("llama-fit-params.exe", "llama-fit-params-impl.dll"):
+            if need not in kept:
+                sys.exit(f"{v['asset']}: {need} fehlt (genaue Speicher-Vorschau, #409)")
         for n in kept:
             shutil.copy2(src / n, dst / n)
         print(f"  {v['name']}: {len(kept)} Dateien, {dir_size(dst) / 1048576:.1f} MB")
@@ -187,10 +269,18 @@ def build(out, version):
             r = subprocess.run([str(dst / "llama-server.exe"), "--version"], capture_output=True, text=True, timeout=60, cwd=dst)
             if r.returncode != 0 or conf["build"].lstrip("b") not in (r.stdout + r.stderr):
                 sys.exit(f"{v['name']}: llama-server --version scheitert im zusammengestellten Ordner:\n{r.stdout}{r.stderr}")
+        # llama-fit-params (#409) muss die Optionen kennen, die Paneldeck braucht (nur --help, nie ein Modell).
+        if os.name == "nt":
+            r = subprocess.run([str(dst / "llama-fit-params.exe"), "--help"], capture_output=True, text=True, timeout=60, cwd=dst)
+            text = r.stdout + r.stderr
+            missing = [f for f in ("--fit-print", "--fit-target", "--fit-ctx", "--log-jsonl") if f not in text]
+            if missing:
+                sys.exit(f"{v['name']}: llama-fit-params kennt {', '.join(missing)} nicht (zu alt für #409)")
     # Leere Ordner für selbst ausgepackte CUDA-Builds (bleiben bei Updates erhalten).
     for c in conf["cuda_dirs"]:
         (comp / c).mkdir()
-    (comp / "llamacpp.json").write_text(json.dumps({"format": 1, "build": conf["build"], "release": conf["release"], "commit": conf["commit"], "source_url": conf["source_url"], "variants": [v["name"] for v in conf["variants"]], "paneldeck": version, "size_bytes": dir_size(comp)}, indent=2), encoding="utf-8")
+    # Ohne Paneldeck-Version: llamacpp.json gehört zum Inhalts-Hash (content-hash), der sich nur mit llama.cpp selbst ändern soll.
+    (comp / "llamacpp.json").write_text(json.dumps({"format": 1, "build": conf["build"], "release": conf["release"], "commit": conf["commit"], "source_url": conf["source_url"], "variants": [v["name"] for v in conf["variants"]], "size_bytes": dir_size(comp)}, indent=2), encoding="utf-8")
     (comp / "LICENSES.txt").write_text(licenses_text(), encoding="utf-8")
     print(f"llama.cpp-Komponente: {dir_size(comp) / 1048576:.1f} MB in {comp}")
 
@@ -220,9 +310,13 @@ def main():
     if cmd == "fetch":
         fetch("--locked" in rest)
     elif cmd == "scan":
-        scan()
+        scan_exit(scan)
     elif cmd == "build":
         build(rest[0], rest[rest.index("--version") + 1])
+    elif cmd == "content-hash":
+        print(content_hash(rest[0]))
+    elif cmd == "zip-content-hash":
+        print(zip_content_hash(rest[0], rest[1]))
     elif cmd == "licenses":
         d = pathlib.Path(rest[0])
         text = licenses_text()

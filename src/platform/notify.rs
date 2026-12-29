@@ -123,6 +123,69 @@ pub fn pick_file(_start: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Dateien für die PDF-Werkzeuge wählen (#524): Filter `name` mit den Endungen, dazu „Alle Dateien“; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_files_filtered(name: &str, exts: &[&str]) -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter(name, exts).add_filter(crate::state::t("Alle Dateien", "All files"), &["*"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_files_filtered(_name: &str, _exts: &[&str]) -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
+/// Filtergruppen des Öffnen-Dialogs im Editor (3.11.0, #522): zuerst „Alle Dateien“, dann Kategorien. Name, Endungen.
+pub fn editor_open_filters() -> Vec<(&'static str, Vec<&'static str>)> {
+    let t = crate::state::t;
+    vec![
+        (t("Alle Dateien", "All files"), vec!["*"]),
+        (t("Bilder", "Images"), crate::imageview::EXTENSIONS.to_vec()),
+        (t("Dokumente", "Documents"), vec!["pdf", "md", "markdown", "txt", "rtf", "html", "htm"]),
+        (t("Markdown", "Markdown"), vec!["md", "markdown", "mdx"]),
+        (t("Daten", "Data"), vec!["json", "jsonc", "yaml", "yml", "toml", "xml", "csv", "tsv", "ini"]),
+    ]
+}
+
+/// Öffnen-Dialog des Editors mit gruppierten Filtern ([`editor_open_filters`]); `start` wie bei [`pick_file`].
+#[cfg(any(windows, unix))]
+pub fn pick_editor_file(start: &str) -> Option<std::path::PathBuf> {
+    let mut d = rfd::FileDialog::new();
+    for (name, exts) in editor_open_filters() {
+        d = d.add_filter(name, &exts);
+    }
+    if !crate::pathfmt::is_remote(start) && !crate::wsl::is_wsl_unc(start) && std::path::Path::new(start).is_dir() {
+        d = d.set_directory(start);
+    }
+    d.pick_file()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_editor_file(_start: &str) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Dokumente für die Wissensdatenbank wählen (#458): PDF, EPUB, TXT, Markdown, JPG/PNG; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_documents(exts: &[&str]) -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("PDF, EPUB, TXT, MD, JPG, PNG", exts).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_documents(_exts: &[&str]) -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
+/// GGUF-Datei eines Einbettungsmodells wählen (#458).
+#[cfg(any(windows, unix))]
+pub fn pick_gguf() -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("GGUF", &["gguf"]).pick_file()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_gguf() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// Klangdatei wählen (Reiter „Zeit“, #164): WAV oder MP3.
 #[cfg(any(windows, unix))]
 pub fn pick_sound() -> Option<std::path::PathBuf> {
@@ -146,6 +209,17 @@ pub fn pick_images(start: &str) -> Vec<std::path::PathBuf> {
 
 #[cfg(not(any(windows, unix)))]
 pub fn pick_images(_start: &str) -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+
+/// Bildstile importieren (#483): JSON von Paneldeck oder `styles.csv` aus A1111; mehrere auf einmal.
+#[cfg(any(windows, unix))]
+pub fn pick_styles() -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter("JSON, CSV", &["json", "csv"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_styles() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
 
@@ -184,6 +258,17 @@ pub fn save_json(default_name: &str) -> Option<std::path::PathBuf> {
 #[cfg(not(any(windows, unix)))]
 pub fn save_json(_default_name: &str) -> Option<std::path::PathBuf> {
     None
+}
+
+/// Öffnen-Dialog für Systemprompts (#479): JSON-Export oder Textdateien (mehrere möglich); anderswo leer.
+#[cfg(any(windows, unix))]
+pub fn pick_prompt_files() -> Vec<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter(crate::state::t("Prompts (JSON, Text, Markdown)", "Prompts (JSON, text, Markdown)"), &["json", "txt", "md", "markdown"]).pick_files().unwrap_or_default()
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn pick_prompt_files() -> Vec<std::path::PathBuf> {
+    Vec::new()
 }
 
 /// Öffnen-Dialog für ein Hintergrundbild eines Themes (#387); anderswo `None`.

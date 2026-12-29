@@ -245,7 +245,7 @@ fn selection_menu_is_greyed_out_until_switched_on_and_toggle_comment_uses_the_la
     let g = ed.panes.focused;
     let menus = super::menu::menus(&mut ed, g, &off, Lang::En);
     let sel = menus.iter().find(|m| m.id == "selection").expect("Menü Auswahl");
-    assert_eq!(menus.iter().map(|m| m.title).collect::<Vec<_>>(), vec!["File", "Edit", "Selection", "View", "Format"]);
+    assert_eq!(menus.iter().map(|m| m.title).collect::<Vec<_>>(), vec!["File", "Edit", "Selection", "View", "Format", "Tools"]);
     for id in ["next_occurrence", "all_occurrences", "soft_undo"] {
         let i = sel.item(id).unwrap();
         assert!(!i.enabled && i.tip.as_deref().is_some_and(|t| t.contains("Multiple cursors are off")), "{id}");

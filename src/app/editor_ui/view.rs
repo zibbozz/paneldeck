@@ -32,6 +32,14 @@ const MIN_DRAW: f32 = 120.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Cmd {
     OpenPath(PathBuf, bool),
+    /// Datei als Text öffnen, auch wenn sie ein Bild ist (Bildansicht, #522).
+    OpenAsText(PathBuf),
+    /// Markdown-Ansicht (#526): Modus des Dokuments wählen bzw. als HTML exportieren.
+    MdMode(u64, super::md_view::MdMode),
+    MdExportHtml(u64),
+    /// Sprachauswahl an einem Codeblock der Markdown-Ansicht: Sprache im Zaun ersetzen (`nth` = der wievielte Block mit
+    /// gleicher Infozeile und gleichem Inhalt).
+    MdFenceLang { doc: u64, info: String, code: String, nth: usize, lang: String },
     OpenFileDialog,
     OpenFolderDialog,
     SetRoot(PathBuf),
@@ -79,6 +87,13 @@ pub(super) enum Cmd {
     ToggleTree,
     /// Befehls-Palette öffnen.
     OpenPalette,
+    /// Fenster „PDF-Werkzeuge“ (#524).
+    OpenPdfTools(Option<super::super::pdf_tools_ui::ToolKind>),
+    /// Schnellaktion „Umwandeln“ (#558): Werkzeug mit der Datei vorbelegen; bei ungespeichertem Text/Markdown (Kennung des
+    /// Dokuments) erst fragen.
+    Convert(super::super::pdf_tools_ui::ToolKind, PathBuf, Option<u64>),
+    /// Antwort auf die Rückfrage „Speichern und umwandeln“.
+    ConvertAnswer(bool),
     /// Formatieren/Minify/Prüfen/Schlüssel sortieren im aktiven Reiter der Teilung.
     Format(u64, crate::editor::format::Op),
     FormatCancel(u64),
@@ -112,6 +127,9 @@ pub(super) enum Cmd {
     Trust(PathBuf),
     TrustPick(PathBuf),
     TrustNotNow(PathBuf),
+    /// Server des Projekts (#397) für diese Projektwurzel: verwenden (`Some(true)`), nicht für diesen Ordner
+    /// (`Some(false)`), Leiste schließen (`None` = später wieder fragen).
+    ProjectServer(PathBuf, Option<bool>),
     /// Nach der Absturz-Regel: Smart für die Sprache wieder an bzw. ihr Protokoll zeigen.
     SmartRetry(String),
     SmartShowLog(String),
@@ -128,6 +146,61 @@ pub(super) enum Cmd {
     /// Marke in dieser Zeile im Vergleich öffnen.
     MarkToDiff(u64, usize),
     ClosePopup,
+    // ---- Navigation im Smart-Modus (#397)
+    /// Gehe zu Definition in der Gruppe (`true` = Vorschau im Text).
+    Goto(u64, bool),
+    /// Alle Verweise in der Liste unten.
+    References(u64),
+    /// Zurück (`true`) bzw. vor.
+    NavStep(bool),
+    ToggleReferences,
+    /// Eintrag der Verweisliste öffnen.
+    ReferenceOpen(usize),
+    /// Ziel der Vorschau als Reiter öffnen bzw. die Vorschau schließen.
+    PeekOpen,
+    PeekClose,
+    /// Hover am Cursor der Gruppe (#397) bzw. Signaturhilfe.
+    HoverAtCursor(u64),
+    Signature(u64),
+    // ---- Gliederung (#397)
+    /// Sprungliste der Gliederung in der Gruppe (Strg+R), schließen, zur Zeile der Gliederung des Dokuments springen.
+    OutlineJump(u64),
+    OutlineJumpClose,
+    OutlineGoto(u64, usize),
+    // ---- Symbol im Projekt suchen, Auswahl erweitern/verkleinern (#433, #435)
+    /// Suchfeld öffnen (Strg+T), schließen, zum Treffer springen.
+    SymbolSearch(u64),
+    SymbolSearchClose,
+    SymbolSearchGoto(usize),
+    /// Auswahl der Gruppe erweitern bzw. verkleinern.
+    ExtendSelection(u64),
+    ShrinkSelection(u64),
+    // ---- Umbenennen, Quick-Fixes, Vorschau (#397)
+    /// Umbenennen am Cursor der Gruppe (F2), Eingabe bestätigen bzw. abbrechen.
+    Rename(u64),
+    RenameConfirm,
+    RenameCancel,
+    /// Menü der Code-Aktionen in der Gruppe (Strg+., Glühbirne mit ihrem Punkt), Eintrag wählen, Menü schließen.
+    QuickFix(u64, Option<Pos2>),
+    QuickFixPick(usize),
+    QuickFixClose,
+    /// Vorschau der Änderungen: anwenden bzw. verwerfen.
+    PreviewApply,
+    PreviewCancel,
+    /// Letzte Änderung über mehrere Dateien in allen zurücknehmen.
+    UndoMulti,
+    /// Farbvorschau (#437): Farbwähler für Kästchen `Index` der Gruppe öffnen (Anker = Unterkante des Kästchens), Schreibweise
+    /// übernehmen, schließen.
+    ColorOpen(u64, usize, Pos2),
+    ColorApply(usize),
+    ColorClose,
+    /// KI-Vervollständigung (#397): Vorschlag der Gruppe übernehmen (`true` = alles, sonst das nächste Wort), von Hand
+    /// anfragen, Server nach dem Hinweis erlauben, ausschalten, Einstellungen öffnen.
+    AiAccept(u64, bool),
+    AiRequest(u64),
+    AiAllowHost(String),
+    AiOff,
+    AiSettings,
 }
 
 impl super::super::App {
@@ -146,7 +219,9 @@ impl super::super::App {
         }
         // Aktionen beim Speichern (#383): Stand für Statusleiste/Reiter, danach Klicks daraus.
         self.sa_publish_view();
+        let held = self.editor_hold_focus();
         draw(ctx, &mut self.ed, &theme, &prefs, lang, &mut cmds);
+        self.editor_release_focus(held);
         self.editor_dialogs(ctx, &mut cmds);
         for c in cmds {
             self.editor_cmd(ctx, c);
@@ -164,12 +239,15 @@ impl super::super::App {
     /// Tastenkürzel des Editors (nur im Editor-Reiter). Teilen nutzt die Belegung des Terminal Hub (`split_r`/`split_d`).
     fn editor_keys(&mut self, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         // Auch nicht, solange die Rückfrage „JSONC minifizieren?“ offen ist (#381).
-        if self.capture_key.is_some() || self.ed.close_ask.is_some() || !self.ed.fmt.ask.is_empty() {
+        if self.capture_key.is_some() || self.ed.close_ask.is_some() || !self.ed.fmt.ask.is_empty() || self.ed.convert_ask.is_some() {
             return;
         }
         let g = self.ed.panes.focused;
         let doc = self.ed.active_file_doc();
+        // PDF-Reiter (#523): Suchen, Gehe zu und Formatieren macht der Reiter selbst bzw. gibt es dort nicht.
+        let is_pdf = doc.is_some_and(|d| self.ed.docs.get(&d).is_some_and(|e| e.pdf.is_some()));
         let diff = self.ed.active_diff();
+        let image = self.ed.active_image();
         let binds: Vec<(&str, Option<(Modifiers, Key)>)> = vec![
             ("split_r", self.binding("split_r")),
             ("split_d", self.binding("split_d")),
@@ -234,13 +312,47 @@ impl super::super::App {
         // Smart-Modus (#367): Popup der Vervollständigung (Pfeile, Tab/Eingabe, Esc), Tab im Snippet, Kürzel.
         let popup = self.ed.smart.popup.as_ref().is_some_and(|p| !p.shown.is_empty() && p.group == g);
         let snippet = self.ed.smart.snippet.as_ref().is_some_and(|s| s.group == g);
-        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = if text_tab {
-            vec![("ed_complete", self.binding("ed_complete")), ("ed_next_problem", self.binding("ed_next_problem")), ("ed_prev_problem", self.binding("ed_prev_problem"))]
-        } else {
-            Vec::new()
-        };
+        let mut smart_ids: Vec<&str> = vec!["ed_back", "ed_back_alt", "ed_forward", "ed_forward_alt"];
+        if text_tab {
+            smart_ids.extend(["ed_complete", "ed_next_problem", "ed_prev_problem", "ed_goto_definition", "ed_goto_definition_alt", "ed_peek", "ed_peek_alt", "ed_references", "ed_references_alt", "ed_hover", "ed_hover_alt", "ed_signature", "ed_signature_alt", "ed_rename", "ed_rename_alt", "ed_quick_fix", "ed_quick_fix_alt", "ed_outline", "ed_outline_alt", "ed_symbol_search", "ed_symbol_search_alt"]);
+            // Alt+Umschalt+←/→ gehören ohne Smart-Modus weiter dem Text (Auswahl um ein Zeichen): nur dort verbrauchen (#435).
+            if doc.is_some_and(|d| matches!(self.ed.smart.state_of(d), super::smart::State::Running(_))) {
+                smart_ids.extend(["ed_extend_selection", "ed_extend_selection_alt", "ed_shrink_selection", "ed_shrink_selection_alt"]);
+            }
+        }
+        let smart_binds: Vec<(&str, Option<(Modifiers, Key)>)> = smart_ids.into_iter().map(|id| (id, self.binding(id))).collect();
+        let peek = self.ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g);
+        let refs_kbd = text_tab && self.ed.refs_keyboard();
+        let renaming = self.ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g);
+        let jumping = self.ed.smart.outline.jump.is_some();
+        let searching = self.ed.smart.symbols.search.is_some();
+        let fix_menu = self.ed.smart.edit.fixes.as_ref().is_some_and(|f| f.group == g && f.menu);
         let problems_key = self.binding("ed_problems");
+        // KI-Vervollständigung (#397): Tab, Strg+→ und Esc gehören einem Vorschlag; das Kürzel fragt von Hand.
+        let ai_ghost = text_tab && !popup && self.ed.ai_has_ghost(g) && self.editor_text_focused(ctx);
+        let ai_key = if text_tab { self.binding("ed_ai_complete") } else { None };
+        // Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor – nur mit dem Schalter, im Textfeld, ohne offenes
+        // Popup, ohne laufendes Snippet und ohne KI-Vorschlag (deren Tab geht vor).
+        let emmet_on = prefs.smart_emmet && text_tab && !popup && !snippet && !ai_ghost && self.editor_text_focused(ctx);
         ctx.input_mut(|i| {
+            if ai_ghost {
+                if super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false) {
+                    cmds.push(Cmd::AiAccept(g, true));
+                } else if super::super::consume_key_exact(i, Modifiers::CTRL, Key::ArrowRight, false) {
+                    cmds.push(Cmd::AiAccept(g, false));
+                } else if super::super::consume_key_exact(i, Modifiers::NONE, Key::Escape, false) {
+                    self.ed.ai_discard();
+                }
+            }
+            if let Some((m, k)) = ai_key
+                && super::super::consume_key_exact(i, m, k, false)
+            {
+                cmds.push(Cmd::AiRequest(g));
+            }
+            // Die nächste Taste bricht eine laufende KI-Anfrage ab.
+            if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. } | egui::Event::Text(_) | egui::Event::Paste(_))) {
+                self.ed.ai_key_pressed();
+            }
             let mut take0 = |m: Modifiers, k: Key| super::super::consume_key_exact(i, m, k, false);
             if popup {
                 if take0(Modifiers::NONE, Key::ArrowDown) {
@@ -262,6 +374,47 @@ impl super::super::App {
                 if take0(Modifiers::NONE, Key::Escape) {
                     self.ed.smart.snippet = None;
                 }
+            } else if jumping && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::OutlineJumpClose);
+            } else if searching && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::SymbolSearchClose);
+            } else if renaming && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::RenameCancel);
+            } else if fix_menu && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::QuickFixClose);
+            } else if peek && take0(Modifiers::NONE, Key::Escape) {
+                cmds.push(Cmd::PeekClose);
+            } else if refs_kbd {
+                // Liste der Verwendungen (#429): Pfeile wählen, Eingabe öffnet, Esc schließt.
+                if take0(Modifiers::NONE, Key::ArrowDown) {
+                    self.ed.refs_move(true);
+                } else if take0(Modifiers::NONE, Key::ArrowUp) {
+                    self.ed.refs_move(false);
+                } else if take0(Modifiers::NONE, Key::Enter) {
+                    if let Some(s) = self.ed.refs_selected() {
+                        cmds.push(Cmd::ReferenceOpen(s));
+                    }
+                } else if take0(Modifiers::NONE, Key::Escape) {
+                    self.ed.refs_close();
+                }
+            } else if self.ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g) && take0(Modifiers::NONE, Key::Escape) {
+                self.ed.smart.info.sig = None;
+            }
+            // Emmet (#444): nur, wenn dort eine Abkürzung steht und der Server rechtzeitig antwortet; sonst bleibt das Tab für
+            // das Textfeld (Einrücken).
+            if emmet_on && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if *modifiers == Modifiers::NONE)) && self.ed.smart_emmet_expand(g) {
+                super::super::consume_key_exact(i, Modifiers::NONE, Key::Tab, false);
+            }
+            // Jede Taste schließt das Hover-Popup (#397).
+            if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) {
+                self.ed.info_close_hover();
+            }
+            // Maus-Seitentasten: zurück/vor (#397, fest).
+            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                cmds.push(Cmd::NavStep(true));
+            }
+            if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                cmds.push(Cmd::NavStep(false));
             }
             for (id, b) in &smart_binds {
                 if let Some((m, k)) = b
@@ -270,7 +423,20 @@ impl super::super::App {
                     match *id {
                         "ed_complete" => cmds.push(Cmd::Complete(g)),
                         "ed_next_problem" => cmds.push(Cmd::StepProblem(true)),
-                        _ => cmds.push(Cmd::StepProblem(false)),
+                        "ed_prev_problem" => cmds.push(Cmd::StepProblem(false)),
+                        "ed_goto_definition" | "ed_goto_definition_alt" => cmds.push(Cmd::Goto(g, false)),
+                        "ed_peek" | "ed_peek_alt" => cmds.push(Cmd::Goto(g, true)),
+                        "ed_references" | "ed_references_alt" => cmds.push(Cmd::References(g)),
+                        "ed_back" | "ed_back_alt" => cmds.push(Cmd::NavStep(true)),
+                        "ed_hover" | "ed_hover_alt" => cmds.push(Cmd::HoverAtCursor(g)),
+                        "ed_signature" | "ed_signature_alt" => cmds.push(Cmd::Signature(g)),
+                        "ed_rename" | "ed_rename_alt" => cmds.push(Cmd::Rename(g)),
+                        "ed_quick_fix" | "ed_quick_fix_alt" => cmds.push(Cmd::QuickFix(g, None)),
+                        "ed_outline" | "ed_outline_alt" => cmds.push(Cmd::OutlineJump(g)),
+                        "ed_symbol_search" | "ed_symbol_search_alt" => cmds.push(Cmd::SymbolSearch(g)),
+                        "ed_extend_selection" | "ed_extend_selection_alt" => cmds.push(Cmd::ExtendSelection(g)),
+                        "ed_shrink_selection" | "ed_shrink_selection_alt" => cmds.push(Cmd::ShrinkSelection(g)),
+                        _ => cmds.push(Cmd::NavStep(false)),
                     }
                 }
             }
@@ -304,7 +470,7 @@ impl super::super::App {
                 }
             }
             // Formatieren nur in Datei-Reitern, nicht im Vergleich (#385).
-            if doc.is_some() && diff.is_none() {
+            if doc.is_some() && diff.is_none() && !is_pdf {
                 for (op, b) in &fmt_binds {
                     if let Some((m, k)) = b
                         && super::super::consume_key_exact(i, *m, *k, false)
@@ -338,6 +504,11 @@ impl super::super::App {
                     }
                 }
             }
+            if let Some(iid) = image
+                && (take(ctrl, Key::W) || take(ctrl, Key::F4))
+            {
+                cmds.push(Cmd::Close(vec![(g, iid)]));
+            }
             if take(ctrl, Key::N) {
                 cmds.push(Cmd::NewFile);
             }
@@ -368,7 +539,7 @@ impl super::super::App {
                     }
                 }
             }
-            if doc.is_some() && diff.is_none() {
+            if doc.is_some() && diff.is_none() && !is_pdf {
                 // Replace first: on macOS it is Cmd+Option+F, a superset of Cmd+F.
                 if take(replace.0, replace.1) {
                     self.ed.find.open(true);
@@ -409,6 +580,16 @@ impl super::super::App {
     }
 
     /// Befehl aus dem Bild ausführen.
+    /// Kontextmenü (#525): Ordner als Wurzel des Editors.
+    pub(in crate::app) fn editor_ctx_root(&mut self, ctx: &egui::Context, p: PathBuf) {
+        self.editor_cmd(ctx, Cmd::SetRoot(p));
+    }
+
+    /// Kontextmenü (#525): zwei Dateien vergleichen.
+    pub(in crate::app) fn editor_ctx_compare(&mut self, ctx: &egui::Context, a: PathBuf, b: PathBuf) {
+        self.editor_cmd(ctx, Cmd::ComparePaths(a, b));
+    }
+
     pub(super) fn editor_cmd(&mut self, ctx: &egui::Context, c: Cmd) {
         let lang = self.settings.language;
         let prefs = self.editor_prefs();
@@ -417,7 +598,8 @@ impl super::super::App {
             Cmd::OpenPath(p, side) => {
                 // WSL-Dateien ungeprüft (#392; sie laden im Hintergrund, ein Fehler erscheint im Reiter).
                 if crate::wsl::is_wsl_unc(&p.to_string_lossy()) || p.is_file() {
-                    self.ed.open_path(&p, side);
+                    let image_view = self.settings.editor.views.image_view;
+                    self.ed.open_any(&p, side, image_view);
                 } else {
                     self.ed.set_hint(format!("{}: {}", lang.t("Datei nicht gefunden", "File not found"), p.display()));
                     let s = p.to_string_lossy().to_string();
@@ -426,8 +608,26 @@ impl super::super::App {
             }
             Cmd::OpenFileDialog => {
                 let start = self.ed.root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                if let Some(p) = crate::platform::notify::pick_file(&start) {
-                    self.ed.open_path(&p, false);
+                if let Some(p) = crate::platform::notify::pick_editor_file(&start) {
+                    let image_view = self.settings.editor.views.image_view;
+                    self.ed.open_any(&p, false, image_view);
+                }
+            }
+            Cmd::OpenAsText(p) => {
+                self.ed.open_path(&p, false);
+            }
+            Cmd::MdMode(id, m) => {
+                self.ed.set_md_mode(id, m);
+                self.ed.want_focus = m != super::md_view::MdMode::View;
+            }
+            Cmd::MdExportHtml(id) => {
+                if let Some(h) = self.ed.md_export_html(id, &prefs.views, lang, ctx) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::MdFenceLang { doc, info, code, nth, lang: l } => {
+                if let Some(h) = self.ed.md_set_fence_lang(doc, &info, &code, nth, &l, lang) {
+                    self.ed.set_hint(h);
                 }
             }
             Cmd::OpenFolderDialog => {
@@ -467,6 +667,9 @@ impl super::super::App {
                     self.ed.want_focus = true;
                 }
             }
+            // PDF-Reiter (#523): eigenes Speichern (ganze Datei, signiert nur als neue Datei).
+            Cmd::Save(id) if self.pdf_doc(id) => self.pdf_cmd_save(id, false),
+            Cmd::SaveAs(id) if self.pdf_doc(id) => self.pdf_cmd_save(id, true),
             Cmd::Save(id) => {
                 let untitled = self.ed.docs.get(&id).is_some_and(|d| d.path.is_none());
                 if untitled {
@@ -476,9 +679,12 @@ impl super::super::App {
                     match self.editor_save_with(id, None, crate::save_actions::SaveOrigin::User) {
                         Ok(()) => {
                             // WSL (#392): läuft das Schreiben noch im Hintergrund, folgen Hinweis und Löschen der
-                            // Hot-Exit-Kopie erst mit dem Ergebnis (`editor_background_saved`).
+                            // Hot-Exit-Kopie erst mit dem Ergebnis (`editor_background_saved`). Ebenso, solange der
+                            // Sprachserver beim Speichern formatiert (Review 3.5.0, `editor_tick`).
+                            let waiting = self.ed.save_format_waiting(id);
                             if let Some(d) = self.ed.docs.get_mut(&id)
                                 && !d.disk_busy()
+                                && !waiting
                             {
                                 d.drop_hot(&dir);
                                 let t = d.title(lang);
@@ -637,6 +843,19 @@ impl super::super::App {
             Cmd::TrustNotNow(folder) => {
                 self.ed.smart.not_now.insert(folder);
             }
+            Cmd::ProjectServer(root, answer) => {
+                let dir = self.dir.clone();
+                match answer {
+                    None => {
+                        self.ed.smart.project_later.insert(root);
+                    }
+                    Some(allow) => match self.ed.smart_project_answer(&root, allow, &dir) {
+                        Ok(()) if allow => self.ed.set_hint(format!("{} {}", lang.t("Server des Projekts wird verwendet:", "Using the project's server:"), root.display())),
+                        Ok(()) => self.ed.set_hint(format!("{} {}", lang.t("Server des Projekts werden nicht verwendet:", "Not using the project's servers:"), root.display())),
+                        Err(e) => self.ed.set_hint(e),
+                    },
+                }
+            }
             Cmd::SmartRetry(l) => self.ed.smart_retry(&l),
             Cmd::SmartShowLog(l) => self.ed.smart_show_log(&l),
             Cmd::ToggleProblems => self.ed.smart.problems_open = !self.ed.smart.problems_open,
@@ -660,7 +879,7 @@ impl super::super::App {
                 self.ed.smart_accept();
                 self.ed.want_focus = true;
             }
-            Cmd::ClosePopupCompletion => self.ed.smart.popup = None,
+            Cmd::ClosePopupCompletion => self.ed.smart_close_completion(),
             Cmd::RevertMark(doc, line) => {
                 if let Err(e) = self.ed.revert_mark(doc, line, lang) {
                     self.ed.set_hint(e);
@@ -679,6 +898,143 @@ impl super::super::App {
             }
             Cmd::ClosePopup => {
                 self.ed.mark_popup = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::Goto(g, peek) => {
+                if let Some(h) = self.ed.smart_goto(g, crate::lsp::features::FeatureKind::Definition, peek, prefs.smart_usages, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::References(g) => {
+                if let Some(h) = self.ed.smart_references(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::NavStep(back) => {
+                if !self.ed.nav_step(back) {
+                    self.ed.set_hint(if back { lang.t("Kein Ort zurück.", "Nothing to go back to.") } else { lang.t("Kein Ort vor.", "Nothing to go forward to.") }.to_string());
+                }
+            }
+            Cmd::ToggleReferences => self.ed.smart.nav.refs_open = !self.ed.smart.nav.refs_open,
+            Cmd::ReferenceOpen(i) => self.ed.reference_open(i),
+            Cmd::PeekOpen => self.ed.peek_open(),
+            Cmd::AiAccept(g, all) => {
+                self.ed.ai_accept(g, all);
+            }
+            Cmd::AiRequest(g) => {
+                if let Some(h) = self.ed.ai_request_now(g) {
+                    self.ed.set_hint(h.to_string());
+                }
+            }
+            Cmd::AiAllowHost(origin) => {
+                self.settings.editor.ai.acknowledge(&origin);
+                self.ed.ai.hint = None;
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
+            Cmd::AiOff => {
+                self.settings.editor.ai.enabled = false;
+                self.ed.ai.hint = None;
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
+            Cmd::AiSettings => self.open_settings(super::super::settings_nav::Page::EditorAi),
+            Cmd::HoverAtCursor(g) => {
+                let caret = self.ed.smart.last_caret.get(&g).copied();
+                if let Some(h) = self.ed.hover_at_cursor(g, caret) {
+                    self.ed.set_hint(h.to_string());
+                }
+            }
+            Cmd::Signature(g) => {
+                let doc = self.ed.panes.groups.get(&g).and_then(|grp| grp.active_tab()).map(|t| t.doc);
+                if !doc.is_some_and(|d| self.ed.signature_request(d, g, None, false)) {
+                    self.ed.set_hint(lang.t("Signaturhilfe gibt es im Smart-Modus, wenn der Server sie kann.", "Signature help works in smart mode when the server supports it.").to_string());
+                }
+            }
+            Cmd::PeekClose => {
+                self.ed.smart.nav.peek = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::OutlineJump(g) => {
+                if let Some(h) = self.ed.outline_jump_open(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::OutlineJumpClose => {
+                self.ed.smart.outline.jump = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::OutlineGoto(doc, row) => self.ed.outline_goto(doc, row),
+            Cmd::SymbolSearch(g) => {
+                if let Some(h) = self.ed.symbols_open(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::SymbolSearchClose => {
+                self.ed.symbols_close();
+                self.ed.want_focus = true;
+            }
+            Cmd::SymbolSearchGoto(i) => self.ed.symbols_goto(i),
+            Cmd::ExtendSelection(g) => {
+                if let Some(h) = self.ed.smart_extend_selection(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ShrinkSelection(g) => {
+                if let Some(h) = self.ed.smart_shrink_selection(g, lang) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::Rename(g) => {
+                if let Some(h) = self.ed.smart_rename_start(g) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::RenameConfirm => {
+                if let Some(h) = self.ed.smart_rename_confirm() {
+                    self.ed.set_hint(h);
+                }
+                self.ed.want_focus = true;
+            }
+            Cmd::RenameCancel => {
+                self.ed.smart.edit.rename = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::QuickFix(g, at) => {
+                if let Some(h) = self.ed.smart_quick_fix(g, at) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::QuickFixPick(i) => {
+                if let Some(h) = self.ed.smart_fix_pick(i) {
+                    self.ed.set_hint(h);
+                }
+                self.ed.want_focus = true;
+            }
+            Cmd::QuickFixClose => {
+                if let Some(f) = self.ed.smart.edit.fixes.as_mut() {
+                    f.menu = false;
+                }
+            }
+            Cmd::PreviewApply => self.ed.preview_apply(&prefs),
+            Cmd::PreviewCancel => {
+                self.ed.smart.edit.preview = None;
+                self.ed.want_focus = true;
+            }
+            Cmd::UndoMulti => {
+                let h = self.ed.smart_undo_multi();
+                self.ed.set_hint(h);
+            }
+            Cmd::ColorOpen(g, i, at) => {
+                if let Some(h) = self.ed.color_open(g, i, at) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ColorApply(i) => {
+                if let Some(h) = self.ed.color_apply(i) {
+                    self.ed.set_hint(h);
+                }
+            }
+            Cmd::ColorClose => {
+                self.ed.smart.ext.picker = None;
                 self.ed.want_focus = true;
             }
             Cmd::FocusGroup(g) => {
@@ -707,7 +1063,37 @@ impl super::super::App {
             Cmd::ToggleMinimap => self.ed.minimap = !self.ed.minimap,
             Cmd::ToggleTree => self.ed.tree_open = !self.ed.tree_open,
             Cmd::OpenPalette => self.palette = Some(super::super::Palette { query: String::new(), sel: 0 }),
+            Cmd::OpenPdfTools(tool) => self.pdf_tools_open(tool, Vec::new()),
+            Cmd::Convert(tool, path, doc) => {
+                let dirty = doc.and_then(|d| self.ed.docs.get(&d)).is_some_and(|d| d.dirty());
+                match doc {
+                    Some(d) if super::convert::needs_save(tool, dirty) => self.ed.convert_ask = Some((d, path, tool)),
+                    _ => self.pdf_tools_open_ctx(Some(tool), vec![path]),
+                }
+            }
+            Cmd::ConvertAnswer(yes) => {
+                let Some((doc, path, tool)) = self.ed.convert_ask.take() else { return };
+                if !yes {
+                    return;
+                }
+                self.editor_cmd(ctx, Cmd::Save(doc));
+                // Speichern kann fehlschlagen oder (WSL) noch laufen: dann nicht umwandeln, die Datei wäre veraltet.
+                if self.ed.docs.get(&doc).is_some_and(|d| !d.dirty() && !d.disk_busy()) {
+                    self.pdf_tools_open_ctx(Some(tool), vec![path]);
+                } else {
+                    self.ed.set_hint(lang.t("Nicht umgewandelt: Die Datei ist nicht gespeichert.", "Not converted: the file is not saved.").to_string());
+                }
+            }
             Cmd::Format(g, op) => {
+                // #397: im Smart-Modus formatiert der Server (mit Vorschau), JSON/XML bleiben eingebaut.
+                if op == crate::editor::format::Op::Format
+                    && let Some((_, crate::lsp::formatting::Engine::Server)) = self.ed.format_engine_for_group(g, &prefs)
+                {
+                    if let Some(h) = self.ed.smart_format_start(g) {
+                        self.ed.set_hint(h);
+                    }
+                    return;
+                }
                 let c = ctx.clone();
                 self.ed.start_format(g, op, false, move || c.request_repaint(), lang);
             }
@@ -1129,25 +1515,19 @@ fn drop_alt_text(i: &mut egui::InputState, k: Key) {
 pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme::Theme, prefs: &super::EditorPrefs, lang: Lang, cmds: &mut Vec<Cmd>) {
     // Fertige Formatier-Läufe übernehmen (#381) – vor dem Zeichnen, damit das Bild den neuen Text zeigt.
     ed.poll_formats(lang);
+    ed.poll_md_exports();
     super::format::dialogs(ctx, ed, lang, cmds);
-    // Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54).
-    if std::mem::take(&mut ed.blur)
-        && let Some(f) = ctx.memory(|m| m.focused())
-        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
-    {
-        ctx.memory_mut(|m| m.surrender_focus(f));
-    }
+    super::convert::dialog(ctx, ed, lang, cmds);
+    yield_focus_to_agent(ctx, ed);
     // Minimiert (Windows meldet dann 0×0) nichts zeichnen: egui passte sonst die Breite des Ordnerbaums an den fehlenden
     // Platz an und merkte sie sich, und das nicht gezeichnete Textfeld verlöre die Tastatur.
     if !keep_focus_across_deactivation(ctx, ed) {
         return;
     }
     // Fenster bekommt den Fokus: Vergleiche und Änderungsmarken lesen die Stände in git/auf der Platte neu (#385).
-    let active = ctx.input(|i| i.focused);
-    if active && !ed.was_active {
+    if became_active(ctx) {
         ed.generation += 1;
     }
-    ed.was_active = active;
     egui::TopBottomPanel::bottom(style::salted(Id::new("ed_status")))
         .exact_height(STATUS_H)
         .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill).inner_margin(Margin::symmetric(10, 0)))
@@ -1156,10 +1536,31 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
         .spot(Spot::EditorStatus);
     // Problemliste des Smart-Modus (#367) unten im Editor-Reiter.
     if ed.smart.problems_open {
-        egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(150.0).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        // Höhe wird gemerkt (#452).
+        let h = crate::panelsize::get("ed_problems_h", 150.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_problems"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::problems_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_problems_h", r.response.rect.height());
+    }
+    // Sprungliste der Gliederung (#397, Strg+R).
+    if ed.smart.outline.jump.is_some() {
+        super::smart_outline::jump_popup(ctx, ed, lang, cmds);
+    }
+    // Suchfeld „Symbol im Projekt“ (#433, Strg+T).
+    if ed.smart.symbols.search.is_some() {
+        super::smart_symbols::popup(ctx, ed, lang, cmds);
+    }
+    // Verweisliste (#397) unten, wie die Problemliste.
+    if ed.smart.nav.refs_open && ed.smart.nav.refs.is_some() {
+        let h = crate::panelsize::get("ed_references_h", 160.0, 60.0, 600.0, ctx.content_rect().height(), 0.5);
+        let r = egui::TopBottomPanel::bottom(style::salted(Id::new("ed_references"))).resizable(true).default_height(h).show(ctx, |ui| super::smart_ui::references_panel(ui, ed, lang, cmds));
+        crate::panelsize::put("ed_references_h", r.response.rect.height());
     }
     if ed.smart.window_open {
         super::smart_ui::servers_window(ctx, ed, lang);
+    }
+    // Vorschau der Änderungen (#397: Umbenennen über mehrere Dateien, Code-Aktionen, Formatieren über den Server).
+    if ed.smart.edit.preview.is_some() {
+        super::smart_edit_ui::preview_window(ctx, ed, lang, cmds);
     }
     if ed.tree_open {
         use egui::containers::panel::PanelState;
@@ -1204,6 +1605,24 @@ struct GroupCx<'a> {
     theme: &'a crate::theme::Theme,
     prefs: &'a super::EditorPrefs,
     lang: Lang,
+}
+
+/// Markdown-Ansicht eines Dokuments zeichnen (#526). Liefert die Quellzeile, zu der der Text scrollen soll.
+#[allow(clippy::too_many_arguments)]
+fn md_show(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, doc_id: u64, text_top: Option<f32>, cx: &GroupCx, cmds: &mut Vec<Cmd>) -> Option<f32> {
+    let mut st = ed.md.remove(&doc_id).unwrap_or_default();
+    let out = {
+        let d = ed.docs.get(&doc_id)?;
+        let document = d.doc.as_ref()?;
+        let base = d.path.as_ref().and_then(|p| p.parent()).map(Path::to_path_buf);
+        let mcx = super::md_view::MdCx { lang: cx.lang, doc: doc_id, id: Id::new(("md_view", g)), base: base.as_deref(), views: &cx.prefs.views, memory: cx.prefs.views.image_memory_bytes() };
+        super::md_view::show(ui, rect, &mut st, document.revision(), document.len_bytes(), || document.text(), text_top, &mcx, cmds)
+    };
+    ed.md.insert(doc_id, st);
+    if out.clicked {
+        ed.panes.focused = g;
+    }
+    out.top_line
 }
 
 fn show_node(ui: &mut Ui, node: &mut Node, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, cmds: &mut Vec<Cmd>) {
@@ -1292,6 +1711,21 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         ui.painter().text(body.center(), Align2::CENTER_CENTER, cx.lang.t("Keine Datei offen", "No file open"), FontId::proportional(13.0), style::dim(ui));
         return;
     };
+    // Bild-Reiter (#522)
+    if let Some(iid) = ed.panes.groups.get(&g).and_then(|grp| grp.active_tab()).and_then(|t| t.image) {
+        let want = focused && std::mem::take(&mut ed.want_focus);
+        let Some(mut it) = ed.images.remove(&iid) else { return };
+        let icx = super::image_tab::ImageCx { lang: cx.lang, id: image_id(g), memory: cx.prefs.views.image_memory_bytes(), request_focus: want };
+        let out = super::image_tab::show(ui, body, &mut it, &icx, cmds);
+        ed.images.insert(iid, it);
+        if out.focused || out.clicked {
+            ed.panes.focused = g;
+        }
+        if focused && ed.panes.groups.len() > 1 {
+            ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+        }
+        return;
+    }
     // Vergleichs-Reiter (#385)
     if let Some(diff) = diff {
         let want = focused && std::mem::take(&mut ed.want_focus);
@@ -1310,6 +1744,24 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Datei erst jetzt lesen (zuerst sichtbar).
     if let Some(d) = ed.docs.get_mut(&doc_id) {
         d.ensure_loaded(cx.prefs);
+    }
+    // PDF-Reiter (#523); Änderungen eines Agenten (`pdf_fill`, `pdf_annotate`) mit derselben Hinweisleiste wie bei Text.
+    if ed.docs.get(&doc_id).is_some_and(|d| d.pdf.is_some() && d.agent_edited && !d.agent_note_dismissed) {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        info_bar(ui, r, doc_id, InfoKind::Agent, cx.lang, cmds);
+        body.min.y += INFO_H;
+    }
+    if let Some(t) = ed.docs.get_mut(&doc_id).and_then(|d| d.pdf.as_deref_mut()) {
+        let dir = crate::paths::get().path.clone();
+        let pcx = super::pdf_view::PdfCx { lang: cx.lang, author: &cx.prefs.pdf.author, focused, dir: &dir, id: Id::new(("pdf-tab", g, doc_id)) };
+        let out = super::pdf_view::show(ui, body, t, &pcx);
+        if out.clicked {
+            ed.panes.focused = g;
+        }
+        if focused && ed.panes.groups.len() > 1 {
+            ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+        }
+        return;
     }
     // Hinweisleisten
     for bar_kind in info_bars(ed.docs.get(&doc_id), cx.prefs) {
@@ -1343,6 +1795,18 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         }
         _ => {}
     }
+    // Server des Projekts (#397): einmal je Ordner fragen (nicht modal; bis zur Antwort Sprachpaket bzw. PATH).
+    if let Some((root, found)) = ed.smart.project_bar.get(&doc_id).cloned() {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        super::smart_ui::project_bar(ui, r, &root, &found, cx.lang, cmds);
+        body.min.y += INFO_H;
+    }
+    // KI-Vervollständigung (#397): einmaliger Hinweis für einen Server außerhalb dieses Rechners (nicht modal).
+    if focused && let Some((origin, host)) = ed.ai.hint.clone() {
+        let r = Rect::from_min_size(body.min, Vec2::new(body.width(), INFO_H));
+        super::ai_inline::hint_bar(ui, r, &origin, &host, cx.lang, cmds);
+        body.min.y += INFO_H;
+    }
     // Suchleiste (nur in der fokussierten Gruppe)
     if focused && ed.find.visible {
         let h = ed.find.height();
@@ -1358,6 +1822,33 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         }
         body.min.y += h;
     }
+    // Markdown-Ansicht (#526): Umschalter über Markdown-Dateien; die Ansicht allein oder rechts neben dem Text.
+    let mut md_right: Option<Rect> = None;
+    let md_lang = ed.docs.get_mut(&doc_id).filter(|d| d.doc.is_some()).and_then(|d| d.language(cx.prefs));
+    if super::md_view::is_markdown(md_lang.as_deref()) && body.height() > super::md_view::BAR_H + 10.0 {
+        let mode = ed.md_mode(doc_id, &cx.prefs.views);
+        let mbar = Rect::from_min_size(body.min, Vec2::new(body.width(), super::md_view::BAR_H));
+        if let Some(m) = super::md_view::mode_bar(ui, mbar, mode, doc_id, cx.lang, cmds) {
+            cmds.push(Cmd::MdMode(doc_id, m));
+        }
+        body.min.y += super::md_view::BAR_H;
+        match mode {
+            super::md_view::MdMode::Text => {}
+            super::md_view::MdMode::View => {
+                md_show(ui, g, body, ed, doc_id, None, cx, cmds);
+                if focused && ed.panes.groups.len() > 1 {
+                    ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+                }
+                return;
+            }
+            super::md_view::MdMode::Split => {
+                let mid = body.center().x.round();
+                md_right = Some(Rect::from_min_max(Pos2::new(mid + 1.0, body.top()), body.max));
+                body.max.x = mid;
+                ui.painter().line_segment([Pos2::new(mid + 0.5, body.top()), Pos2::new(mid + 0.5, body.bottom())], Stroke::new(1.0_f32, style::ui().border));
+            }
+        }
+    }
     if body.height() < 10.0 {
         return;
     }
@@ -1368,6 +1859,24 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let generation = ed.generation;
     let popup_line = ed.mark_popup.as_ref().filter(|p| p.group == g && p.doc == doc_id).map(|p| p.line);
     let diags = ed.smart.shown.get(&doc_id).cloned();
+    // Quick-Fixes und Kontextmenü des Smart-Modus (#397).
+    let running = matches!(ed.smart.state_of(doc_id), super::smart::State::Running(_));
+    let fix = ed.fix_entries(g, doc_id);
+    let bulb = cx.prefs.smart_bulb.and(ed.smart.edit.fixes.as_ref()).filter(|f| fix.is_some() && f.has_quick_fix()).map(|f| f.any_applicable());
+    let smart_menu = running.then(|| text::SmartMenu {
+        fixes: fix.as_ref().map(|x| x.0.clone()).unwrap_or_default(),
+        waiting: fix.as_ref().is_some_and(|x| x.1),
+        rename_key: super::menu::key(cx.prefs, cx.lang, "ed_rename"),
+        fix_key: super::menu::key(cx.prefs, cx.lang, "ed_quick_fix"),
+        undo_multi: ed.multi_undo_ready(),
+    });
+    let ghost = ed.ai_ghost_for(g, doc_id);
+    // Strg+Klick als Link (#428): Unterstreichung des Wortes, das im letzten Bild als Ziel galt.
+    let link = ed.smart.nav.link.active.as_ref().filter(|(d, _)| *d == doc_id).map(|(_, r)| r.clone());
+    // Vorkommen und Farbkästchen (#434, #437): nur zum Stand des Dokuments, zu dem sie gehören.
+    let rev_now = ed.docs.get(&doc_id).and_then(|e| e.doc.as_ref()).map(|d| d.revision());
+    let occurrences = rev_now.and_then(|r| ed.extra_occurrences(doc_id, r));
+    let swatches = rev_now.and_then(|r| ed.extra_swatches(doc_id, r));
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -1376,16 +1885,104 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let marks = d.marks.result.clone().filter(|_| cx.prefs.markers);
     let base_git = d.marks.base.as_ref().is_some_and(|b| b.is_git());
     let Some(view) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx)).map(|t| &mut t.view) else { return };
-    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref() };
+    let tcx = TextCx { id: text_id(g), font: editor_font(ui.ctx(), cx.prefs.font_size), theme: cx.theme, prefs: cx.prefs, wrap, minimap, request_focus: want, find: find_hl.as_ref(), lang: cx.lang, marks: marks.as_deref(), popup_line, diags: diags.as_deref(), bulb, smart_menu: smart_menu.as_ref(), ghost: ghost.as_ref().map(|(at, t)| (*at, t.as_str())), link, occurrences: occurrences.as_deref().map(Vec::as_slice), swatches: swatches.as_deref().map(Vec::as_slice) };
+    let tcx_link_shown = tcx.link.is_some();
     let out = text::show(ui, body, d, view, &tcx);
+    // Geteilte Markdown-Ansicht (#526): läuft mit dem Text mit; scrollt der Nutzer die Ansicht, folgt der Text.
+    if let Some(r) = md_right {
+        let top = ed.panes.groups.get(&g).and_then(|grp| grp.tabs.get(idx)).map(|t| t.view.top_f32());
+        if let Some(l) = md_show(ui, g, r, ed, doc_id, top.or(Some(0.0)), cx, cmds)
+            && let Some(t) = ed.panes.groups.get_mut(&g).and_then(|grp| grp.tabs.get_mut(idx))
+        {
+            t.view.set_top(l);
+            ui.ctx().request_repaint();
+        }
+    }
+    // Umbenennen, Quick-Fixes (#397): Glühbirne, Kontextmenü, Eingabefeld, Menü.
+    if let Some(at) = out.bulb_click {
+        cmds.push(Cmd::QuickFix(g, Some(at)));
+    }
+    match out.smart_pick {
+        Some(text::SmartPick::Rename) => cmds.push(Cmd::Rename(g)),
+        Some(text::SmartPick::QuickFix) => cmds.push(Cmd::QuickFix(g, None)),
+        Some(text::SmartPick::Fix(i)) => cmds.push(Cmd::QuickFixPick(i)),
+        Some(text::SmartPick::UndoMulti) => cmds.push(Cmd::UndoMulti),
+        None => {}
+    }
+    if out.context_opened {
+        ed.smart_context_opened(g);
+    }
+    if let Some((i, at)) = out.swatch_click {
+        cmds.push(Cmd::ColorOpen(g, i, at));
+    }
+    if let Some(at) = out.caret
+        && ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g && b.doc == doc_id)
+    {
+        super::smart_edit_ui::rename_box(ui, at, ed, cx.lang, cmds);
+    }
+    if let Some(f) = ed.smart.edit.fixes.as_ref().filter(|f| f.menu && f.group == g && f.doc == doc_id)
+        && let Some(at) = f.at.or(out.caret)
+    {
+        super::smart_edit_ui::fix_menu(ui, at, ed, g, doc_id, cx.lang, cmds);
+    }
     // Smart-Modus (#367): Vervollständigen nach der Eingabe, Popup am Cursor.
+    // Klicktest 3.5.0: nur Tippen öffnet bzw. filtert die Vervollständigung und öffnet die Signaturhilfe von selbst;
+    // Rückgängig, Einfügen, Ausschneiden, Zeilenbefehle schließen das Popup.
     if out.edited {
-        ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
+        if out.typed {
+            ed.smart_after_edit(doc_id, g, cx.prefs.smart_auto);
+        } else {
+            ed.smart_close_completion();
+        }
+        ed.signature_after_edit(doc_id, g, cx.prefs.smart_signature && out.typed);
+        // KI-Vervollständigung (#397): Weitertippen behält einen passenden Vorschlag, sonst nach der Pause neu.
+        ed.ai_after_edit(doc_id, g);
+        // Tags gemeinsam umbenennen und Formatieren beim Tippen (#436)
+        ed.extra_after_edit(doc_id, g, out.len_before, out.typed, out.newline);
+    }
+    // Hover (#397): Ruhe der Maus über dem Text; Popup unter der Maus bzw. dem Cursor.
+    if let Some(c) = out.caret {
+        ed.smart.last_caret.insert(g, c);
+    }
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    if ed.hover_pointer(doc_id, g, out.pointer_char, pointer, cx.prefs.smart_hover) {
+        ui.ctx().request_repaint_after(Duration::from_millis(60));
+    }
+    if ed.smart.info.hover.as_ref().is_some_and(|h| h.group == g && h.doc == doc_id) {
+        super::smart_ui::hover_popup(ui, ed, cx.lang, cx.prefs.smart_hover_size);
+    }
+    // Signaturhilfe über der Cursorzeile (verdeckt das Popup der Vervollständigung nicht).
+    if let Some(top) = out.caret_top
+        && ed.smart.info.sig.as_ref().is_some_and(|s| s.group == g && s.doc == doc_id && s.help.is_some())
+    {
+        super::smart_ui::signature_popup(ui, top, ed, cx.lang);
     }
     if let Some(at) = out.caret
         && ed.smart.popup.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
     {
         super::smart_ui::completion_popup(ui, at, ed, cx.lang, cmds);
+    }
+    // Strg gedrückt über einem Symbol mit Ziel (#428): Hand und Unterstreichung im nächsten Bild.
+    let ctrl_only = ui.input(|i| i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt);
+    if ed.link_pointer(doc_id, out.pointer_under, ctrl_only, cx.prefs.smart_usages) {
+        ui.ctx().request_repaint_after(Duration::from_millis(40));
+    } else if ed.smart.nav.link.active.as_ref().is_some_and(|(d, _)| *d == doc_id) != tcx_link_shown {
+        ui.ctx().request_repaint();
+    }
+    // Farbwähler (#437) unter dem angeklickten Farbkästchen
+    if ed.smart.ext.picker.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id) {
+        super::smart_extra::color_picker_popup(ui, ed, cx.lang, cmds);
+    }
+    // Strg+Klick (#397): Gehe zu Definition an der Stelle des Klicks (der Cursor steht schon dort); auf der Deklaration
+    // zeigt es stattdessen die Verwendungen (#429).
+    if out.ctrl_click {
+        cmds.push(Cmd::Goto(g, false));
+    }
+    // Vorschau einer Definition (Alt+F12) unter der Cursorzeile.
+    if let Some(at) = out.caret
+        && ed.smart.nav.peek.as_ref().is_some_and(|p| p.group == g && p.doc == doc_id)
+    {
+        super::smart_ui::peek_popup(ui, at, body.width().min(760.0), ed, cx.lang, cmds);
     }
     if let Some(h) = out.hint.clone() {
         cmds.push(Cmd::Hint(h));
@@ -1407,6 +2004,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     }
     if out.clicked {
         ed.panes.focused = g;
+        ed.refs_release_keyboard();
     }
     // Rahmen der fokussierten Gruppe (bei mehreren)
     if focused && ed.panes.groups.len() > 1 {
@@ -1417,6 +2015,11 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
 /// Id des Textfelds einer Gruppe (Tastaturfokus).
 pub(super) fn text_id(g: u64) -> Id {
     style::salted(Id::new(("ed_text", g)))
+}
+
+/// Id der Fläche eines Bild-Reiters einer Gruppe (Tastaturfokus, #522).
+pub(super) fn image_id(g: u64) -> Id {
+    style::salted(Id::new(("ed_image", g)))
 }
 
 /// Id der Fläche eines Vergleichs-Reiters einer Gruppe (Tastaturfokus, #385).
@@ -1495,6 +2098,40 @@ fn mark_popup(ui: &mut Ui, anchor: Pos2, width: f32, g: u64, doc: u64, line: usi
     if esc || (pressed && pos.is_some_and(|p| !r.contains(p) && p.x > anchor.x - 40.0 && !(p.y > anchor.y - 30.0 && p.y < anchor.y && p.x < anchor.x))) {
         cmds.push(Cmd::ClosePopup);
     }
+}
+
+/// Ein Agent hat Reiter oder Teilung gewechselt: Tasten des Nutzers dürfen nicht in dessen Datei landen (#54). Den Editor
+/// teilen sich alle Fenster, die Tastatur hat bei egui jedes für sich: Darum merkt sich jedes Fenster (`ctx.data` gehört
+/// dem Fenster) den zuletzt gesehenen Stand von `EditorUi::agent_switches`, und sein Textfeld gibt die Tastatur ab, sobald er
+/// sich geändert hat – egal, welches Fenster zuerst zeichnet (#574). Im ersten Bild eines Fensters gibt es noch kein
+/// fokussiertes Textfeld, dort wird der Stand nur gemerkt. Gilt auch im minimierten Fenster, also vor
+/// [`keep_focus_across_deactivation`] aufrufen.
+fn yield_focus_to_agent(ctx: &egui::Context, ed: &EditorUi) {
+    let seen: Option<u64> = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_agent_seen");
+        let seen = d.get_temp(key);
+        d.insert_temp(key, ed.agent_switches);
+        seen
+    });
+    if seen.is_some_and(|s| s != ed.agent_switches)
+        && let Some(f) = ctx.memory(|m| m.focused())
+        && ed.panes.groups.keys().any(|g| text_id(*g) == f)
+    {
+        ctx.memory_mut(|m| m.surrender_focus(f));
+    }
+}
+
+/// Hat dieses Fenster seit seinem letzten Bild den Fokus bekommen? Je Fenster gemerkt: Zeigen zwei den Editor, ist immer
+/// nur eines aktiv, und ein gemeinsamer Stand würde in jedem Bild wechseln (#574).
+fn became_active(ctx: &egui::Context) -> bool {
+    let active = ctx.input(|i| i.focused);
+    let before = ctx.data_mut(|d| {
+        let key = Id::new("pd_ed_active");
+        let before = d.get_temp(key).unwrap_or(false);
+        d.insert_temp(key, active);
+        before
+    });
+    active && !before
 }
 
 /// Tastatur über einen Fensterwechsel retten (#54): Wird das Fenster inaktiv oder minimiert, merkt es sich (je Fenster),
@@ -1671,17 +2308,21 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     let focused = ed.panes.focused == g;
     // Knöpfe rechts
     let btn_w = 24.0;
-    let btn_r = Rect::from_min_max(Pos2::new(bar.right() - btn_w * 2.0 - 6.0, bar.top()), bar.max);
+    // Umwandeln (#558): ein dritter Knopf, nur wenn es für die Datei des aktiven Reiters Aktionen gibt.
+    let conv = super::convert::entries(ed, g, lang);
+    let n_btn = if conv.is_empty() { 2.0 } else { 3.0 };
+    let btn_r = Rect::from_min_max(Pos2::new(bar.right() - btn_w * n_btn - 6.0, bar.top()), bar.max);
     let tabs_r = Rect::from_min_max(bar.min, Pos2::new(btn_r.left(), bar.bottom()));
     let n = grp.tabs.len();
     let font = FontId::proportional(12.5);
     let titles: Vec<(String, bool, bool, Option<PathBuf>)> = grp
         .tabs
         .iter()
-        .map(|t| match (t.diff.and_then(|d| ed.diffs.get(&d)), ed.docs.get(&t.doc)) {
-            (Some(dt), _) => (dt.title(&ed.docs, lang), dt.dirty(&ed.docs), false, None),
-            (None, Some(d)) => (d.title(lang), d.dirty(), d.agent_edited || d.opened_by_agent, d.path.clone()),
-            (None, None) => ("?".into(), false, false, None),
+        .map(|t| match (t.image.and_then(|i| ed.images.get(&i)), t.diff.and_then(|d| ed.diffs.get(&d)), ed.docs.get(&t.doc)) {
+            (Some(im), _, _) => (im.title(), false, false, Some(im.path.clone())),
+            (None, Some(dt), _) => (dt.title(&ed.docs, lang), dt.dirty(&ed.docs), false, None),
+            (None, None, Some(d)) => (d.title(lang), d.dirty(), d.agent_edited || d.opened_by_agent, d.path.clone()),
+            (None, None, None) => ("?".into(), false, false, None),
         })
         .collect();
     // Aktionen beim Speichern (#383): roter Punkt, bis ein Lauf für die Datei wieder klappt.
@@ -1738,6 +2379,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         }
         let text_r = Rect::from_min_max(Pos2::new(r.left() + 10.0 + lead, r.top()), Pos2::new(r.right() - 26.0, r.bottom()));
         let gal = painter.layout_no_wrap(title.clone(), font.clone(), tc);
+        let title_cut = crate::afford::is_clipped(gal.size().x, text_r.width()); // Reiter zu schmal: voller Name im Tooltip (#423)
         painter.with_clip_rect(text_r.intersect(tabs_r)).galley(Pos2::new(text_r.left(), r.center().y - gal.size().y / 2.0), gal, tc);
         // Rechts: Schließen beim Überfahren, sonst Punkt bei ungespeicherten Änderungen
         let close_r = Rect::from_center_size(Pos2::new(r.right() - 14.0, r.center().y), Vec2::splat(18.0));
@@ -1756,12 +2398,13 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         }
         let tip = tab_tooltip(path.as_deref(), *dirty, *agent, lang);
         let tip = if failed[i] { format!("{tip}\n{}", lang.t("Aktionen beim Speichern: letzter Lauf mit Fehler", "Actions on save: last run had an error")) } else { tip };
-        resp.clone().on_hover_text(tip);
+        crate::afford::FullTip::full_tip(resp.clone(), title_cut, title, &tip);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let doc = grp.tabs[i].doc;
         let tab_diff = grp.tabs[i].diff;
+        let tab_image = grp.tabs[i].image.is_some();
         let close_cmd = match tab_diff {
             Some(d) => Cmd::CloseDiff(g, d),
             None => Cmd::Close(vec![(g, doc)]),
@@ -1791,6 +2434,7 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
         let others = closing(Some(i));
         let all = closing(None);
         let path = path.clone();
+        let conv_tab = super::convert::entries_tab(ed, &grp.tabs[i], lang);
         resp.context_menu(|ui| {
             if ui.button(lang.t("Schließen", "Close")).clicked() {
                 cmds.push(close_cmd.clone());
@@ -1812,10 +2456,15 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
                         ui.close();
                     }
                 }
+                None if tab_image => {}
                 None => {
                     ui.separator();
                     super::diff_menu::compare_submenu(ui, ed, doc, lang, cmds);
                 }
+            }
+            if !conv_tab.is_empty() {
+                ui.separator();
+                ui.menu_button(lang.t("Umwandeln", "Convert"), |ui| super::convert::menu_items(ui, &conv_tab, cmds));
             }
             ui.separator();
             if ui.button(lang.t("Rechts teilen", "Split right")).clicked() {
@@ -1859,6 +2508,10 @@ fn tab_bar(ui: &mut Ui, g: u64, bar: Rect, ed: &mut EditorUi, lang: Lang, cmds: 
     if split.clicked() {
         cmds.push(Cmd::Split(g, Dir::Horizontal));
     }
+    if !conv.is_empty() {
+        let b = style::icon_btn_small(&mut child, Icon::Convert, lang.t("Umwandeln …", "Convert …"));
+        egui::Popup::menu(&b).show(|ui| super::convert::menu_items(ui, &conv, cmds));
+    }
 }
 
 fn tab_tooltip(path: Option<&Path>, dirty: bool, agent: bool, lang: Lang) -> String {
@@ -1886,9 +2539,10 @@ fn drag_overlay(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>)
     }
     if let Some(p) = pos {
         let diff = ed.panes.groups.get(&drag.group).and_then(|grp| grp.tabs.get(drag.index)).and_then(|t| t.diff).and_then(|d| ed.diffs.get(&d));
-        let name = match diff {
-            Some(dt) => dt.title(&ed.docs, lang),
-            None => ed.docs.get(&drag.doc).map(|d| d.title(lang)).unwrap_or_default(),
+        let name = match (diff, ed.images.get(&drag.doc)) {
+            (_, Some(im)) => im.title(),
+            (Some(dt), _) => dt.title(&ed.docs, lang),
+            (None, None) => ed.docs.get(&drag.doc).map(|d| d.title(lang)).unwrap_or_default(),
         };
         let g = painter.layout_no_wrap(name, FontId::proportional(12.5), ui.visuals().strong_text_color());
         let r = Rect::from_min_size(p + Vec2::new(12.0, 8.0), g.size() + Vec2::new(16.0, 8.0));
@@ -1958,6 +2612,11 @@ pub(super) fn drop_target(ed: &EditorUi, p: Pos2) -> Option<(PaneDrop, Rect)> {
 
 /// Ordnerbaum mit Kopf; ohne Ordner: Knöpfe und zuletzt geöffnete Ordner.
 fn tree_panel(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, cmds: &mut Vec<Cmd>) {
+    super::smart_outline::tabs(ui, ed, lang);
+    if ed.smart.outline.tab == super::smart_outline::LeftTab::Outline {
+        super::smart_outline::panel(ui, ed, lang, cmds);
+        return;
+    }
     ui.horizontal(|ui| {
         let name = ed.root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| lang.t("Kein Ordner", "No folder").to_string());
         ui.add(egui::Label::new(RichText::new(name).strong()).truncate()).on_hover_text(ed.root.as_ref().map(|r| r.to_string_lossy().to_string()).unwrap_or_default());
@@ -2108,6 +2767,7 @@ fn status_bar(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, prefs: &super::EditorP
             language_picker(ui, ed, id, &syn, lang, cmds);
             mode_picker(ui, ed, id, &syn, prefs, lang, cmds);
             super::smart_ui::status_chip(ui, ed, id, lang, cmds);
+            super::ai_inline::status_chip(ui, ed, id, lang, cmds);
             ui.add_space(style::S2);
             let eol = ui.add(egui::Button::new(RichText::new(if s.crlf { "CRLF" } else { "LF" }).small()).frame(false)).on_hover_text(lang.t("Zeilenende ändern", "Change line endings"));
             egui::Popup::menu(&eol).show(|ui| {
@@ -2251,7 +2911,15 @@ fn mode_picker(ui: &mut Ui, ed: &mut EditorUi, id: u64, syn: &super::doc::Syntax
     egui::Popup::menu(&b).show(|ui| {
         ui.set_min_width(240.0);
         ui.label(RichText::new(lang.t("Diese Datei", "This file")).small().color(style::dim(ui)));
+        // Ohne Sprachpaket und ohne Server ist Smart ausgegraut, mit dem Ordner des Pakets als Hinweis (#368).
+        let blocked = syn.lang.as_deref().and_then(|l| ed.smart.smart_unavailable(l, lang));
         for m in Mode::ALL {
+            if m == Mode::Smart
+                && let Some(why) = &blocked
+            {
+                ui.add_enabled(false, egui::Button::new(name(m)).frame(false)).on_disabled_hover_text(why.as_str());
+                continue;
+            }
             if ui.selectable_label(syn.mode_chosen && syn.mode == m, name(m)).clicked() {
                 cmds.push(Cmd::SetDocMode(id, Some(m)));
                 ui.close();

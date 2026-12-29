@@ -116,11 +116,11 @@ impl App {
         }
     }
 
-    /// Wohin ein Werkzeug des Chats sein Bild legt (#357): nur `screenshot` und `read_file` auf eine Bilddatei, nur für
+    /// Wohin ein Werkzeug des Chats sein Bild legt (#357): nur `screenshot`, `read_image` (#484) und `read_file` auf eine Bilddatei, nur für
     /// Modelle, die Bilder lesen können (unbekannt = versuchen). Vergibt dabei die Nummer.
     pub(super) fn chat_tool_image_sink(&mut self, chat: u64, call: &crate::chat::store::ToolCall) -> Option<ImageSink> {
         let wants = match call.name.as_str() {
-            "screenshot" => true,
+            "screenshot" | "read_image" => true,
             "read_file" => call.arguments.get("path").and_then(|p| p.as_str()).is_some_and(images::is_image_name),
             _ => false,
         };

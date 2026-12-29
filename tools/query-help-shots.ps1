@@ -30,6 +30,10 @@ param(
   [switch]$KeepWork
 )
 $ErrorActionPreference = 'Stop'
+# Alle PANELDECK_*-Variablen eines umgebenden Paneldeck-Terminals entfernen: mit PANELDECK_PORT/TOKEN/SESSION
+# verbände sich die Brücke sonst mit dem echten Hub des Nutzers statt mit der Test-Instanz (Screenshot und
+# rename_session träfen dann seine echten Sitzungen). PANELDECK_TEST_ROOT bleibt (Arbeitsordner der Tests).
+Get-ChildItem Env: | Where-Object { $_.Name -like 'PANELDECK_*' -and $_.Name -ne 'PANELDECK_TEST_ROOT' } | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" -ErrorAction SilentlyContinue }
 $root = (Resolve-Path "$PSScriptRoot\..").Path
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 $lock = Join-Path $env:TEMP 'paneldeck-ui-lock'

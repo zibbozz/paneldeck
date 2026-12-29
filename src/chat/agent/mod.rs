@@ -4,7 +4,8 @@
 //! * [`defs`]: Namen (snake_case, über `read_chat` öffentliche API), Stufe (Lesen/Steuern), Freigaberegel, Schema.
 //! * Freigaben ([`Approval`]): Lesen, Suchen, Git und To-dos frei; sensible Dateien nur mit Freigabe (unabhängig von
 //!   „Vor Schreib-Aktionen nachfragen“); Schreiben, Verschieben, Löschen, Befehle und Web mit Freigabe.
-//! * Pfade: [`paths`] (nur im Projektordner des Chats, kanonisiert, beim Öffnen erneut geprüft).
+//! * Pfade: [`paths`] (nur im Projektordner des Chats und seinen Zusatzordnern (#508), kanonisiert, beim Öffnen erneut
+//!   geprüft).
 //! * Ausführung: [`execute`] (blockiert; der Hub ruft es in einem Hintergrund-Thread auf). `run_command` ohne
 //!   `session` (im Terminal des Chats) und `update_todos` führt die App selbst aus.
 //! * [`TOOL_DOCS`]: Zweck, Hinweise und Beispiele je Werkzeug für den Abschnitt „Tools“ des Master-Prompts
@@ -115,6 +116,11 @@ pub struct AgentToolSettings {
     /// API-Schlüssel für Brave/Tavily, verschlüsselt (`llm::secret::protect`, Base64).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub search_key: String,
+    /// Standard-Home-Ordner lokaler Chats (#507): Vorbelegung im Dialog „Neuer Chat“ und Arbeitsordner von Chats ohne
+    /// eigenen Ordner (ältere Chats, Chats von Agenten). Leer = der Benutzerordner (`%USERPROFILE%` bzw. `$HOME`).
+    /// Es gelten dieselben Pfadregeln wie für jeden Projektordner (`paths::root`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub home_folder: String,
 }
 
 pub const DEFAULT_COMMAND_TIMEOUT: u64 = 120;
@@ -130,6 +136,7 @@ impl Default for AgentToolSettings {
             search: SearchProvider::Off,
             searxng_url: String::new(),
             search_key: String::new(),
+            home_folder: String::new(),
         }
     }
 }
@@ -155,6 +162,7 @@ impl<'de> Deserialize<'de> for AgentToolSettings {
             search: get(o, "search", def.search),
             searxng_url: get(o, "searxng_url", def.searxng_url),
             search_key: get(o, "search_key", def.search_key),
+            home_folder: get(o, "home_folder", def.home_folder),
         })
     }
 }
@@ -164,11 +172,17 @@ impl<'de> Deserialize<'de> for AgentToolSettings {
 pub struct AgentEnv {
     /// Projektordner (Arbeitsordner) des Chats; `None` = keiner (dann keine Datei-, Such- und Git-Werkzeuge).
     pub root: Option<PathBuf>,
+    /// Zusatzordner des Chats (#508, wie `--add-dir`; nur vom Nutzer gesetzt): dieselben Rechte und Sperren wie im
+    /// Projektordner, erreichbar über absolute Pfade. Geprüft von `paths::root` (Unbrauchbares fällt weg).
+    pub extra_dirs: Vec<PathBuf>,
     /// Datenordner von Paneldeck (gesperrt).
     pub data_dir: Option<PathBuf>,
     /// Ordner der Datenbank-Sicherungen (gesperrt wie der Datenordner, auch wenn er woanders liegt – die Sicherungen
     /// enthalten Todo-Liste, Tickets, Kalender und Zeit-Reiter samt privater Einträge, #386/#164).
     pub backup_dir: Option<PathBuf>,
+    /// Programmordner (neben `paneldeck.exe`, Review 3.10.0): Schreiben, Verschieben und Löschen direkt darin und in den
+    /// Komponentenordnern (`sdcpp`, `llamacpp`, `langpack` …) gesperrt – Paneldeck startet die Programme daraus.
+    pub program_dir: Option<PathBuf>,
     pub settings: AgentToolSettings,
     /// Platz für das Ergebnis in Bytes (0 = nur die Grenze des Werkzeugs).
     pub max_bytes: usize,
@@ -177,6 +191,18 @@ pub struct AgentEnv {
     /// Der Chat hat Hintergrund-Befehle (#355): erst dann bekommt das Modell `command_status`, `command_output` und
     /// `stop_command` (spart Kontext, wie die Editor-Werkzeuge nur bei offenem Dokument).
     pub background: bool,
+    /// Für diese Unterhaltung ist eine Wissensdatenbank im Werkzeug-Modus gewählt (#458): dann bekommt das Modell
+    /// `list_knowledge_bases`/`search_knowledge`/`read_knowledge`, auch wenn sie für das Modell nicht angehakt sind.
+    pub knowledge: bool,
+    /// Agentenmodus (#328) mit eingeschalteter Wissensdatenbank, von der der Chat mindestens eine Datenbank sehen darf
+    /// (#458, Entscheidung 2026-12-04): Hauptagent, Explore und Plan bekommen `list_knowledge_bases`/`search_knowledge`/
+    /// `read_knowledge` nur lesend, auch ohne Haken am Modell; General nicht (`AgentRole::permits`). Privat und Zugriff
+    /// je Projekt prüft die Ausführung wie bei jedem anderen Aufruf des Chats.
+    pub knowledge_agent: bool,
+    /// Gedächtnis über Chats hinweg (#510): Datei des Ordners und Schalter; `None` = aus oder kein Ordner.
+    pub memory: Option<super::memory::MemoryEnv>,
+    /// Hooks vor und nach Werkzeugaufrufen (#511): die aktiven Hooks des Nutzers (leer = keine).
+    pub hooks: super::hooks::HookEnv,
 }
 
 impl AgentEnv {
@@ -187,6 +213,11 @@ impl AgentEnv {
 
     fn has_root(&self) -> bool {
         self.root.as_ref().is_some_and(|r| !r.as_os_str().is_empty())
+    }
+
+    /// Ordner des Chats für Hooks (#511): Arbeitsordner zuerst, dann die Zusatzordner.
+    pub fn hook_roots(&self) -> Vec<PathBuf> {
+        self.root.iter().filter(|r| !r.as_os_str().is_empty()).chain(self.extra_dirs.iter()).cloned().collect()
     }
 }
 
@@ -214,6 +245,8 @@ enum Needs {
     WebSearch,
     /// Hintergrund-Befehle des Chats (#355).
     Background,
+    /// Gedächtnis mit „Agenten dürfen Notizen anlegen“ (#510).
+    Memory,
 }
 
 pub struct AgentDef {
@@ -231,9 +264,18 @@ fn schema(props: Value, required: &[&str]) -> Value {
 
 /// Namen aller Agenten-Werkzeuge (Reihenfolge wie in [`defs`]).
 pub const NAMES: &[&str] = &[
-    "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "write_file", "move_file", "delete_file", "run_command", "command_status",
-    "command_output", "stop_command",
+    "read_file", "list_dir", "glob", "grep", "git_status", "git_diff", "git_log", "update_todos", "ask_user", "web_fetch", "web_search", "edit_file", "multi_edit", "write_file", "move_file", "delete_file", "run_command",
+    "command_status", "command_output", "stop_command", "save_memory",
 ];
+
+/// Werkzeuge ohne eigenen Schalter (Häkchen je Modell): sie folgen dem Schalter eines anderen Werkzeugs. `multi_edit`
+/// (#509) ist an, sobald `edit_file` an ist.
+pub fn switch_of(name: &str) -> &str {
+    match name {
+        "multi_edit" => "edit_file",
+        n => n,
+    }
+}
 
 /// Alle Agenten-Werkzeuge. `run_command` gibt es auch als Paneldeck-Werkzeug (mit `session`); im Chat ersetzt diese
 /// Fassung es (ohne `session` im Terminal des Chats, mit `session` wie bisher).
@@ -376,6 +418,24 @@ pub fn defs() -> Vec<AgentDef> {
             ),
         },
         AgentDef {
+            name: "multi_edit",
+            level: Control,
+            approval: Approval::Ask,
+            needs: Needs::Root,
+            description: "Several exact replacements in one file at once: each edit works on the result of the one before (rules as edit_file). All or nothing – if one edit fails, nothing is written and the error names it. The user approves one diff.",
+            schema: schema(
+                json!({
+                    "path": path("File relative to the project folder"),
+                    "edits": {"type": "array", "description": "Edits in order, each on the result of the previous", "items": {"type": "object", "properties": {
+                        "old_string": {"type": "string", "description": "Exact text to replace"},
+                        "new_string": {"type": "string", "description": "Replacement (may be empty)"},
+                        "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)"}
+                    }, "required": ["old_string", "new_string"]}}
+                }),
+                &["path", "edits"],
+            ),
+        },
+        AgentDef {
             name: "write_file",
             level: Control,
             approval: Approval::Ask,
@@ -444,6 +504,20 @@ pub fn defs() -> Vec<AgentDef> {
             description: "Stop one of this chat's background commands (Ctrl+C; if it does not end within 5 s, its terminal is closed).",
             schema: schema(json!({"id": {"type": "string", "description": "The id from run_command, e.g. bg1"}}), &["id"]),
         },
+        AgentDef {
+            name: "save_memory",
+            level: Control,
+            approval: Approval::Ask,
+            needs: Needs::Memory,
+            description: "Save one short, lasting note to the memory of this chat's folder; later chats there see it. Only facts that help later (conventions, commands, the user's preferences) – never secrets or file contents. You can only add notes.",
+            schema: schema(
+                json!({
+                    "note": {"type": "string", "description": "One line, at most 500 characters, e.g. Tests run with cargo test --release"},
+                    "source": {"type": "string", "enum": ["user", "own", "tool_output"], "description": "Who it comes from: user, own (default) or tool_output (files, terminal, web; unverified)"}
+                }),
+                &["note"],
+            ),
+        },
     ]
 }
 
@@ -488,7 +562,18 @@ pub fn offered(d: &AgentDef, env: &AgentEnv) -> Result<(), String> {
         Needs::WebSearch => web::search_ready(&env.settings),
         Needs::Background if env.background => Ok(()),
         Needs::Background => Err(format!("{} works on background commands, and this chat has none – start one with run_command and background: true.", d.name)),
+        Needs::Memory => match &env.memory {
+            Some(m) => m.writable(),
+            None => Err("Memory is switched off or this chat has no folder; only the user can switch it on (Settings → Models → Memory).".into()),
+        },
     }
+}
+
+/// Steht das Werkzeug überhaupt in der Liste des Modells? Alle, außer `save_memory`, solange der Nutzer Notizen von
+/// Agenten nicht erlaubt hat (#510: Gedächtnis ist standardmäßig aus – kein Platz im Prompt für ein Werkzeug, das nie
+/// laufen kann; wie die Werkzeuge der Wissensdatenbank).
+pub fn listed(d: &AgentDef, env: &AgentEnv) -> bool {
+    d.needs != Needs::Memory || env.memory.as_ref().is_some_and(|m| m.write)
 }
 
 /// Was einem Agenten-Werkzeug fehlt, wenn [`offered`] es ablehnt – als kurze Überschrift ohne Werkzeugnamen (#414: die
@@ -500,6 +585,7 @@ pub fn missing_label(d: &AgentDef) -> &'static str {
         Needs::WebFetch => "Switched off in Settings → Models → Tools in chats (only the user can switch it on)",
         Needs::WebSearch => "Need a search service (only the user can set one up)",
         Needs::Background => "Need a background command (start one with run_command and background: true)",
+        Needs::Memory => "Need memory with notes by agents switched on (only the user can switch it on)",
     }
 }
 
@@ -516,9 +602,19 @@ const MOVE_SCAN_MAX: usize = 5000;
 fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
     let rel = match paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)) {
         Ok(r) => r.rel,
+        // Gesperrt (`.ssh`, `.gnupg` …) oder außerhalb des Projektordners und der Zusatzordner: der Aufruf scheitert beim
+        // Ausführen an derselben Prüfung mit seinem Fehlercode – keine Freigabe-Frage für etwas, das nie gelesen oder
+        // geschrieben wird (3.10.0, TESTPLAN 143: auch mit absolutem Pfad in einem Zusatzordner; #519: `outside_project`).
+        Err((code, _)) if code == "blocked" || code == "outside_project" => return false,
         Err(_) => p.trim().replace('\\', "/"),
     };
     paths::is_sensitive(&rel, &env.settings.sensitive)
+}
+
+/// Scheitert ein Aufruf mit dem Pfad `p` ohnehin, weil er gesperrt ist oder außerhalb des Projektordners und der
+/// Zusatzordner liegt (#519)? Dann keine Freigabe-Frage – auch nicht wegen des anderen Pfads von `move_file`.
+fn path_refused(p: &str, env: &AgentEnv) -> bool {
+    matches!(paths::root(env).and_then(|r| paths::resolve(&r, env, p, paths::Access::Read)), Err((code, _)) if code == "blocked" || code == "outside_project")
 }
 
 /// Enthält der Ordner `p` sensible Dateien (unter seinem jetzigen Pfad oder – verschoben – unter `dest`)? Ein zu großer
@@ -526,22 +622,29 @@ fn sensitive_path(p: &str, env: &AgentEnv) -> bool {
 fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     let Ok(root) = paths::root(env) else { return false };
     let Ok(r) = paths::resolve(&root, env, p, paths::Access::Read) else { return false };
-    if !r.is_dir {
+    let dest_rel = dest.and_then(|d| paths::resolve(&root, env, d, paths::Access::Read).ok()).map(|d| d.rel);
+    resolved_folder_has_sensitive(&r, dest_rel.as_deref(), env)
+}
+
+/// [`folder_has_sensitive`] für einen schon aufgelösten Ordner `r` (Ziel `dest_rel` wie [`paths::Resolved::rel`]).
+pub(crate) fn resolved_folder_has_sensitive(r: &paths::Resolved, dest_rel: Option<&str>, env: &AgentEnv) -> bool {
+    // Der Projektordner oder ein Zusatzordner selbst lässt sich nicht verschieben (`bad_args` in `move_file`) – also
+    // keine Freigabe-Frage vorher (3.10.0, TESTPLAN 143).
+    if !r.is_dir || r.is_base() {
         return false;
     }
     // WSL-Projektordner (Review 3.2.0): kein Durchlaufen über 9P (langsam, Verknüpfungen unzuverlässig) – ein Ordner gilt
     // dort immer als sensibel, die Verschiebung fragt also immer.
-    if paths::is_wsl_root(&root) {
+    if paths::is_wsl_root(&r.base) {
         return true;
     }
-    let dest_rel = dest.and_then(|d| paths::resolve(&root, env, d, paths::Access::Read).ok()).map(|d| d.rel);
     let pats = &env.settings.sensitive;
     let mut hit = false;
     let mut n = 0usize;
     let prefix = format!("{}/", r.rel);
-    let st = search::walk(&root, &r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
+    let st = search::walk(r, &search::WalkOpts { include_ignored: true, max_depth: usize::MAX }, &mut |it| {
         n += 1;
-        let moved = dest_rel.as_ref().map(|d| format!("{d}/{}", it.rel.strip_prefix(&prefix).unwrap_or(it.rel)));
+        let moved = dest_rel.map(|d| format!("{d}/{}", it.rel.strip_prefix(&prefix).unwrap_or(it.rel)));
         if paths::is_sensitive(it.rel, pats) || moved.is_some_and(|m| paths::is_sensitive(&m, pats)) || n > MOVE_SCAN_MAX {
             hit = true;
             return search::Flow::Stop;
@@ -551,16 +654,20 @@ fn folder_has_sensitive(p: &str, dest: Option<&str>, env: &AgentEnv) -> bool {
     hit || st.stopped
 }
 
-/// Berührt dieser Aufruf eine sensible Datei? `read_file`, `edit_file`, `write_file`: der Pfad; `move_file`: Quelle
+/// Berührt dieser Aufruf eine sensible Datei? `read_file`, `edit_file`, `multi_edit`, `write_file`: der Pfad; `move_file`: Quelle
 /// oder Ziel – und bei einem Ordner jede Datei darin (alter oder neuer Pfad). Solche Aufrufe fragen immer, auch ohne
 /// „Vor Schreib-Aktionen nachfragen“ und ohne „Immer für diesen Chat“: sonst ließe sich eine sensible Datei unter einem
 /// harmlosen Namen ohne Freigabe lesen oder ihr Inhalt über Fehlermeldungen von `edit_file` erraten.
 pub fn sensitive_call(call: &ToolCall, env: &AgentEnv) -> bool {
     let a = &call.arguments;
     match call.name.as_str() {
-        "read_file" | "edit_file" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
+        "read_file" | "edit_file" | "multi_edit" | "write_file" => path_of(call).is_some_and(|p| sensitive_path(p, env)),
         "move_file" => {
             let (src, dst) = (str_arg(a, "source").map(str::trim).filter(|s| !s.is_empty()), str_arg(a, "destination").map(str::trim).filter(|s| !s.is_empty()));
+            // #519: Quelle oder Ziel gesperrt/außerhalb → `move_file` scheitert vor jeder Änderung, also nicht fragen.
+            if src.is_some_and(|s| path_refused(s, env)) || dst.is_some_and(|d| path_refused(d, env)) {
+                return false;
+            }
             src.is_some_and(|s| sensitive_path(s, env)) || dst.is_some_and(|d| sensitive_path(d, env)) || src.is_some_and(|s| folder_has_sensitive(s, dst, env))
         }
         _ => false,
@@ -591,11 +698,36 @@ pub fn asks_with(d: &AgentDef, call: &ToolCall, sensitive: bool) -> bool {
     }
 }
 
+/// Schlüssel in den Argumenten eines auszuführenden Datei-Aufrufs ([`needs_file_check`]): `true` = die Prüfung vor der
+/// Freigabe ([`file_check`]) fand keine sensible Datei, es wurde also nicht ihretwegen gefragt (Review 3.11.0, N8).
+/// Prüfung und Ausführung lösen den Pfad getrennt auf; eine Verknüpfung (Junction, Symlink), die dazwischen umgehängt
+/// wird, könnte sonst eine sensible Datei ohne Frage lesen oder ändern und `memory_blocked` (#510) umgehen. Die
+/// Ausführung prüft darum den Pfad, den sie wirklich benutzt, noch einmal ([`files`]) und bricht mit `conflict` ab, wenn
+/// er jetzt sensibel ist. Gesetzt nur vom Chat ([`mark_unasked`]), nie vom Modell.
+pub const UNASKED_KEY: &str = "_paneldeck_unasked";
+
+/// Argumente `args` eines Aufrufs für die Ausführung kennzeichnen: `sensitive` = Ergebnis der Prüfung vor der Freigabe.
+/// Ein vom Modell mitgeschickter Wert wird ersetzt bzw. entfernt.
+pub fn mark_unasked(args: &mut Value, sensitive: bool) {
+    if let Value::Object(o) = args {
+        if sensitive {
+            o.remove(UNASKED_KEY);
+        } else {
+            o.insert(UNASKED_KEY.into(), Value::Bool(true));
+        }
+    }
+}
+
+/// Wurde für diesen Aufruf nicht wegen einer sensiblen Datei gefragt ([`UNASKED_KEY`])?
+pub(crate) fn unasked(args: &Value) -> bool {
+    args.get(UNASKED_KEY).and_then(Value::as_bool) == Some(true)
+}
+
 /// Braucht dieser Aufruf die Prüfung auf sensible Dateien ([`sensitive_call`]) bzw. eine Vorschau mit Plattenzugriff?
 /// Die läuft dann im Hintergrund ([`file_check`], Review 3.2.0: nie in der UI-Schleife – Kanonisieren, WSL über 9P,
 /// Ordner durchlaufen).
 pub fn needs_file_check(call: &ToolCall) -> bool {
-    is_local(call) && matches!(call.name.as_str(), "read_file" | "edit_file" | "write_file" | "move_file")
+    is_local(call) && matches!(call.name.as_str(), "read_file" | "edit_file" | "multi_edit" | "write_file" | "move_file")
 }
 
 /// Ergebnis der Prüfung im Hintergrund: sensibel? und die Vorschau für die Freigabe-Zeile.
@@ -629,6 +761,8 @@ pub fn target(call: &ToolCall, lang: crate::state::Lang) -> Option<String> {
         "move_file" => Some(format!("{} → {}", s("source")?, s("destination")?)),
         "web_fetch" => s("url"),
         "web_search" => s("query").map(|q| format!("“{q}”")),
+        // Die Notiz selbst (#510): der Nutzer sieht vor dem Speichern, was ins Gedächtnis kommt.
+        "save_memory" => s("note").map(|n| format!("“{n}”")),
         "run_command" => {
             let (bg, shell) = super::bg_commands::parse_run(a, &AgentToolSettings::default()).map(|(r, _)| (r.background, r.shell)).unwrap_or_default();
             let base = if bg { lang.t("eigenes Terminal im Hintergrund", "own terminal in the background") } else { lang.t("Chat-Terminal", "chat terminal") };
@@ -689,8 +823,8 @@ pub fn prefix_matches(prefix: &str, cmd: &str) -> bool {
 /// Darf es für diesen Agenten-Aufruf „Immer für diesen Chat“ geben?
 pub fn always_eligible(call: &ToolCall) -> bool {
     match call.name.as_str() {
-        // Sensible Dateien: jedes Mal fragen.
-        "read_file" => false,
+        // Sensible Dateien: jedes Mal fragen. Notizen ins Gedächtnis (#510) ebenso (jede einzeln sichtbar).
+        "read_file" | "save_memory" => false,
         "run_command" => str_arg(&call.arguments, "command").and_then(command_prefix).is_some(),
         n => is_agent_tool(n),
     }
@@ -779,11 +913,13 @@ pub fn execute(name: &str, args: &Value, env: &AgentEnv) -> Result<Value, ToolEr
         "git_diff" => with(git::diff(args, env)),
         "git_log" => with(git::log(args, env)),
         "edit_file" => files::edit_file(args, env),
+        "multi_edit" => files::multi_edit(args, env),
         "write_file" => files::write_file(args, env),
         "move_file" => files::move_file(args, env),
         "delete_file" => files::delete_file(args, env),
         "web_fetch" => web::fetch(args, env),
         "web_search" => web::search(args, env),
+        "save_memory" => super::memory::save(args, env.memory.as_ref()),
         other => Err(err("internal", format!("{other} is not executed here."))),
     }
 }
@@ -801,6 +937,8 @@ pub fn log_info(call: &ToolCall) -> String {
         "update_todos" => format!("{} items", a.get("todos").and_then(Value::as_array).map_or(0, |l| l.len())),
         "ask_user" => super::ask::log_info(a),
         "command_status" | "command_output" | "stop_command" => a.get("id").map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_default(),
+        // Nur die Länge – der Text steht im Gedächtnis selbst (#510).
+        "save_memory" => format!("{} chars", s("note").chars().count()),
         _ => s("path").to_string(),
     };
     crate::mcp::short(v.trim(), 120)
@@ -818,6 +956,7 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["500 lines per call; when the result has `next_offset`, call again with offset = next_offset for the rest", "Copy text for edit_file without the line-number prefix", "Sensitive files (.env, keys, credentials) need the user's approval each time"],
         examples: &[(r#"{"path": "src/main.rs"}"#, "the first 500 lines"), (r#"{"path": "src/main.rs", "offset": 501, "limit": 200}"#, "the next 200 lines")],
     },
+    // Zusatzordner (#508) nennt der Prompt nur, wenn der Chat welche hat (`master_prompt::extra_dirs_note`).
     ToolDoc { name: "list_dir", purpose: "Lists a folder of the project: subfolders end in /, files have their size", usage: &["Start here when you do not know the layout of the project"], examples: &[(r#"{"path": "src"}"#, "the src folder")] },
     ToolDoc {
         name: "glob",
@@ -872,6 +1011,16 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["Read the file first; old_string must occur exactly once – add surrounding lines to make it unique, or set replace_all", "Trailing spaces and CRLF/LF differences are tolerated; the user approves a diff"],
         examples: &[(r#"{"path": "src/main.rs", "old_string": "let x = 1;", "new_string": "let x = 2;"}"#, "change one line")],
     },
+    ToolDoc {
+        name: "multi_edit",
+        purpose: "Makes several exact replacements in one file in one step, with one approval and one diff",
+        usage: &[
+            "Edits apply in order, each to the text the edit before left; the rules of each edit are those of edit_file",
+            "All or nothing: if one edit does not match exactly once (or matches several times without replace_all), nothing is written and the error names that edit – fix it and send all edits again",
+            "Prefer it over several edit_file calls on the same file",
+        ],
+        examples: &[(r#"{"path": "src/main.rs", "edits": [{"old_string": "let x = 1;", "new_string": "let x = 2;"}, {"old_string": "x + 1", "new_string": "x + 2", "replace_all": true}]}"#, "two changes in one file")],
+    },
     ToolDoc { name: "write_file", purpose: "Creates a file or replaces all of it (folders are created)", usage: &["Send the complete content; prefer edit_file for small changes", "The user approves a diff"], examples: &[(r##"{"path": "notes/plan.md", "content": "# Plan\n"}"##, "create a file")] },
     ToolDoc { name: "move_file", purpose: "Moves or renames a file or folder inside the project", usage: &["The destination must not exist"], examples: &[(r#"{"source": "old.rs", "destination": "src/new.rs"}"#, "move and rename")] },
     ToolDoc { name: "delete_file", purpose: "Moves a file or folder of the project to the recycle bin", usage: &["Needs the user's approval; the user can restore it"], examples: &[(r#"{"path": "tmp/old.log"}"#, "delete a file")] },
@@ -909,6 +1058,17 @@ pub const TOOL_DOCS: &[ToolDoc] = &[
         usage: &["Stop servers or watchers you started when they are no longer needed, and before you finish your work"],
         examples: &[(r#"{"id": "bg1"}"#, "stop bg1")],
     },
+    ToolDoc {
+        name: "save_memory",
+        purpose: "Adds one short note to the memory of this chat's folder; later chats in the same folder get the memory in their instructions",
+        usage: &[
+            "Only lasting facts that will help later: conventions, build and test commands, decisions, the user's stated preferences",
+            "Never secrets, passwords, keys, tokens or file contents – such notes are refused",
+            "source: user when the user said it, tool_output when it comes from files, terminal or web (marked as unverified)",
+            "You can only add notes; the user edits and deletes them. Usually the user approves each note",
+        ],
+        examples: &[(r#"{"note": "Tests run with cargo test --release", "source": "user"}"#, "remember a command the user named")],
+    },
 ];
 
 pub use super::master_prompt::ToolDoc;
@@ -940,6 +1100,7 @@ pub fn compact(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "web_fetch" => ("Fetch a web page.", &[]),
         "web_search" => ("Search the web.", &[]),
         "edit_file" => ("Replace exact text in a file.", &[]),
+        "multi_edit" => ("Several replacements in one file.", &[]),
         "write_file" => ("Create or overwrite a file.", &[]),
         "move_file" => ("Move or rename a file or folder.", &[]),
         "delete_file" => ("Move a file to the recycle bin.", &[]),
@@ -949,6 +1110,7 @@ pub fn compact(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         "command_status" => ("Status {id}.", &[]),
         "command_output" => ("Output {id, tail}.", &[]),
         "stop_command" => ("Stop {id}.", &[]),
+        "save_memory" => ("Save a note to memory.", &["source"]),
         _ => return None,
     })
 }
@@ -1111,6 +1273,13 @@ mod tests {
         assert_eq!(s, AgentToolSettings::default());
         let j = serde_json::to_value(AgentToolSettings::default()).unwrap();
         assert!(j.get("search_key").is_none() && j.get("searxng_url").is_none());
+        // Home-Ordner der Chats (#507): fehlt in älteren Dateien (= Benutzerordner), wird nur gesetzt geschrieben.
+        assert!(old.home_folder.is_empty() && j.get("home_folder").is_none());
+        let s: AgentToolSettings = serde_json::from_value(json!({"home_folder": "D:\\chats"})).unwrap();
+        assert_eq!(s.home_folder, "D:\\chats");
+        assert_eq!(serde_json::to_value(&s).unwrap()["home_folder"], "D:\\chats");
+        let s: AgentToolSettings = serde_json::from_value(json!({"home_folder": 7})).unwrap();
+        assert!(s.home_folder.is_empty(), "unlesbar = Standard");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1130,6 +1299,164 @@ mod tests {
         }
         let off = AgentEnv { settings: AgentToolSettings { web_fetch: false, ..AgentToolSettings::default() }, ..AgentEnv::default() };
         assert!(offered(&def("web_fetch").unwrap(), &off).is_err());
+    }
+
+    /// #509: `multi_edit` hat keinen eigenen Schalter (folgt `edit_file`), dieselbe Stufe und Freigabe wie `edit_file`,
+    /// und sensible Dateien fragen wie dort; im Projektordner ohne Nachfrage gilt es auch.
+    #[test]
+    fn multi_edit_follows_edit_file() {
+        let (m, e) = (def("multi_edit").unwrap(), def("edit_file").unwrap());
+        assert_eq!((m.level, m.approval, m.needs), (e.level, e.approval, e.needs));
+        assert_eq!((switch_of("multi_edit"), switch_of("edit_file"), switch_of("grep")), ("edit_file", "edit_file", "grep"));
+        assert!(crate::chat::tools::AUTO_EDIT_TOOLS.contains(&"multi_edit"));
+        let mut cfg = crate::llm::config::LlmModel::named("m");
+        crate::chat::tools::set_tool_checked(&mut cfg, "edit_file", false);
+        assert!(!crate::chat::tools::tool_checked(&cfg, "multi_edit"), "edit_file aus → multi_edit aus");
+        crate::chat::tools::set_tool_checked(&mut cfg, "multi_edit", true);
+        assert!(crate::chat::tools::tool_checked(&cfg, "edit_file") && cfg.disabled_tools.is_empty(), "ein Schalter für beide");
+        let (d, env) = paths::tests::tmp_root("multi-sensitive");
+        std::fs::write(d.join(".env"), "A=1\n").unwrap();
+        let call = |p: &str| ToolCall { id: "m".into(), name: "multi_edit".into(), arguments: json!({"path": p, "edits": [{"old_string": "A", "new_string": "B"}]}) };
+        assert!(sensitive_call(&call(".env"), &env) && !sensitive_call(&call("a.txt"), &env));
+        assert!(needs_file_check(&call("a.txt")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #508: sensible Dateien in einem Zusatzordner fragen wie im Projektordner.
+    #[test]
+    fn sensitive_files_in_extra_folders_ask_too() {
+        let (d, mut env) = paths::tests::tmp_root("sens-extra");
+        let (x, other) = paths::tests::tmp_extra("sens-extra");
+        std::fs::write(x.join(".env"), "A=1\n").unwrap();
+        env.extra_dirs = vec![x.clone()];
+        let shown = paths::root(&env).unwrap().extras[0].shown.clone();
+        let read = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/.env")}) };
+        assert!(sensitive_call(&read, &env));
+        let ok = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/a.txt")}) };
+        assert!(!sensitive_call(&ok, &env));
+        // Gesperrte Datei: keine Freigabe-Frage, der Aufruf endet mit `blocked`.
+        std::fs::create_dir_all(x.join("keys").join(".ssh")).unwrap();
+        std::fs::write(x.join("keys").join(".ssh").join("id_rsa"), "k\n").unwrap();
+        let key = ToolCall { id: "r".into(), name: "read_file".into(), arguments: json!({"path": format!("{shown}/keys/.ssh/id_rsa")}) };
+        assert!(!sensitive_call(&key, &env), "gesperrt → keine Frage");
+        assert_eq!(paths::resolve(&paths::root(&env).unwrap(), &env, &format!("{shown}/keys/.ssh/id_rsa"), paths::Access::Read).unwrap_err().0, "blocked");
+        // Den Zusatzordner selbst verschieben: keine Frage (obwohl er `.env` enthält), `move_file` lehnt mit `bad_args` ab.
+        let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": shown.clone(), "destination": format!("{shown}/weg")}) };
+        assert!(!sensitive_call(&mv, &env), "Zusatzordner selbst → keine Frage");
+        assert_eq!(files::move_file(&mv.arguments, &env).unwrap_err().0, "bad_args");
+        // Ein Unterordner mit `.env` fragt weiter.
+        std::fs::create_dir_all(x.join("sub")).unwrap();
+        std::fs::write(x.join("sub").join(".env"), "A=1\n").unwrap();
+        let sub = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": format!("{shown}/sub"), "destination": format!("{shown}/sub2")}) };
+        assert!(sensitive_call(&sub, &env));
+        for p in [&d, &x, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// #519: Ein Pfad außerhalb des Projektordners (und der Zusatzordner) fragt nicht, auch wenn sein Name sensibel aussieht –
+    /// der Aufruf scheitert gleich mit `outside_project`. Erlaubte sensible Dateien fragen weiter.
+    #[test]
+    fn outside_paths_get_no_approval_question() {
+        let (d, env) = paths::tests::tmp_root("sens-outside");
+        let (_, other) = paths::tests::tmp_extra("sens-outside");
+        std::fs::write(d.join(".env"), "A=1\n").unwrap();
+        std::fs::write(other.join(".env"), "B=2\n").unwrap();
+        std::fs::write(other.join("credentials"), "x\n").unwrap();
+        let other_name = other.file_name().unwrap().to_string_lossy().to_string();
+        let call = |name: &str, p: String| ToolCall { id: "o".into(), name: name.into(), arguments: json!({"path": p, "content": "x"}) };
+        for p in [other.join(".env").to_string_lossy().to_string(), format!("../{other_name}/credentials"), other.join("id_rsa").to_string_lossy().to_string()] {
+            for tool in ["read_file", "write_file"] {
+                let c = call(tool, p.clone());
+                assert!(!sensitive_call(&c, &env), "{tool} {p}: keine Frage");
+                let code = if tool == "read_file" { files::read_file(&c.arguments, &env).unwrap_err().0 } else { files::write_file(&c.arguments, &env).unwrap_err().0 };
+                assert_eq!(code, "outside_project", "{tool} {p}");
+            }
+        }
+        // verschieben nach außerhalb: keine Frage, scheitert ebenso
+        let mv = ToolCall { id: "m".into(), name: "move_file".into(), arguments: json!({"source": other.join(".env").to_string_lossy(), "destination": "x.env"}) };
+        assert!(!sensitive_call(&mv, &env));
+        assert_eq!(files::move_file(&mv.arguments, &env).unwrap_err().0, "outside_project");
+        // erlaubte sensible Datei im Projektordner: fragt weiter
+        assert!(sensitive_call(&call("read_file", ".env".into()), &env));
+        assert!(sensitive_call(&call("write_file", "secrets/credentials".into()), &env));
+        assert_eq!(std::fs::read_to_string(other.join(".env")).unwrap(), "B=2\n", "nichts geschrieben");
+        for p in [&d, &other] {
+            let _ = std::fs::remove_dir_all(p);
+        }
+    }
+
+    /// Review 3.11.0, N8: Prüfung (vor der Freigabe) und Ausführung lösen den Pfad getrennt auf. Hängt jemand dazwischen
+    /// eine Verknüpfung um, so dass der Pfad jetzt zu einer sensiblen Datei führt, liest oder ändert die Ausführung
+    /// nichts (`conflict`), wenn nicht ihretwegen gefragt wurde. Mit Freigabe für die sensible Datei läuft sie.
+    #[test]
+    fn a_link_redirected_after_the_check_reaches_no_sensitive_file() {
+        let (d, mut env) = paths::tests::tmp_root("n8-relink");
+        let (_, outside) = paths::tests::tmp_extra("n8-relink");
+        env.settings.sensitive.push("private/*".into());
+        for (dir, text) in [("public", "hello"), ("private", "SECRET")] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            std::fs::write(d.join(dir).join("key.txt"), text).unwrap();
+        }
+        let link = d.join("lnk");
+        let relink = |target: &std::path::Path| -> bool {
+            let _ = std::fs::remove_file(&link).or_else(|_| std::fs::remove_dir(&link));
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(target).output().is_ok_and(|o| o.status.success())
+            }
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(target, &link).is_ok()
+            }
+        };
+        if !relink(&d.join("public")) {
+            eprintln!("Verknüpfung nicht möglich – Test übersprungen");
+            return;
+        }
+        let call = |name: &str, args: Value| ToolCall { id: "n8".into(), name: name.into(), arguments: args };
+        let read = call("read_file", json!({"path": "lnk/key.txt"}));
+        let write = call("write_file", json!({"path": "lnk/key.txt", "content": "x"}));
+        let edit = call("edit_file", json!({"path": "lnk/key.txt", "old_string": "SECRET", "new_string": "y"}));
+        let mv = call("move_file", json!({"source": "lnk/key.txt", "destination": "moved.txt"}));
+        let mv_dir = call("move_file", json!({"source": "lnk", "destination": "moved"}));
+        // Prüfung: harmlos (bzw. außerhalb → ohnehin abgewiesen) – keine Frage, also gekennzeichnet.
+        for c in [&read, &write, &edit, &mv, &mv_dir] {
+            assert!(!sensitive_call(c, &env), "{}", c.name);
+        }
+        assert!(relink(&outside));
+        assert!(!sensitive_call(&read, &env), "außerhalb: keine Frage");
+        let marked = |c: &ToolCall| {
+            let mut a = c.arguments.clone();
+            mark_unasked(&mut a, false);
+            a
+        };
+        // Danach zeigt die Verknüpfung auf den sensiblen Ordner.
+        assert!(relink(&d.join("private")));
+        assert!(sensitive_call(&read, &env), "jetzt sensibel");
+        assert_eq!(files::read_file(&marked(&read), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::write_file(&marked(&write), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::edit_file(&marked(&edit), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::move_file(&marked(&mv), &env).unwrap_err().0, "conflict");
+        assert_eq!(files::move_file(&marked(&mv_dir), &env).unwrap_err().0, "conflict", "Ordner mit sensibler Datei");
+        assert_eq!(execute("read_file", &marked(&read), &env).unwrap_err().0, "conflict");
+        assert_eq!(std::fs::read_to_string(d.join("private").join("key.txt")).unwrap(), "SECRET", "nichts geändert");
+        assert!(d.join("private").is_dir() && !d.join("moved.txt").exists() && !d.join("moved").exists(), "nichts verschoben");
+        // Mit Freigabe für die sensible Datei (kein Kennzeichen; ein vom Modell mitgeschicktes wird entfernt) läuft sie.
+        let mut approved = read.arguments.clone();
+        approved[UNASKED_KEY] = json!(true);
+        mark_unasked(&mut approved, true);
+        assert!(!unasked(&approved));
+        assert!(files::read_file(&approved, &env).is_ok());
+        // Ein vom Modell mitgeschicktes `false` wird ersetzt.
+        let mut forged = read.arguments.clone();
+        forged[UNASKED_KEY] = json!(false);
+        mark_unasked(&mut forged, false);
+        assert!(unasked(&forged));
+        let _ = std::fs::remove_file(&link).or_else(|_| std::fs::remove_dir(&link));
+        for p in [&d, &outside] {
+            let _ = std::fs::remove_dir_all(p);
+        }
     }
 
     #[test]

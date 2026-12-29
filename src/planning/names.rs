@@ -29,6 +29,7 @@ pub const NAMES: &[(&str, &str, &str)] = &[
     ("milestone", "Meilenstein", "Milestone"),
     ("steps", "Schritte zur Reproduktion", "Steps to reproduce"),
     ("parent", "Übergeordnet", "Parent"),
+    ("external_id", "Externe Kennung", "External ID"),
     // Dropdown-Werte der Priorität (Standardwert: Medium bzw. „Normal“)
     ("priority.highest", "Höchste", "Highest"),
     ("priority.high", "Hoch", "High"),

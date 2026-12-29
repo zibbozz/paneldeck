@@ -442,6 +442,12 @@ impl Document {
         self.history.join_since(mark);
     }
 
+    /// Join the last `n` undo steps into one (e.g. the typed character and what the language server formatted after it,
+    /// #436). Returns whether anything was joined.
+    pub fn join_undo_last(&mut self, n: usize) -> bool {
+        self.history.join_last(n)
+    }
+
     pub fn set_history_limits(&mut self, limits: HistoryLimits) {
         self.history.limits = limits;
     }
@@ -682,6 +688,28 @@ mod tests {
         assert_eq!(d.byte_to_char(1), 0);
         assert_eq!(d.pos_to_linecol(3), LineCol::new(1, 0));
         assert_eq!(d.linecol_to_pos(LineCol::new(0, 5)), 2);
+    }
+
+    /// Formatieren beim Tippen (#436): das getippte Zeichen und die Änderung danach sind ein Rückgängig-Schritt.
+    #[test]
+    fn join_undo_last_joins_the_typed_character_with_the_change_after_it() {
+        let mut d = Document::from_text("a\n");
+        let mut s = d.new_selections(1);
+        assert!(!d.join_undo_last(2), "nichts zu verbinden");
+        d.type_text(&mut s, "}", EditOrigin::User);
+        assert!(!d.join_undo_last(2), "ein Schritt allein");
+        d.apply_edits(&mut s, vec![TextEdit::insert(0, "  ")], EditOrigin::User).unwrap();
+        assert_eq!(d.text(), "  a}\n");
+        assert!(d.join_undo_last(2));
+        assert!(d.undo(&mut s));
+        assert_eq!(d.text(), "a\n", "beides auf einmal zurück");
+        assert!(!d.can_undo());
+        assert!(d.redo(&mut s));
+        assert_eq!(d.text(), "  a}\n");
+        // Der nächste getippte Buchstabe beginnt einen neuen Schritt.
+        d.type_text(&mut s, "x", EditOrigin::User);
+        assert!(d.undo(&mut s));
+        assert_eq!(d.text(), "  a}\n");
     }
 
     /// Mehrere Aktionen beim Speichern (#383): ein Rückgängig-Schritt.

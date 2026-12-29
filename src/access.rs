@@ -28,10 +28,13 @@ pub enum AreaLevel {
     Off,
     Read,
     Control,
+    /// Verwalten (#527, 3.12.0): Struktur ändern (Tickettypen, Felder, Quick Actions, Relationen, Workflows, Projekte).
+    /// Nur ausdrücklich je Bereich – „wie global“ reicht höchstens bis Steuern.
+    Manage,
 }
 
 impl AreaLevel {
-    pub const ALL: [AreaLevel; 4] = [AreaLevel::Global, AreaLevel::Off, AreaLevel::Read, AreaLevel::Control];
+    pub const ALL: [AreaLevel; 5] = [AreaLevel::Global, AreaLevel::Off, AreaLevel::Read, AreaLevel::Control, AreaLevel::Manage];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -39,6 +42,7 @@ impl AreaLevel {
             AreaLevel::Off => "off",
             AreaLevel::Read => "read",
             AreaLevel::Control => "control",
+            AreaLevel::Manage => "manage",
         }
     }
 
@@ -48,17 +52,20 @@ impl AreaLevel {
             "global" | "as_global" => AreaLevel::Global,
             "read" => AreaLevel::Read,
             "control" => AreaLevel::Control,
+            "manage" => AreaLevel::Manage,
             _ => AreaLevel::Off,
         }
     }
 
-    /// Wirksame Stufe unter der Obergrenze `global`.
+    /// Wirksame Stufe unter der Obergrenze `global`. „Wie global“ reicht höchstens bis Steuern (#527): Verwalten gilt nur in
+    /// Bereichen, die der Nutzer ausdrücklich auf Verwalten stellt (Standard bleibt Aus, eingreifend = ausdrücklich).
     pub fn effective(self, global: McpLevel) -> McpLevel {
         match self {
-            AreaLevel::Global => global,
+            AreaLevel::Global => global.min(McpLevel::Control),
             AreaLevel::Off => McpLevel::Off,
             AreaLevel::Read => McpLevel::Read.min(global),
             AreaLevel::Control => McpLevel::Control.min(global),
+            AreaLevel::Manage => McpLevel::Manage.min(global),
         }
     }
 
@@ -68,6 +75,7 @@ impl AreaLevel {
             AreaLevel::Off => lang.t("Aus", "Off"),
             AreaLevel::Read => lang.t("Nur lesen", "Read only"),
             AreaLevel::Control => lang.t("Steuern", "Control"),
+            AreaLevel::Manage => lang.t("Verwalten", "Manage"),
         }
     }
 }
@@ -313,6 +321,10 @@ pub fn gate(have: McpLevel, need: McpLevel) -> Result<(), (String, String)> {
         return Err(locked_error());
     }
     if have < need {
+        // Verwalten (#527): eigener Grund, damit der Agent weiß, dass nur der Nutzer die Stufe des Projekts erhöhen kann.
+        if need >= McpLevel::Manage {
+            return Err(too_low_for_manage());
+        }
         return Err(too_low_error());
     }
     Ok(())
@@ -332,14 +344,26 @@ pub fn locked_error() -> (String, String) {
     )
 }
 
+/// Stufe des Bereichs unter Verwalten (#527).
+pub fn too_low_for_manage() -> (String, String) {
+    crate::mcp::errors::er(
+        "forbidden",
+        "manage_level",
+        crate::state::t(
+            "Das ändert Struktur und braucht in diesem Projekt die Stufe „Verwalten“ – nur der Nutzer kann sie setzen (Einstellungen → Agenten → Zugriff → Zugriff je Projekt).",
+            "This changes structure and needs the level “Manage” in this project – only the user can set it (Settings → Agents → Access → Access per project).",
+        ),
+    )
+}
+
 pub fn too_low_error() -> (String, String) {
-    (
-        "forbidden".to_string(),
+    crate::mcp::errors::er(
+        "forbidden",
+        "project_level",
         crate::state::t(
             "Die Stufe dieses Projekts erlaubt das nicht (nur lesen) – der Nutzer kann sie in Paneldeck ändern (Einstellungen → Agenten → Zugriff).",
             "The level of this project does not allow this (read only) – the user can change it in Paneldeck (Settings → Agents → Access).",
-        )
-        .to_string(),
+        ),
     )
 }
 
@@ -367,7 +391,7 @@ pub fn allowed_for_chats(name: &str, bits: u8) -> bool {
 pub fn offered_to_chats(name: &str, bits: u8) -> bool {
     match name {
         "create_project" => bits & SW_CREATE != 0,
-        "delete_ticket" | "delete_comment" => bits & SW_DELETE != 0,
+        "delete_ticket" | "delete_comment" | "delete_time_entry" => bits & SW_DELETE != 0,
         _ => true,
     }
 }
@@ -385,21 +409,49 @@ pub enum ToolScope {
 
 /// Werkzeuge, die ihre Ziele selbst prüfen und Listen selbst filtern ([`ToolScope::Own`]): ausdrücklich aufgezählt –
 /// ein neues, nicht eingeteiltes Werkzeug gilt als „Allgemein“ (sicherer Fall, nie „prüft selbst“).
-const OWN_TOOLS: &[&str] = &["whoami", "list_sessions", "screenshot", "create_session", "list_processes", "read_process_output", "start_process", "stop_process", "restart_process"];
+const OWN_TOOLS: &[&str] = &[
+    // Selbstbeschreibung (#460): nur über die Schnittstelle selbst, nie Inhalte eines Bereichs – eine Sperre von
+    // „Allgemein“ darf sie nicht verhindern.
+    "get_server_info",
+    "get_capabilities",
+    "get_instructions",
+    "help",
+    "find_tool",
+    "whoami",
+    // Überblick (#460): filtert Sitzungen und Prozesse selbst (wie `list_sessions`/`list_processes`).
+    "overview",
+    "list_sessions",
+    // Offene Fenster (#574): nur Nummer, Reiter und Vordergrund, nie Titel oder Projekte.
+    "list_windows",
+    "screenshot",
+    "create_session",
+    "list_processes",
+    "read_process_output",
+    "start_process",
+    "stop_process",
+    "restart_process",
+    // Mit `process` (#460): prüft den Prozess wie `read_process_output`; mit `session` gilt die Sitzung (`tool_scope`).
+    "wait_for_output",
+    // Befehls-Schicht (#527): die Liste beschreibt nur Befehle; die Ausführung prüft das Ziel (Projekt bzw. „Allgemein“)
+    // im Bereich des Befehls selbst (`planning::agent::run_app_command`).
+    crate::commands::LIST_TOOL,
+    crate::commands::RUN_TOOL,
+];
 
 /// Werkzeuge mit einer Ziel-Sitzung `session` ([`ToolScope::Session`]).
-const SESSION_TOOLS: &[&str] = &["read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message"];
+const SESSION_TOOLS: &[&str] = &["get_session", "read_terminal", "send_text", "send_keys", "run_command", "wait_for_status", "queue_prompt", "cancel_queued", "rename_session", "focus_session", "close_session", "read_chat", "send_chat_message", "stop_chat", "request_ownership", "release_ownership"];
 
 /// Einteilung der Werkzeuge (für die Prüfung vor der Ausführung, siehe `App::mcp_access_gate`). Alles, was weder eine
 /// Ziel-Sitzung hat noch in [`OWN_TOOLS`], bei den Todo-/Ticket- oder den Kalender-Werkzeugen steht, gehört zu
-/// „Allgemein“ (Editor, Zeit, Themes, Modelle, Verlauf, Aktionen beim Speichern, `get_usage` ohne Sitzung – und jedes
+/// „Allgemein“ (Editor, Zeit, Themes, Modelle, Bildgenerierung, Verlauf, Aktionen beim Speichern, `get_usage` ohne Sitzung – und jedes
 /// künftige Werkzeug, bis es ausdrücklich eingeteilt ist).
 pub fn tool_scope(tool: &str, args: &Value) -> ToolScope {
     let has_session = args.get("session").is_some_and(|s| !s.is_null());
     match tool {
         t if SESSION_TOOLS.contains(&t) => ToolScope::Session,
         "get_usage" if has_session => ToolScope::Session,
-        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) => ToolScope::Own,
+        "wait_for_output" if has_session => ToolScope::Session,
+        t if OWN_TOOLS.contains(&t) || crate::planning::agent::TOOLS.contains(&t) || crate::calendar::agent::TOOLS.contains(&t) || crate::knowledge::agent::TOOLS.contains(&t) => ToolScope::Own,
         _ => ToolScope::General,
     }
 }
@@ -564,6 +616,37 @@ mod tests {
     }
 
     #[test]
+    fn manage_only_where_the_user_sets_it_explicitly() {
+        use McpLevel::Manage;
+        // „Wie global“ reicht nie bis Verwalten, auch wenn global Verwalten erlaubt (#527).
+        assert_eq!(AreaLevel::Global.effective(Manage), Control);
+        assert_eq!(AreaLevel::Control.effective(Manage), Control);
+        assert_eq!(AreaLevel::Manage.effective(Manage), Manage);
+        // Die globale Stufe bleibt Obergrenze.
+        assert_eq!(AreaLevel::Manage.effective(Control), Control);
+        assert_eq!(AreaLevel::Manage.effective(Read), Read);
+        assert_eq!(AreaLevel::parse("Manage"), AreaLevel::Manage);
+        let a: AgentAccess = serde_json::from_str(r#"{"level":"manage","for_all":false}"#).unwrap();
+        assert_eq!(serde_json::to_string(&a).unwrap(), r#"{"level":"manage","for_all":false}"#);
+        // Nach dem Update (alles „wie global“) hat niemand Verwalten.
+        let mut m = map(Manage);
+        assert_eq!(m.highest(), Control);
+        m.projects.insert(4, acc(AreaLevel::Manage, false));
+        assert_eq!(m.sidebar(Caller::Home(4), 4), Manage);
+        assert_eq!(m.sidebar(Caller::External, 4), Off, "ohne „Für alle“ nur im Heimatprojekt");
+        // Gesperrt bleibt gesperrt; zu niedrig ergibt den eigenen Grund.
+        assert_eq!(gate(Off, Manage).unwrap_err().0, LOCKED_CODE);
+        let e = gate(Control, Manage).unwrap_err();
+        assert_eq!((e.0.as_str(), crate::mcp::errors::split(&e.1).0), ("forbidden", Some("manage_level")));
+        assert!(gate(Manage, Manage).is_ok() && gate(Manage, Control).is_ok());
+        // Alte Stufen lesen sich unverändert; `settings.json` `mcp_level` "Manage" liest sich als Verwalten.
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""Control""#).unwrap(), Control);
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""Manage""#).unwrap(), Manage);
+        assert_eq!(serde_json::from_str::<McpLevel>(r#""manager""#).unwrap(), Off);
+        assert_eq!(McpLevel::from_u8(Manage.as_u8()), Manage);
+    }
+
+    #[test]
     fn moving_into_a_project_with_more_access_is_noticed() {
         let m = map(Control);
         assert!(m.move_gains(2, 3), "gesperrt → nur lesen im eigenen Projekt (ohne „Für alle“)");
@@ -616,19 +699,22 @@ mod tests {
     #[test]
     fn every_tool_is_classified_and_unknown_tools_fall_into_general() {
         use serde_json::json;
-        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions"];
+        let general: &[&str] = &["get_usage", "search_history", "list_models", "load_model", "pdf_tool", "cleanup_sizes", "theme_list", "theme_get", "list_save_actions", "list_templates"];
         for def in crate::mcp::tools() {
             let n = def.name;
             let explicit = SESSION_TOOLS.contains(&n)
                 || OWN_TOOLS.contains(&n)
                 || crate::planning::agent::TOOLS.contains(&n)
                 || crate::calendar::agent::TOOLS.contains(&n)
+                || crate::knowledge::agent::TOOLS.contains(&n)
                 || general.contains(&n)
                 || crate::editor_svc::tools::TOOLS.contains(&n)
-                || crate::time::agent::TOOLS.contains(&n);
+                || crate::time::agent::TOOLS.contains(&n)
+                || crate::imagegen::agent::TOOLS.contains(&n);
             assert!(explicit, "{n}: nicht eingeteilt");
             let scope = tool_scope(n, &json!({}));
-            if general.contains(&n) || crate::editor_svc::tools::TOOLS.contains(&n) || crate::time::agent::TOOLS.contains(&n) {
+            // Bildgenerierung (#484): Bereich „Allgemein“ (keine Sitzung, kein Projekt)
+            if general.contains(&n) || crate::editor_svc::tools::TOOLS.contains(&n) || crate::time::agent::TOOLS.contains(&n) || crate::imagegen::agent::TOOLS.contains(&n) {
                 assert_eq!(scope, ToolScope::General, "{n}");
             }
         }

@@ -486,6 +486,30 @@ pub fn fix_text(f: &Fix) -> String {
     format!("{} → {}", f.token, to_hex(f.color))
 }
 
+/// Kennzahlen eines Hinweises (größer = besser) je Teilprüfung mit Schlüssel – damit lässt sich feststellen, ob eine
+/// Änderung einen Hinweis verschlechtert (App-Befehle von Agenten, #527). Kontrast als Verhältnis, Zustände als ΔE,
+/// Statusfarben als kleinster Anteil an der Schwelle (normal und je Farbsehschwäche), „helle Varianten“ je Paar als
+/// Helligkeitsabstand (nur die Paare, die die Regel verletzen). Regeln „Harmonie“ und „Hintergrund“: 0.
+pub fn measures(t: &Theme, h: &Hint) -> Vec<(String, f64)> {
+    let (a, b) = (h.tokens.first().copied().unwrap_or(""), h.tokens.get(1).copied().unwrap_or(""));
+    let v = match h.rule {
+        Rule::Contrast => contrast(solid(t, a), solid(t, b)),
+        Rule::Distinct if a == "focus" => contrast(solid(t, a), solid(t, b)),
+        Rule::Distinct => delta_e(solid(t, a), solid(t, b)),
+        Rule::Status => {
+            let (ca, cb) = (solid(t, a), solid(t, b));
+            Cvd::ALL.iter().map(|&k| delta_e(simulate(ca, k), simulate(cb, k)) / CVD_MIN_DE).fold(delta_e(ca, cb) / STATUS_MIN_DE, f64::min)
+        }
+        Rule::Terminal if a.starts_with("ansi") && b.starts_with("ansi") => {
+            return (0..8).map(|i| (format!("{}/{}", ANSI[i + 8], ANSI[i]), luminance(t.ansi[i + 8]) - luminance(t.ansi[i]))).filter(|(_, d)| *d <= 0.0).collect();
+        }
+        Rule::Terminal if h.tokens == ["selection", "bg"] => delta_e(t.selection, resolve(t, "bg").to_opaque()),
+        Rule::Terminal => contrast(solid(t, a), solid(t, b)),
+        Rule::Harmony | Rule::Background => 0.0,
+    };
+    vec![(h.tokens.join("/"), v)]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

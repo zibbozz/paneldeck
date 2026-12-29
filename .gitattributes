@@ -3,3 +3,4 @@
 tools/git-hooks/* text eol=lf
 # Eigene Grammatiken des Syntax-Modus (#312): YAML mit LF.
 *.sublime-syntax text eol=lf
+tools/langpack-extra/* text eol=lf

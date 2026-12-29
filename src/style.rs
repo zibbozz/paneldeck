@@ -382,6 +382,8 @@ pub enum Icon {
     Link,
     /// Sprechblase (Chat mit einem lokalen Modell).
     Chat,
+    /// Aufgeschlagenes Buch (Wissensdatenbank, #458).
+    Book,
     /// Pfeil nach unten auf eine Linie: Bereich minimieren (aus dem Layout nehmen, Sitzung läuft weiter).
     Collapse,
     /// Kreispfeil: Sitzung neu laden.
@@ -392,6 +394,10 @@ pub enum Icon {
     Stop,
     /// Schloss: für Agenten gesperrt (#386).
     Lock,
+    /// Zwei gegenläufige Pfeile: Datei umwandeln (#558).
+    Convert,
+    /// Auge: Ansicht (Markdown-Umschalter, #558).
+    Eye,
 }
 
 fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, st: Stroke) {
@@ -436,6 +442,20 @@ pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, col: Color32) {
             for x in [-3.0, 0.0, 3.0] {
                 p.circle_filled(c + v(x, -1.0), 0.9, col);
             }
+        }
+        Icon::Book => {
+            // Aufgeschlagenes Buch: zwei Seiten mit Mittelfalz und je zwei Zeilen
+            l(v(0.0, -4.0), v(0.0, 5.5));
+            l(v(0.0, -4.0), v(-6.5, -5.5));
+            l(v(-6.5, -5.5), v(-6.5, 4.0));
+            l(v(-6.5, 4.0), v(0.0, 5.5));
+            l(v(0.0, -4.0), v(6.5, -5.5));
+            l(v(6.5, -5.5), v(6.5, 4.0));
+            l(v(6.5, 4.0), v(0.0, 5.5));
+            l(v(-4.8, -2.2), v(-1.8, -1.5));
+            l(v(-4.8, 0.6), v(-1.8, 1.3));
+            l(v(1.8, -1.5), v(4.8, -2.2));
+            l(v(1.8, 1.3), v(4.8, 0.6));
         }
         Icon::Link => {
             p.rect_stroke(Rect::from_center_size(c + v(-3.0, 0.0), v(9.5, 6.0)), 3.0, st, StrokeKind::Inside);
@@ -609,6 +629,21 @@ pub fn paint_icon(p: &Painter, icon: Icon, c: Pos2, col: Color32) {
                 l(v(-5.0, y), v(5.0, y));
             }
         }
+        Icon::Convert => {
+            l(v(-5.5, -2.5), v(5.5, -2.5));
+            l(v(5.5, -2.5), v(3.0, -5.0));
+            l(v(5.5, -2.5), v(3.0, 0.0));
+            l(v(5.5, 2.5), v(-5.5, 2.5));
+            l(v(-5.5, 2.5), v(-3.0, 0.0));
+            l(v(-5.5, 2.5), v(-3.0, 5.0));
+        }
+        Icon::Eye => {
+            let n = 12;
+            let curve = |sign: f32| -> Vec<Pos2> { (0..=n).map(|i| { let x = -6.5 + 13.0 * i as f32 / n as f32; let t = x / 6.5; c + v(x, sign * 4.0 * (1.0 - t * t)) }).collect() };
+            p.add(egui::Shape::line(curve(-1.0), st));
+            p.add(egui::Shape::line(curve(1.0), st));
+            p.circle_stroke(c, 1.9, st);
+        }
         Icon::Play => {
             let pts = vec![c + v(-3.5, -5.0), c + v(-3.5, 5.0), c + v(5.0, 0.0)];
             p.add(egui::Shape::convex_polygon(pts, Color32::TRANSPARENT, st));
@@ -732,6 +767,23 @@ pub fn status_pill(p: &Painter, right_center: Pos2, label: &str, color: Color32)
     p.circle_filled(Pos2::new(rect.min.x + 10.0, rect.center().y), 3.2, color);
     p.galley(Pos2::new(rect.min.x + 18.0, rect.center().y - g.size().y / 2.0), g, color);
     w
+}
+
+/// Abzeichen „Admin“ einer Sitzung, die als Administrator läuft (#533): kleine Pille in der Warnfarbe, linke Kante bei
+/// `left_center`. Gibt ihr Rechteck zurück (Kopf des Bereichs, Seitenleiste).
+pub fn admin_badge(p: &Painter, left_center: Pos2, lang: crate::state::Lang) -> Rect {
+    let col = ui().warning;
+    let g = p.layout_no_wrap(lang.t("Admin", "Admin").to_string(), FontId::proportional(11.0), col);
+    let rect = Rect::from_min_size(Pos2::new(left_center.x, left_center.y - 9.0), Vec2::new(admin_badge_width(p, lang), 18.0));
+    p.rect_filled(rect, 9.0, col.gamma_multiply(0.18));
+    p.rect_stroke(rect, 9.0, Stroke::new(1.0_f32, col.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    p.galley(Pos2::new(rect.min.x + 6.0, rect.center().y - g.size().y / 2.0), g, col);
+    rect
+}
+
+/// Breite des Abzeichens „Admin“ (zum Ausrichten am rechten Rand).
+pub fn admin_badge_width(p: &Painter, lang: crate::state::Lang) -> f32 {
+    p.layout_no_wrap(lang.t("Admin", "Admin").to_string(), FontId::proportional(11.0), Color32::WHITE).size().x + 12.0
 }
 
 /// Animierter Ein/Aus-Schalter.

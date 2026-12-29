@@ -1,0 +1,9 @@
+{"type":"log","time":7947,"level":"info","msg":"load_backend: loaded RPC backend from C:\\llama\\ggml-rpc.dll\n"}
+{"type":"log","time":37213,"level":"info","msg":"load_backend: loaded CPU backend from C:\\llama\\ggml-cpu-haswell.dll\n"}
+{"type":"log","time":37331,"level":"info","msg":"common_params_fit_impl: getting device memory data for initial parameters:\n"}
+{"type":"log","time":37465,"level":"error","msg":"gguf_init_from_file: failed to open GGUF file 'missing.gguf' (No such file or directory)\n"}
+{"type":"log","time":37573,"level":"error","msg":"llama_model_load: error loading model: llama_model_loader: failed to load model from missing.gguf\n"}
+{"type":"log","time":37582,"level":"error","msg":"llama_model_load_from_file_impl: failed to load model\n"}
+{"type":"log","time":37623,"level":"error","msg":"common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model\n"}
+{"type":"log","time":37633,"level":"info","msg":"common_fit_params: fitting params to free memory took 0.00 seconds\n"}
+{"type":"log","time":37634,"level":"error","msg":"llama_fit_params: failed to fit CLI arguments to free memory, exiting...\n"}

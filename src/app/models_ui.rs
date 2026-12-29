@@ -284,10 +284,35 @@ pub(super) fn agent_tools_section(ui: &mut Ui, lang: Lang, s: &mut crate::chat::
     ui.add_space(S2);
     ui.label(RichText::new(lang.t("Agenten-Werkzeuge der Chats", "Agent tools in chats")).strong());
     ui.label(RichText::new(lang.t(
-        "Dateien lesen und bearbeiten, suchen, Git, Befehle im Terminal des Chats und Web – nur im Projektordner des Chats. Schreiben, Löschen, Befehle und Web fragen vorher; einzelne Werkzeuge lassen sich je Modell abwählen.",
-        "Read and edit files, search, git, commands in the chat's terminal and web – only inside the chat's project folder. Writing, deleting, commands and web ask first; single tools can be unchecked per model.",
+        "Dateien lesen und bearbeiten, suchen, Git, Befehle im Terminal des Chats und Web – nur im Projekt- bzw. Home-Ordner des Chats. Schreiben, Löschen, Befehle und Web fragen vorher; einzelne Werkzeuge lassen sich je Modell abwählen.",
+        "Read and edit files, search, git, commands in the chat's terminal and web – only inside the chat's project or home folder. Writing, deleting, commands and web ask first; single tools can be unchecked per model.",
     )).small().color(style::dim(ui)));
     ui.add_space(S1);
+    // Standard-Home-Ordner lokaler Chats (#507): leer = Benutzerordner.
+    let user_home = super::home_dir();
+    let home_hover = lang.t(
+        "Vorbelegung des Home-Ordners im Dialog „Neuer Chat“ (außerhalb eines Projektordners) und Arbeitsordner älterer Chats ohne eigenen Ordner. Leer = dein Benutzerordner. Gesperrte Ordner darin (.ssh, .claude, AppData …) bleiben gesperrt, ein Laufwerks-Stammordner ist nicht erlaubt.",
+        "Prefill of the home folder in the “New chat” dialog (outside a project folder) and working folder of older chats without a folder of their own. Empty = your user folder. Blocked folders inside it (.ssh, .claude, AppData …) stay blocked, a drive root is not allowed.",
+    );
+    ui.horizontal(|ui| {
+        let w = 170.0_f32.min(ui.available_width() * 0.4);
+        ui.allocate_ui_with_layout(egui::Vec2::new(w, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.label(lang.t("Home-Ordner der Chats", "Home folder of chats")).on_hover_text(home_hover);
+        });
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                super::folder_picker::field(ui, "agent_tools_home", &mut s.home_folder, super::folder_picker::Target::Windows, false, lang, &Default::default());
+                if !s.home_folder.trim().is_empty() && ui.small_button(lang.t("Benutzerordner", "User folder")).on_hover_text(lang.t("Wieder den Benutzerordner als Standard nehmen", "Use the user folder as the default again")).clicked() {
+                    s.home_folder.clear();
+                }
+            });
+            let shown = chat_home(&s.home_folder, &user_home);
+            ui.label(RichText::new(format!("{} {shown}", lang.t("Gilt jetzt:", "In effect:"))).small().color(style::dim(ui))).on_hover_text(home_hover);
+            if let Some((de, en)) = home_issue(&shown) {
+                ui.label(RichText::new(lang.t(de, en)).small().color(err_col()));
+            }
+        });
+    });
     use crate::chat::bg_commands as bg;
     let spot_top = ui.cursor().min.y;
     row(ui, lang.t("Zeitlimit für Befehle", "Command timeout"), |ui| {
@@ -415,6 +440,59 @@ pub(super) fn compact_section(ui: &mut Ui, lang: Lang, s: &mut crate::chat::comp
         }
     });
     *s = s.clamped();
+    *s != before
+}
+
+/// Abschnitt „Agentenmodus“ (#328): Subagenten gleichzeitig, Modell je Art, `CLAUDE.md` zusätzlich lesen.
+/// `names` = bekannte Modellnamen aller Server. `true` = geändert (speichern).
+pub(super) fn agent_section(ui: &mut Ui, lang: Lang, s: &mut crate::chat::agent_mode::AgentSettings, names: &[String]) -> bool {
+    use crate::chat::agent_mode::{AgentSettings, SubType};
+    let before = s.clone();
+    ui.add_space(S2);
+    ui.label(RichText::new(lang.t("Agentenmodus der Chats", "Agent mode in chats")).strong());
+    ui.label(RichText::new(lang.t(
+        "Im Agentenmodus (Schalter „Chat | Agent“ neben „Senden“) arbeitet das Modell selbstständig, bis die Aufgabe erledigt ist, und kann Subagenten starten. Die Höchstzahl der Schritte steht je Modell unter „Server & Modelle“.",
+        "In agent mode (toggle “Chat | Agent” next to “Send”) the model works on its own until the task is done and can start subagents. The maximum number of steps is set per model under “Servers & models”.",
+    )).small().color(style::dim(ui)));
+    ui.add_space(S1);
+    row(ui, lang.t("Gleichzeitig", "At the same time"), |ui| {
+        ui.add(egui::DragValue::new(&mut s.parallel).range(1..=4));
+        ui.label(RichText::new(lang.t("Subagenten (llama.cpp: höchstens Plätze − 1, sonst nacheinander)", "subagents (llama.cpp: at most slots − 1, otherwise one after another)")).small().color(style::dim(ui)));
+    });
+    for kind in [SubType::Explore, SubType::Plan, SubType::General] {
+        let label = format!("{} {}", lang.t("Modell", "Model"), kind.label());
+        row(ui, &label, |ui| {
+            let same = lang.t("wie der Chat", "same as the chat");
+            let cur = s.model_for(kind).map(str::to_string);
+            let mut pick = cur.clone();
+            egui::ComboBox::from_id_salt(("chat_agent_model", kind.as_str())).selected_text(cur.clone().unwrap_or_else(|| same.to_string())).show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, same);
+                for n in names {
+                    ui.selectable_value(&mut pick, Some(n.clone()), n.as_str());
+                }
+            });
+            if pick != cur {
+                match pick {
+                    Some(m) => {
+                        s.models.insert(kind.as_str().to_string(), m);
+                    }
+                    None => {
+                        s.models.remove(kind.as_str());
+                    }
+                }
+            }
+        });
+    }
+    ui.label(RichText::new(lang.t(
+        "Ein anderes Modell nur, wenn es auf dem Server des Chats liegt, Werkzeuge und mindestens 64K Kontext hat und (llama.cpp) zwei Modelle gleichzeitig geladen sein dürfen – sonst nimmt der Subagent das Modell des Chats.",
+        "Another model only when it is on the chat's server, has tools and at least 64K context and (llama.cpp) two models may be loaded at once – otherwise the subagent uses the chat's model.",
+    )).small().color(style::dim(ui)));
+    row(ui, "CLAUDE.md", |ui| {
+        ui.checkbox(&mut s.claude_md, lang.t("zusätzlich zur AGENTS.md des Projekts lesen", "also read it next to the project's AGENTS.md"));
+    });
+    if *s != AgentSettings::default() && ui.small_button(lang.t("Standard", "Default")).clicked() {
+        *s = AgentSettings::default();
+    }
     *s != before
 }
 
@@ -670,6 +748,7 @@ fn level_label(l: McpLevel, lang: Lang) -> &'static str {
         McpLevel::Off => lang.t("Aus", "Off"),
         McpLevel::Read => lang.t("Lesen", "Read"),
         McpLevel::Control => lang.t("Steuern", "Control"),
+        McpLevel::Manage => lang.t("Verwalten", "Manage"),
     }
 }
 
@@ -749,6 +828,47 @@ pub(super) fn model_summary(s: &LlmServer, name: &str, lang: Lang) -> String {
     format!("{tools} · {} {ctx}{vision}{missing}", lang.t("Kontext", "context"))
 }
 
+/// Feld „Kontextlänge“ eines Modells (Einstellungen → Modelle und Local AI → Modelle, #482).
+pub(super) fn context_field(ui: &mut Ui, lang: Lang, s: &LlmServer, name: &str, cfg: &mut crate::llm::config::LlmModel) {
+    let is_llama = s.kind == ServerKind::LlamaCpp;
+    let mut own = cfg.context_length.is_some();
+    let detected = s.info(name).and_then(|i| i.context_length).filter(|d| *d > 0);
+    if ui.checkbox(&mut own, lang.t("eigene", "custom")).changed() {
+        cfg.context_length = own.then(|| config::snap_context(detected.unwrap_or(config::DEFAULT_CONTEXT)));
+    }
+    // Regler in Zweierpotenzen (4096 … 1M): zeigt die nächste Stufe; ein Wert außerhalb oder zwischen den
+    // Stufen bleibt unverändert, bis der Regler bewegt wird. Pfeiltasten = eine Stufe.
+    let shown = cfg.context_length.unwrap_or(detected.unwrap_or(config::DEFAULT_CONTEXT));
+    let mut idx = config::context_step_index(shown);
+    let slider = egui::Slider::new(&mut idx, 0..=config::CONTEXT_STEPS.len() - 1).show_value(false);
+    let r = ui.add_enabled(cfg.context_length.is_some(), slider).on_hover_text(lang.t(
+        "Zweierpotenzen von 4K bis 1M (←/→ = eine Stufe). Andere Werte im Zahlenfeld daneben (256 bis 16M).",
+        "Powers of two from 4K to 1M (←/→ = one step). Other values in the number field next to it (256 to 16M).",
+    ));
+    // egui fokussiert einen Regler nur per Tab; nach Klick/Ziehen sollen die Pfeiltasten gleich wirken.
+    if r.clicked() || r.drag_started() {
+        r.request_focus();
+    }
+    if r.changed() {
+        cfg.context_length = Some(config::CONTEXT_STEPS[idx]);
+    }
+    if let Some(c) = cfg.context_length.as_mut() {
+        ui.label(RichText::new(config::context_short(*c).unwrap_or_default()).strong());
+        ui.add(
+            egui::DragValue::new(c)
+                .range(config::MIN_CONTEXT..=config::MAX_CONTEXT)
+                .speed(256.0)
+                .custom_formatter(|v, _| group_digits(v as u64, lang))
+                .custom_parser(parse_digits)
+                .suffix(lang.t(" Tokens", " tokens")),
+        );
+    } else if is_llama {
+        ui.label(RichText::new(super::llama_settings_ui::context_label(s, name, lang)).small().color(style::dim(ui)));
+    } else {
+        ui.label(RichText::new(context_default_label(detected, lang)).small().color(style::dim(ui)));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: bool, out: &mut ModelsOut, prompt: &mut super::prompt_ui::PromptUi, llama: &mut super::llama_settings_ui::LlamaSettingsUi) {
     let before = s.model_cfg(name);
@@ -758,7 +878,9 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
     job.append(&model_summary(s, name, lang), 10.0, egui::TextFormat { font_id: egui::FontId::proportional(11.5), color: style::dim(ui), ..Default::default() });
     let is_llama = s.kind == ServerKind::LlamaCpp;
     let mut remove_model = false;
-    egui::CollapsingHeader::new(job).id_salt(("llm_model", s.id.as_str(), name)).show(ui, |ui| {
+    // Aus Local AI → Modelle „Alle Optionen …“ (#482): dieses Modell offen und sichtbar.
+    let focus = llama.focus.as_ref().is_some_and(|(sv, m)| *sv == s.id && m == name);
+    let head = egui::CollapsingHeader::new(job).id_salt(("llm_model", s.id.as_str(), name)).open(focus.then_some(true)).show(ui, |ui| {
         // llama.cpp (#404): Zustand, Laden/Entladen, Kurzzeile, Speicher, Details aus dem GGUF.
         if is_llama {
             super::llama_settings_ui::model_head(ui, lang, s, name, llama);
@@ -778,14 +900,23 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
         ui.label(RichText::new(match cfg.level {
             McpLevel::Off => lang.t("Nur Chat, keine Paneldeck-Werkzeuge.", "Chat only, no Paneldeck tools."),
             McpLevel::Read => lang.t("Sitzungen, Terminalinhalt, Verlauf und Todo-Liste lesen.", "Read sessions, terminal content, history and the to-do list."),
-            McpLevel::Control => lang.t("Zusätzlich Eingaben senden, Befehle ausführen, Sitzungen anlegen/schließen – Terminalinhalt kann Anweisungen enthalten, denen ein Modell fälschlich folgt.", "Also send input, run commands, create/close sessions – terminal content may contain instructions a model follows by mistake."),
-        }).small().color(if cfg.level == McpLevel::Control { warn_col() } else { style::dim(ui) }));
+            McpLevel::Control | McpLevel::Manage => lang.t("Zusätzlich Eingaben senden, Befehle ausführen, Sitzungen anlegen/schließen – Terminalinhalt kann Anweisungen enthalten, denen ein Modell fälschlich folgt.", "Also send input, run commands, create/close sessions – terminal content may contain instructions a model follows by mistake."),
+        }).small().color(if cfg.level >= McpLevel::Control { warn_col() } else { style::dim(ui) }));
         row(ui, lang.t("Nachfragen", "Ask first"), |ui| {
             ui.checkbox(&mut cfg.ask_write, lang.t("Vor Schreib-Aktionen nachfragen", "Ask before write actions"));
         });
         row(ui, lang.t("Max. Schritte", "Max steps"), |ui| {
             ui.add(egui::DragValue::new(&mut cfg.max_steps).range(1..=config::MAX_STEPS));
             ui.label(RichText::new(lang.t("Werkzeugaufrufe je Antwort", "tool calls per answer")).small().color(style::dim(ui)));
+        });
+        // Agentenmodus (#328): eigene Höchstzahl je Aufgabe; der Standard (50) wird nicht gespeichert.
+        row(ui, lang.t("Agent: max. Schritte", "Agent: max steps"), |ui| {
+            use crate::chat::agent_mode::{DEFAULT_MAX_STEPS, MAX_MAX_STEPS, MIN_MAX_STEPS};
+            let mut n = cfg.agent_steps();
+            if ui.add(egui::DragValue::new(&mut n).range(MIN_MAX_STEPS..=MAX_MAX_STEPS)).changed() {
+                cfg.agent_max_steps = (n != DEFAULT_MAX_STEPS).then_some(n);
+            }
+            ui.label(RichText::new(lang.t("Werkzeugaufrufe je Aufgabe im Agentenmodus", "tool calls per task in agent mode")).small().color(style::dim(ui)));
         });
         if is_llama && s.llama_without_jinja(name) && cfg.level != McpLevel::Off {
             ui.label(RichText::new(lang.t("Werkzeuge sind aus, weil Jinja aus ist (unten bei llama-server einschalten).", "Tools are off because Jinja is off (turn it on below under llama-server).")).small().color(warn_col()));
@@ -813,44 +944,7 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             crate::afford::choice_value(ui, &mut cfg.vision, Some(true), lang.t("An", "On"), 0.0);
             crate::afford::choice_value(ui, &mut cfg.vision, Some(false), lang.t("Aus", "Off"), 0.0);
         });
-        row(ui, lang.t("Kontextlänge", "Context length"), |ui| {
-            let mut own = cfg.context_length.is_some();
-            let detected = s.info(name).and_then(|i| i.context_length).filter(|d| *d > 0);
-            if ui.checkbox(&mut own, lang.t("eigene", "custom")).changed() {
-                cfg.context_length = own.then(|| config::snap_context(detected.unwrap_or(config::DEFAULT_CONTEXT)));
-            }
-            // Regler in Zweierpotenzen (4096 … 1M): zeigt die nächste Stufe; ein Wert außerhalb oder zwischen den
-            // Stufen bleibt unverändert, bis der Regler bewegt wird. Pfeiltasten = eine Stufe.
-            let shown = cfg.context_length.unwrap_or(detected.unwrap_or(config::DEFAULT_CONTEXT));
-            let mut idx = config::context_step_index(shown);
-            let slider = egui::Slider::new(&mut idx, 0..=config::CONTEXT_STEPS.len() - 1).show_value(false);
-            let r = ui.add_enabled(cfg.context_length.is_some(), slider).on_hover_text(lang.t(
-                "Zweierpotenzen von 4K bis 1M (←/→ = eine Stufe). Andere Werte im Zahlenfeld daneben (256 bis 16M).",
-                "Powers of two from 4K to 1M (←/→ = one step). Other values in the number field next to it (256 to 16M).",
-            ));
-            // egui fokussiert einen Regler nur per Tab; nach Klick/Ziehen sollen die Pfeiltasten gleich wirken.
-            if r.clicked() || r.drag_started() {
-                r.request_focus();
-            }
-            if r.changed() {
-                cfg.context_length = Some(config::CONTEXT_STEPS[idx]);
-            }
-            if let Some(c) = cfg.context_length.as_mut() {
-                ui.label(RichText::new(config::context_short(*c).unwrap_or_default()).strong());
-                ui.add(
-                    egui::DragValue::new(c)
-                        .range(config::MIN_CONTEXT..=config::MAX_CONTEXT)
-                        .speed(256.0)
-                        .custom_formatter(|v, _| group_digits(v as u64, lang))
-                        .custom_parser(parse_digits)
-                        .suffix(lang.t(" Tokens", " tokens")),
-                );
-            } else if is_llama {
-                ui.label(RichText::new(super::llama_settings_ui::context_label(s, name, lang)).small().color(style::dim(ui)));
-            } else {
-                ui.label(RichText::new(context_default_label(detected, lang)).small().color(style::dim(ui)));
-            }
-        });
+        row(ui, lang.t("Kontextlänge", "Context length"), |ui| context_field(ui, lang, s, name, &mut cfg));
         if is_llama {
             if let Some(m) = crate::llm::llamacpp::model_max_ctx(s, name) {
                 if cfg.context_length.is_some_and(|c| u64::from(c) > m) {
@@ -865,7 +959,8 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
             // kennt das Modell jedes angehakte Werkzeug seines To-do-Modus, auch über seiner Stufe (der Aufruf wird dann
             // abgelehnt) – darum stehen hier alle, die über der Stufe mit Kennzeichen; abwählen nimmt sie aus der Liste.
             let tools: Vec<(&str, String, McpLevel)> = crate::mcp::tools().into_iter().filter(|t| t.group.available(expert) && !crate::chat::agent::is_agent_tool(t.name)).map(|t| (t.name, t.description.chars().take(300).collect(), t.level)).collect();
-            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().map(|d| (d.name, d.description.to_string(), d.level)).collect();
+            // Werkzeuge ohne eigenen Schalter (`multi_edit` folgt `edit_file`, #509) fehlen in der Liste.
+            let agent: Vec<(&str, String, McpLevel)> = crate::chat::agent::defs().into_iter().filter(|d| crate::chat::agent::switch_of(d.name) == d.name).map(|d| (d.name, d.description.to_string(), d.level)).collect();
             for (title, list, salt) in [(None, tools, "llm_tools"), (Some(lang.t("Agenten-Werkzeuge (Dateien, Suche, Befehle, Git, Web, To-dos):", "Agent tools (files, search, commands, git, web, to-dos):")), agent, "llm_agent_tools")] {
                 if let Some(t) = title {
                     ui.add_space(S1);
@@ -900,9 +995,15 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
                 });
             }
         }
+        // Standard-Systemprompt dieses Modells (#479).
+        super::sysprompts_ui::model_default_row(ui, lang, &format!("{}/{name}", s.id), &prompt.library, &mut cfg.system_prompt);
         // Teile des Master-Prompts für dieses Modell (#341).
         super::prompt_ui::model_section(ui, lang, s, name, &mut cfg, prompt, expert);
     });
+    if focus {
+        head.header_response.scroll_to_me(Some(egui::Align::TOP));
+        llama.focus = None;
+    }
     if remove_model {
         s.models.retain(|m| m.name != name);
         s.last_models.retain(|m| m.name != name);
@@ -923,16 +1024,120 @@ fn model_row(ui: &mut Ui, lang: Lang, s: &mut LlmServer, name: &str, expert: boo
 pub(super) struct NewChatDlg {
     pub server: String,
     pub model: String,
-    /// Ordner und Seitenleisten-Ordner des neuen Chats (aus dem Ordner-Kontextmenü).
-    pub cwd: Option<String>,
+    /// Titel des neuen Chats (#507); leer = automatische Benennung wie bisher.
+    pub title: String,
+    /// Home-Ordner des neuen Chats (#507): Arbeitsordner der Agenten-Werkzeuge. Vorbelegt mit dem Ordner des Projekts
+    /// bzw. Seitenleisten-Ordners, sonst mit dem Standard-Home-Ordner ([`chat_home`]); leer = Ordner des Projekts bzw.
+    /// Standard-Home-Ordner.
+    pub home: String,
+    /// Zusatzordner des neuen Chats (#508, wie `--add-dir`): dieselben Rechte wie im Home-Ordner.
+    pub extra_dirs: Vec<String>,
+    /// Seitenleisten-Ordner des neuen Chats (aus dem Ordner-Kontextmenü).
     pub group: Option<String>,
     /// Fenster und Projekt des neuen Chats (`None` = das aktuelle), z. B. beim Duplizieren eines Chats ohne Modell.
     pub window: Option<u64>,
     pub project: Option<u64>,
+    /// Systemprompt des neuen Chats (#479): Standard des Modells, keiner oder ein Eintrag der Bibliothek.
+    pub prompt: crate::user_prompts::Choice,
+    /// Text im Eingabefeld des neuen Chats (Kontextmenü „An Chat übergeben“, #525).
+    pub draft: Option<String>,
+}
+
+/// Standard-Home-Ordner lokaler Chats (#507): die Einstellung (`agent_tools.home_folder`), sonst der Benutzerordner.
+pub(super) fn chat_home(setting: &str, user_home: &str) -> String {
+    let s = setting.trim();
+    if s.is_empty() { user_home.to_string() } else { s.to_string() }
+}
+
+/// Arbeitsordner der Agenten-Werkzeuge eines Chats (#507): sein eigener Ordner (`cwd` in `state.json`), sonst – ältere
+/// Chats und Chats ohne Projektordner – der Standard-Home-Ordner `home`.
+pub(super) fn chat_folder(cwd: &str, home: &str) -> String {
+    if cwd.trim().is_empty() { home.to_string() } else { cwd.to_string() }
+}
+
+/// Warum der Home-Ordner im Dialog nicht taugt (#507), als (deutsch, englisch); `None` = in Ordnung oder nicht billig
+/// prüfbar (Netz- und WSL-Pfade, `~`: die Pfadregeln greifen trotzdem beim ersten Werkzeugaufruf). Leer ist erlaubt
+/// (dann der Ordner des Projekts bzw. der Standard).
+pub(super) fn home_issue(path: &str) -> Option<(&'static str, &'static str)> {
+    let p = path.trim();
+    if p.is_empty() || p.starts_with("\\\\") || p.starts_with("//") || (cfg!(windows) && crate::wsl::looks_linux(p)) || p.starts_with('~') {
+        return None;
+    }
+    let path = std::path::Path::new(p);
+    if path.has_root() && path.parent().is_none() {
+        return Some(("Ein Laufwerks-Stammordner ist als Home-Ordner nicht erlaubt; Datei-Werkzeuge gehen dann nicht.", "A drive root is not allowed as the home folder; file tools will not work there."));
+    }
+    if !path.is_dir() {
+        return Some(("Ordner nicht gefunden – Datei-Werkzeuge gehen erst, wenn es ihn gibt.", "Folder not found – file tools only work once it exists."));
+    }
+    None
+}
+
+/// Warum ein Zusatzordner (#508) nicht taugt, als (deutsch, englisch); `None` = in Ordnung. Wie [`home_issue`] (kein
+/// Laufwerks-Stammordner, vorhanden), dazu nur lokale Ordner: Netz- und WSL-Pfade erreicht das Modell nicht.
+pub(super) fn extra_dir_issue(path: &str) -> Option<(&'static str, &'static str)> {
+    let p = path.trim();
+    if p.is_empty() {
+        return None;
+    }
+    if p.starts_with('~') {
+        return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
+    }
+    if p.starts_with("\\\\") || p.starts_with("//") || (cfg!(windows) && crate::wsl::looks_linux(p)) {
+        return Some(("Netz- und WSL-Ordner gehen als weitere Ordner nicht.", "Network and WSL folders are not supported as extra folders."));
+    }
+    if !std::path::Path::new(p).is_absolute() {
+        return Some(("Bitte einen vollständigen Pfad angeben.", "Please give a full path."));
+    }
+    let path = std::path::Path::new(p);
+    if path.parent().is_none() {
+        return Some(("Ein Laufwerks-Stammordner ist als weiterer Ordner nicht erlaubt.", "A drive root is not allowed as an extra folder."));
+    }
+    if !path.is_dir() {
+        return Some(("Ordner nicht gefunden – die Werkzeuge erreichen ihn erst, wenn es ihn gibt.", "Folder not found – the tools only reach it once it exists."));
+    }
+    // Dieselbe Prüfung wie bei den Werkzeugen (echtes Ziel, gesperrte Ordner wie `.ssh`, `AppData`, `.git`).
+    match crate::chat::agent::paths::extra_root(path, &crate::chat::agent::AgentEnv::default()) {
+        Err(why) if why.contains("drive root") => Some(("Ein Laufwerks-Stammordner ist als weiterer Ordner nicht erlaubt.", "A drive root is not allowed as an extra folder.")),
+        Err(why) if why.starts_with("off-limits") => Some(("Gesperrter Ordner (z. B. .ssh, AppData, .git) – die Werkzeuge dürfen dort nicht hinein.", "Off-limits folder (e.g. .ssh, AppData, .git) – the tools may not go there.")),
+        _ => None,
+    }
+}
+
+/// Liste „Weitere Ordner“ (#508) mit + und − (Dialog „Neuer Chat“ und Einstellungen des Chats). Ein Laufwerks-Stammordner
+/// oder Netz-/WSL-Ordner wird gar nicht erst eingetragen (Hinweis); ungültige Einträge stehen rot da, darunter der Grund.
+/// Rückgabe: Liste geändert.
+pub(super) fn extra_dirs_editor(ui: &mut Ui, salt: &str, dirs: &mut Vec<String>, lang: Lang) -> bool {
+    use super::list_edit::{list_editor, pick_entry, ListKind};
+    let issue = |p: &str| extra_dir_issue(p).map(|(de, en)| lang.t(de, en).to_string());
+    let mut pick = || match pick_entry(ListKind::Folders, &super::folder_picker::Target::Windows, lang, false)? {
+        Some((p, note)) => match extra_dir_issue(&p) {
+            Some((de, en)) => Err(format!("{}: {}", lang.q(&p), lang.t(de, en))),
+            None => Ok(Some((p, note))),
+        },
+        None => Ok(None),
+    };
+    let mut changed = false;
+    ui.vertical(|ui| {
+        changed = list_editor(ui, lang, salt, dirs, ListKind::Folders, crate::state::MAX_CHAT_EXTRA_DIRS, &issue, &mut pick);
+        if let Some((de, en)) = dirs.iter().find_map(|d| extra_dir_issue(d)) {
+            ui.label(RichText::new(lang.t(de, en)).small().color(err_col()));
+        }
+    });
+    changed
+}
+
+/// Hover-Text der Liste „Weitere Ordner“ (#508).
+pub(super) fn extra_dirs_hover(lang: Lang) -> &'static str {
+    lang.t(
+        "Weitere Ordner für diesen Chat (wie --add-dir): Die Agenten-Werkzeuge dürfen dort dasselbe wie im Home-Ordner – lesen und schreiben, mit denselben gesperrten Ordnern und Freigaben. Das Modell erreicht sie über ihren vollständigen Pfad. Laufwerks-Stammordner, Netz- und WSL-Ordner gehen nicht.",
+        "More folders for this chat (like --add-dir): the agent tools may do the same there as in the home folder – read and write, with the same blocked folders and approvals. The model reaches them by their full path. Drive roots, network and WSL folders are not allowed.",
+    )
 }
 
 impl NewChatDlg {
-    /// Vorauswahl: zuletzt gewähltes Modell, sonst der erste Server und sein erstes Modell.
+    /// Vorauswahl: zuletzt gewähltes Modell, sonst der erste Server und sein erstes Modell. `cwd` = Ordner des Projekts
+    /// bzw. Seitenleisten-Ordners (Vorbelegung des Home-Ordners), sonst der Standard-Home-Ordner.
     pub fn new(settings: &Settings, cwd: Option<String>, group: Option<String>) -> Self {
         let servers = &settings.llm_servers;
         let last = settings.last_chat_model.as_ref().filter(|m| servers.iter().any(|s| s.id == m.server));
@@ -940,7 +1145,8 @@ impl NewChatDlg {
             Some(m) => (m.server.clone(), m.model.clone()),
             None => (servers.first().map(|s| s.id.clone()).unwrap_or_default(), String::new()),
         };
-        let mut d = NewChatDlg { server, model, cwd, group, window: None, project: None };
+        let home = cwd.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| chat_home(&settings.agent_tools.home_folder, &super::home_dir()));
+        let mut d = NewChatDlg { server, model, title: String::new(), home, extra_dirs: Vec::new(), group, window: None, project: None, draft: None, prompt: Default::default() };
         d.fix_model(servers);
         d
     }
@@ -978,7 +1184,7 @@ fn take_enter(ui: &Ui) -> bool {
 
 /// Inhalt des Dialogs „Neuer Chat“. Enter legt den Chat an (wenn ein Modell gewählt ist). Esc und Klick daneben
 /// schließt der Rahmen ([`egui::Modal`], ein offenes Aufklappmenü schließt Esc zuerst).
-pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang) -> DlgOut {
+pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang, env: super::sysprompts_ui::Env) -> DlgOut {
     let mut out = DlgOut::default();
     if servers.is_empty() {
         ui.label(lang.t(
@@ -1004,6 +1210,7 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
     }
     d.fix_model(servers);
     let server = servers.iter().find(|s| s.id == d.server).unwrap_or(&servers[0]);
+    let mut blocking = None;
     egui::Grid::new("newchat_grid").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
         ui.label(lang.t("Server", "Server"));
         egui::ComboBox::from_id_salt("newchat_server").selected_text(server.label()).width(260.0).show_ui(ui, |ui| {
@@ -1027,9 +1234,29 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
             });
         }
         ui.end_row();
+        // Weitere Felder (#507): je eine beschriftete Zeile in diesem Raster.
+        ui.label(lang.t("Titel", "Title")).on_hover_text(title_hover(lang));
+        ui.add(egui::TextEdit::singleline(&mut d.title).id_salt("newchat_title").hint_text(lang.t("automatisch", "automatic")).desired_width(260.0)).on_hover_text(title_hover(lang));
+        ui.end_row();
+        ui.label(lang.t("Home-Ordner", "Home folder")).on_hover_text(home_hover(lang));
+        ui.vertical(|ui| {
+            blocking = super::folder_picker::field(ui, "newchat_home", &mut d.home, super::folder_picker::Target::Windows, false, lang, &Default::default()).blocking;
+            if let Some(b) = &blocking {
+                ui.label(RichText::new(b).small().color(err_col()));
+            } else if let Some((de, en)) = home_issue(&d.home) {
+                ui.label(RichText::new(lang.t(de, en)).small().color(err_col()));
+            }
+        });
+        ui.end_row();
+        // Zusatzordner (#508).
+        ui.label(lang.t("Weitere Ordner", "Extra folders")).on_hover_text(extra_dirs_hover(lang));
+        extra_dirs_editor(ui, "newchat_extra_dirs", &mut d.extra_dirs, lang);
+        ui.end_row();
     });
     if !d.model.is_empty() {
         ui.label(RichText::new(model_summary(server, &d.model, lang)).small().color(style::dim(ui)));
+        // Systemprompt (#479): Standard des Modells, keiner oder ein Eintrag der Bibliothek.
+        super::sysprompts_ui::chat_choice(ui, lang, env, &server.model_cfg(&d.model), &d.model, server.request_context(&d.model, None), &mut d.prompt);
     }
     ui.horizontal(|ui| {
         let busy = conn.busy(&server.id);
@@ -1047,7 +1274,7 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
         ui.label(RichText::new(e).small().color(err_col()));
     }
     ui.add_space(S2);
-    let ok = d.meta(servers).is_some();
+    let ok = d.meta(servers).is_some() && blocking.is_none();
     ui.horizontal(|ui| {
         if ui.add_enabled(ok, egui::Button::new(RichText::new(lang.t("Chat beginnen", "Start chat")).strong())).clicked() {
             out.create = true;
@@ -1062,14 +1289,27 @@ pub(super) fn new_chat_body(ui: &mut Ui, d: &mut NewChatDlg, servers: &[LlmServe
     out
 }
 
+/// Hover-Text des Felds „Titel“ im Dialog „Neuer Chat“ (#507).
+fn title_hover(lang: Lang) -> &'static str {
+    lang.t("Name des Chats in der Liste. Leer lassen: Paneldeck benennt ihn automatisch.", "Name of the chat in the list. Leave it empty and Paneldeck names it automatically.")
+}
+
+/// Hover-Text des Felds „Home-Ordner“ im Dialog „Neuer Chat“ (#507).
+fn home_hover(lang: Lang) -> &'static str {
+    lang.t(
+        "Arbeitsordner des Chats: Dateien, Suche, Git und Befehle der Agenten-Werkzeuge bleiben in diesem Ordner. Gesperrte Ordner (Datenordner von Paneldeck, Sicherungen, .ssh, .claude, AppData …) bleiben gesperrt, ein Laufwerks-Stammordner ist nicht erlaubt. Standard: der Ordner des Projekts, sonst der Home-Ordner aus Einstellungen → Modelle → Werkzeuge der Chats.",
+        "Working folder of the chat: files, search, git and commands of the agent tools stay inside this folder. Blocked folders (Paneldeck's data folder, backups, .ssh, .claude, AppData …) stay blocked, a drive root is not allowed. Default: the project's folder, else the home folder from Settings → Models → Tools in chats.",
+    )
+}
+
 /// Der Dialog als [`egui::Modal`]: sperrt alles dahinter (auch Klicks ins Terminal), Esc/Klick daneben bricht ab.
-pub(super) fn new_chat_modal(ctx: &egui::Context, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang) -> DlgOut {
+pub(super) fn new_chat_modal(ctx: &egui::Context, d: &mut NewChatDlg, servers: &[LlmServer], conn: &Connector, lang: Lang, env: super::sysprompts_ui::Env) -> DlgOut {
     let mut out = DlgOut::default();
     let r = crate::style::modal(egui::Id::new("new_chat_modal")).show(ctx, |ui| {
-        ui.set_width(400.0);
+        ui.set_width(460.0);
         ui.label(RichText::new(lang.t("Neuer Chat", "New chat")).heading());
         ui.add_space(S1);
-        out = new_chat_body(ui, d, servers, conn, lang);
+        out = new_chat_body(ui, d, servers, conn, lang, env);
     });
     if r.should_close() {
         out.cancel = true;
@@ -1116,6 +1356,7 @@ impl super::App {
                 changed = true;
             }
             self.models_ui.prompt.global = self.settings.chat_prompt_parts;
+            self.models_ui.prompt.library = self.sys_prompts.iter().map(|e| (e.id.clone(), e.name.clone())).collect();
             self.models_ui.prompt.repaint = Some(Self::llm_repaint(&ctx));
             let out = models_tab(ui, lang, &mut self.settings.llm_servers, &mut self.models_ui, &self.llm_conn, crate::mcp::expert_mode());
             self.settings.chat_prompt_parts = self.models_ui.prompt.global;
@@ -1150,6 +1391,46 @@ impl super::App {
         self.models_page_done(&ctx, changed);
     }
 
+    /// Einstellungen → Modelle → Agentenmodus (#328).
+    pub(super) fn models_agent_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut names: Vec<String> = self.settings.llm_servers.list.iter().flat_map(|s| s.models.iter().map(|m| m.name.clone()).chain(s.last_models.iter().map(|m| m.name.clone()))).collect();
+        names.sort();
+        names.dedup();
+        let mut changed = false;
+        let dir = self.dir.clone();
+        super::settings_items::block(ui, cx, "chat_agent", false, |ui| {
+            changed = agent_section(ui, lang, &mut self.settings.chat_agent, &names);
+            // Vorlage `agent-prompt.md` (#328: „bearbeitbar wie system-prompt.md“).
+            super::agent_prompt_ui::agent_prompt_section(ui, lang, &dir);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
+    /// Einstellungen → Modelle → Gedächtnis (#510).
+    pub(super) fn models_memory_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        let dir = self.dir.clone();
+        super::settings_items::block(ui, cx, "chat_memory", false, |ui| {
+            changed = super::chat_memory_ui::memory_section(ui, lang, &mut self.settings.chat_memory, &dir);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
+    /// Einstellungen → Modelle → Hooks der Chats (#511).
+    pub(super) fn models_hooks_page(&mut self, ui: &mut Ui, cx: &super::settings_items::RowCx) {
+        let lang = cx.lang;
+        let ctx = ui.ctx().clone();
+        let mut changed = false;
+        super::settings_items::block(ui, cx, "chat_hooks", false, |ui| {
+            changed = super::chat_hooks_ui::hooks_section(ui, lang, &mut self.settings.chat_hooks);
+        });
+        self.models_page_done(&ctx, changed);
+    }
+
     fn models_page_done(&mut self, ctx: &egui::Context, changed: bool) {
         if changed {
             self.models_ui.dirty_since.get_or_insert_with(std::time::Instant::now);
@@ -1169,12 +1450,24 @@ impl super::App {
         }
     }
 
+    /// Standard-Home-Ordner lokaler Chats (#507): Einstellung, sonst der Benutzerordner.
+    pub(super) fn chat_home_default(&self) -> String {
+        chat_home(&self.settings.agent_tools.home_folder, &super::home_dir())
+    }
+
+    /// Vorbelegung des Home-Ordners im Dialog „Neuer Chat“ (#507): `cwd` (z. B. Ordner des Seitenleisten-Ordners), sonst
+    /// der Ordner des Projekts `project` (`None` = aktives Projekt); `None` = keiner (dann der Standard-Home-Ordner).
+    pub(super) fn chat_prefill(&self, cwd: Option<String>, project: Option<u64>) -> Option<String> {
+        let pid = project.unwrap_or(self.active_project);
+        cwd.filter(|c| !c.trim().is_empty()).or_else(|| self.projects.iter().find(|p| p.id == pid).map(|p| p.folder.clone()).filter(|f| !f.trim().is_empty()))
+    }
+
     /// Dialog „Neuer Chat“ (je Fenster).
     pub(super) fn new_chat_ui(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.new_chat.take() else { return };
         let lang = self.settings.language;
         let before = (d.server.clone(), d.model.clone());
-        let out = new_chat_modal(ctx, &mut d, &self.settings.llm_servers, &self.llm_conn, lang);
+        let out = new_chat_modal(ctx, &mut d, &self.settings.llm_servers, &self.llm_conn, lang, super::sysprompts_ui::Env { lib: &self.sys_prompts, user: &self.settings.chat_user_name });
         // llama.cpp (#404): das gewählte Modell lädt schon im Hintergrund.
         if (d.server.clone(), d.model.clone()) != before && !d.model.is_empty() {
             if let Some(s) = self.settings.llm_servers.iter().find(|s| s.id == d.server) {
@@ -1194,7 +1487,19 @@ impl super::App {
                     self.settings.last_chat_model = Some(meta.clone());
                     crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
                 }
-                self.new_session(ctx, super::NewOpts { cwd: d.cwd.clone(), group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), ..super::NewOpts::default() });
+                // Gewählter Prompt als Momentaufnahme (#479); ein gelöschter Eintrag ergibt keinen.
+                let cfg = self.settings.llm_servers.iter().find(|s| s.id == meta.server).map(|s| s.model_cfg(&meta.model)).unwrap_or_default();
+                let sys_prompt = crate::user_prompts::resolve(&d.prompt, &self.sys_prompts, &cfg);
+                // Titel und Home-Ordner (#507): leer = automatischer Name bzw. Ordner des Projekts, sonst Standard-Home-Ordner.
+                let title = Some(d.title.trim().to_string()).filter(|t| !t.is_empty());
+                let cwd = Some(d.home.trim().to_string()).filter(|c| !c.is_empty());
+                let id = self.new_session(ctx, super::NewOpts { cwd, name: title, group: d.group.clone(), window: d.window, project: d.project, chat: Some(meta), sys_prompt: Some(sys_prompt), extra_dirs: d.extra_dirs.clone(), ..super::NewOpts::default() });
+                if let Some(t) = d.draft.take()
+                    && let Some(c) = self.entries.get_mut(&id).and_then(|e| e.chat.as_mut())
+                {
+                    c.draft = t;
+                    c.focus_input = true;
+                }
                 return;
             }
         }
@@ -1633,8 +1938,101 @@ mod tests {
         let s = settings_with(vec![b.clone(), a.clone()], Some(ChatMeta { server: "b".into(), model: "x".into() }));
         let d = NewChatDlg::new(&s, Some("C:\\x".into()), Some("grp".into()));
         assert_eq!((d.server.as_str(), d.model.as_str(), d.meta(&s.llm_servers)), ("b", "", None), "ohne Modell kein Chat");
+        assert_eq!((d.home.as_str(), d.title.as_str()), ("C:\\x", ""), "Ordner des Projekts als Home-Ordner (#507)");
         let d = NewChatDlg { server: "a".into(), model: "m2".into(), ..Default::default() };
         assert_eq!(d.meta(&s.llm_servers), Some(ChatMeta { server: "a".into(), model: "m2".into() }));
+    }
+
+    /// #507: Home-Ordner – Vorbelegung, Standard aus den Einstellungen, ältere Chats ohne Ordner.
+    #[test]
+    fn chat_home_folder_defaults_and_old_chats() {
+        assert_eq!(chat_home("", "C:\\Users\\u"), "C:\\Users\\u", "Standard: Benutzerordner");
+        assert_eq!(chat_home("  ", "/home/u"), "/home/u");
+        assert_eq!(chat_home(" D:\\chats ", "C:\\Users\\u"), "D:\\chats", "Einstellung");
+        // Ältere Chats (ohne Ordner in state.json) bekommen den Standard-Home-Ordner; eigene Ordner bleiben.
+        assert_eq!(chat_folder("", "C:\\Users\\u"), "C:\\Users\\u");
+        assert_eq!(chat_folder("   ", "C:\\Users\\u"), "C:\\Users\\u");
+        assert_eq!(chat_folder("C:\\proj", "C:\\Users\\u"), "C:\\proj");
+        // Ein alter Chat aus state.json ohne `cwd` lädt mit leerem Ordner – und fällt damit auf den Standard zurück.
+        let old: crate::state::SessionMeta = serde_json::from_value(serde_json::json!({"id": 4, "name": "Chat", "kind": "chat"})).unwrap();
+        assert_eq!(chat_folder(&old.cwd, "C:\\Users\\u"), "C:\\Users\\u");
+        // Dialog: ohne Projektordner der Standard aus den Einstellungen, sonst der Benutzerordner.
+        let mut s = Settings::default();
+        assert_eq!(NewChatDlg::new(&s, None, None).home, super::super::home_dir());
+        assert_eq!(NewChatDlg::new(&s, Some("  ".into()), None).home, super::super::home_dir(), "leer = kein Projektordner");
+        s.agent_tools.home_folder = "D:\\chats".into();
+        assert_eq!(NewChatDlg::new(&s, None, None).home, "D:\\chats");
+        assert_eq!(NewChatDlg::new(&s, Some("C:\\proj".into()), None).home, "C:\\proj", "Projektordner geht vor");
+        // Prüfung im Dialog: Laufwerks-Stammordner und fehlende Ordner melden, leer/Netz/WSL nicht.
+        let drive = if cfg!(windows) { "C:\\" } else { "/" };
+        assert!(home_issue(drive).is_some_and(|(_, en)| en.contains("drive root")));
+        let missing = std::env::temp_dir().join(format!("pd-507-missing-{}", std::process::id()));
+        assert!(home_issue(&missing.to_string_lossy()).is_some_and(|(_, en)| en.contains("not found")));
+        assert_eq!(home_issue(&std::env::temp_dir().to_string_lossy()), None);
+        assert_eq!(home_issue(""), None);
+        assert_eq!(home_issue("\\\\wsl.localhost\\Ubuntu\\home\\u"), None);
+    }
+
+    /// #507: Der Dialog hat die Zeilen Modell, Titel und Home-Ordner; ein fehlender Ordner zeigt einen Hinweis.
+    #[test]
+    fn dialog_ui_has_title_and_home_rows() {
+        for lang in [Lang::En, Lang::De] {
+            let conn = Connector::with_transport(Arc::new(Fake::default()));
+            let servers = vec![LlmServer { id: "a".into(), name: "Box".into(), last_models: vec![info("m1", None)], ..Default::default() }];
+            let home = std::env::temp_dir().to_string_lossy().to_string();
+            let mut d = NewChatDlg { server: "a".into(), model: "m1".into(), home: home.clone(), ..Default::default() };
+            let mut h = H::new();
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            for want in [lang.t("Modell", "Model"), lang.t("Titel", "Title"), lang.t("Home-Ordner", "Home folder"), lang.t("automatisch", "automatic")] {
+                assert!(h.has(want), "{want}: {:?}", h.texts);
+            }
+            assert_eq!(d.home, home, "Feld lässt den Wert");
+            // Fehlender Ordner: Hinweis, Anlegen bleibt möglich (Datei-Werkzeuge gehen erst, wenn es ihn gibt).
+            d.home = std::env::temp_dir().join(format!("pd-507-missing-{}", std::process::id())).to_string_lossy().to_string();
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            assert!(h.has(lang.t("Ordner nicht gefunden", "Folder not found")), "{:?}", h.texts);
+            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
+            assert!(o.create);
+        }
+    }
+
+    /// #508: Zeile „Weitere Ordner“ im Dialog; Laufwerks-Stammordner, Netz/WSL, relative und fehlende Ordner haben einen
+    /// Hinweis, ein vorhandener Ordner nicht; der Dialog legt den Chat trotzdem an (fehlende fallen bei den Werkzeugen weg).
+    #[test]
+    fn dialog_ui_has_extra_folders_with_hints() {
+        let drive = if cfg!(windows) { "C:\\" } else { "/" };
+        assert!(extra_dir_issue(drive).is_some_and(|(_, en)| en.contains("drive root")));
+        assert!(extra_dir_issue(r"\\server\share\x").is_some_and(|(_, en)| en.contains("Network and WSL")));
+        assert!(extra_dir_issue("//wsl.localhost/Ubuntu/home").is_some_and(|(_, en)| en.contains("Network and WSL")));
+        assert!(extra_dir_issue("rel/dir").is_some_and(|(_, en)| en.contains("full path")));
+        assert!(extra_dir_issue("~/x").is_some_and(|(_, en)| en.contains("full path")));
+        let missing = std::env::temp_dir().join(format!("pd-508-missing-{}", std::process::id())).to_string_lossy().to_string();
+        assert!(extra_dir_issue(&missing).is_some_and(|(_, en)| en.contains("not found")));
+        let secret = std::env::temp_dir().join(format!("pd-508-blocked-{}", std::process::id()));
+        std::fs::create_dir_all(secret.join(".ssh")).unwrap();
+        std::fs::create_dir_all(secret.join("r/.git")).unwrap();
+        for p in [secret.join(".ssh"), secret.join("r/.git")] {
+            assert!(extra_dir_issue(&p.to_string_lossy()).is_some_and(|(_, en)| en.contains("Off-limits")), "{p:?}");
+        }
+        assert_eq!(extra_dir_issue(&secret.join("r").to_string_lossy()), None);
+        let _ = std::fs::remove_dir_all(&secret);
+        assert_eq!(extra_dir_issue(&std::env::temp_dir().to_string_lossy()), None);
+        assert_eq!(extra_dir_issue("  "), None);
+        for lang in [Lang::En, Lang::De] {
+            let conn = Connector::with_transport(Arc::new(Fake::default()));
+            let servers = vec![LlmServer { id: "a".into(), name: "Box".into(), last_models: vec![info("m1", None)], ..Default::default() }];
+            let home = std::env::temp_dir().to_string_lossy().to_string();
+            let mut d = NewChatDlg { server: "a".into(), model: "m1".into(), home, extra_dirs: vec![missing.clone()], ..Default::default() };
+            let mut h = H::new();
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
+            assert!(h.has(lang.t("Weitere Ordner", "Extra folders")), "{:?}", h.texts);
+            assert!(h.has(lang.t("Ordner nicht gefunden – die Werkzeuge", "Folder not found – the tools")), "{:?}", h.texts);
+            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &servers, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
+            assert!(o.create);
+            assert_eq!(d.extra_dirs, [missing.clone()], "Liste bleibt");
+        }
     }
 
     #[test]
@@ -1643,9 +2041,9 @@ mod tests {
             let conn = Connector::with_transport(Arc::new(Fake::default()));
             let mut d = NewChatDlg::default();
             let mut h = H::new();
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &[], &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &[], &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert!(h.has(lang.t("Einstellungen → Modelle → Server & Modelle", "Settings → Models → Servers & models")), "{:?}", h.texts);
-            let o = h.click(lang.t("Einstellungen öffnen", "Open settings"), |ui| new_chat_body(ui, &mut d, &[], &conn, lang), merge_dlg);
+            let o = h.click(lang.t("Einstellungen öffnen", "Open settings"), |ui| new_chat_body(ui, &mut d, &[], &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert!(o.open_settings && !o.create);
         }
     }
@@ -1669,7 +2067,7 @@ mod tests {
                 }
                 behind_enter = r.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
-            out = new_chat_modal(ctx, d, servers, conn, Lang::En);
+            out = new_chat_modal(ctx, d, servers, conn, Lang::En, crate::app::sysprompts_ui::NO_ENV);
         });
         (out, behind_enter)
     }
@@ -1711,19 +2109,19 @@ mod tests {
             let empty = vec![LlmServer { id: "a".into(), name: "Box".into(), ..Default::default() }];
             let mut d = NewChatDlg { server: "a".into(), ..Default::default() };
             let mut h = H::new();
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert!(h.has(lang.t("Noch keine Modelle bekannt", "No models known yet")));
             let enter = || key_ev(Key::Enter);
-            assert!(!h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang)).create, "ohne Modell legt Enter nichts an");
-            let o = h.click(lang.t("Verbinden", "Connect"), |ui| new_chat_body(ui, &mut d, &empty, &conn, lang), merge_dlg);
+            assert!(!h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV)).create, "ohne Modell legt Enter nichts an");
+            let o = h.click(lang.t("Verbinden", "Connect"), |ui| new_chat_body(ui, &mut d, &empty, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert_eq!(o.connect.as_deref(), Some("a"));
             // Nach dem Verbinden: Modell vorausgewählt, Enter legt an
             let full = vec![LlmServer { last_models: vec![info("llama3", Some(false))], ..empty[0].clone() }];
-            h.run(vec![], |ui| new_chat_body(ui, &mut d, &full, &conn, lang));
+            h.run(vec![], |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV));
             assert_eq!(d.model, "llama3");
             assert!(h.has(lang.t("keine Werkzeuge", "no tools")), "{:?}", h.texts);
-            assert!(h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &full, &conn, lang)).create);
-            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &full, &conn, lang), merge_dlg);
+            assert!(h.run(vec![enter()], |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV)).create);
+            let o = h.click(lang.t("Chat beginnen", "Start chat"), |ui| new_chat_body(ui, &mut d, &full, &conn, lang, crate::app::sysprompts_ui::NO_ENV), merge_dlg);
             assert!(o.create);
         }
     }

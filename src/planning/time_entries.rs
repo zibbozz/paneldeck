@@ -180,6 +180,8 @@ pub(crate) fn raw_insert(conn: &Connection, e: &TimeEntry, source: &Source, batc
         )?;
     }
     let id = if e.id > 0 { e.id } else { conn.last_insert_rowid() };
+    // Herkunft (#554): Agenten dürfen nur Einträge mit Herkunft „Agent“ ändern oder löschen.
+    super::provenance::note_time_origin(conn, id, source)?;
     history::log(conn, e.ticket_id, source, batch, &HistoryField::Time, None, Some(&json_of(e.minutes, &e.start, e.work_kind_id, &e.comment)))?;
     touch(conn, e.ticket_id)?;
     Ok(id)

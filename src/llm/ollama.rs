@@ -158,6 +158,8 @@ pub fn line(l: &str, acc: &mut Acc, on: &mut dyn FnMut(StreamEvent)) {
         acc.prompt_tokens = as_u32(v.get("prompt_eval_count"));
         acc.completion_tokens = as_u32(v.get("eval_count"));
         acc.finish_reason = v.get("done_reason").and_then(|r| r.as_str()).map(str::to_string);
+        acc.timings = super::ServerTimings::from_ollama(&v);
+
         acc.finished = true;
     }
 }

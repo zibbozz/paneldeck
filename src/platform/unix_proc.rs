@@ -871,6 +871,22 @@ pub fn shell_is_idle(shell: u32) -> Option<bool> {
     Some(!snapshot().iter().any(|(p, o)| *p != shell && !o.zombie && o.pgrp == s.pgrp))
 }
 
+/// Foreground program of the shell's terminal (#460, `get_session.foreground`): the leader of the foreground process
+/// group (`tpgid`), or its youngest member if the leader is gone. `None` if the shell itself is in the foreground or it
+/// is unknown. Name only (never command lines or environment).
+pub fn foreground(shell: u32) -> Option<(u32, String)> {
+    let s = sys::stat(shell).filter(|s| !s.zombie)?;
+    if s.tty == 0 || s.tpgid <= 0 || s.tpgid == s.pgrp {
+        return None;
+    }
+    let lead = s.tpgid as u32;
+    let pid = match sys::stat(lead).filter(|l| !l.zombie && l.pgrp == s.tpgid) {
+        Some(_) => lead,
+        None => snapshot().into_iter().filter(|(_, o)| !o.zombie && o.pgrp == s.tpgid).max_by_key(|(p, o)| (o.start, *p)).map(|(p, _)| p)?,
+    };
+    Some((pid, sys::name(pid).unwrap_or_default()))
+}
+
 /// Processes on the same controlling terminal as `pid` (they get SIGHUP when the session's terminal closes).
 pub fn console_pids(pid: u32) -> Option<Vec<u32>> {
     let tty = sys::stat(pid).filter(|s| s.tty != 0)?.tty;

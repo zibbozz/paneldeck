@@ -45,6 +45,12 @@ impl Default for State {
 }
 
 impl State {
+    /// Schema und gespeicherte Filter neu lesen (Änderung von außen, z. B. ein Agent legt eine Version an, #554 A).
+    pub(super) fn invalidate_schema(&mut self) {
+        self.schema.invalidate();
+        self.bar.filters.invalidate();
+    }
+
     /// Abfrage aktivieren (oder, bei leerem Text, abschalten); `true`, wenn sich der Zustand geändert hat.
     fn submit(&mut self, q: &str) -> bool {
         let q = q.trim();

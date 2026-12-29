@@ -17,20 +17,56 @@
 //! zeigt dieselben Dateien und Teilungen. Ein Dokument gibt es genau einmal (`docs`), auch wenn es in mehreren Teilungen
 //! offen ist; jeder Reiter hat seine eigene Ansicht (Cursor, Bildlauf).
 
+mod ai_inline;
+// App-Befehle des Bereichs `editor` (#527): Reiter, Teilungen, Syntax-Modus.
+mod app_cmds;
+mod ai_page;
+mod convert;
 mod diff_menu;
 mod diff_tab;
 mod doc;
 pub(crate) use doc::DiskJobDone;
 mod find;
 pub(crate) mod format;
+mod image_tab;
 mod hscroll;
 #[cfg(test)]
 mod hscroll_tests;
+#[cfg(test)]
+mod select_tests;
 mod menu;
 mod marks;
+mod md_fence;
+mod md_view;
 mod panes;
+// PDF-Reiter (#523)
+mod pdf_app;
+pub(crate) mod pdf_dialogs;
+pub(crate) mod pdf_sign;
+pub(crate) mod pdf_tab;
+pub(crate) mod pdf_view;
 mod persist;
 pub(crate) mod smart;
+pub(crate) mod smart_agent;
+#[cfg(test)]
+mod smart_agent_tests;
+mod smart_edit;
+#[cfg(test)]
+mod smart_edit_tests;
+mod smart_emmet;
+#[cfg(test)]
+mod smart_emmet_tests;
+mod smart_edit_ui;
+mod smart_extra;
+mod smart_info;
+mod smart_md;
+mod smart_outline;
+mod smart_link;
+#[cfg(test)]
+mod smart_search_tests;
+mod smart_select;
+mod smart_symbols;
+mod smart_nav;
 mod smart_ui;
 mod text;
 mod tree;
@@ -50,6 +86,7 @@ use panes::Panes;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use crate::imageview;
 use text::View;
 
 /// Einstellungen, die der Editor liest (Einstellungen → Editor; Standardwerte, solange es dort nichts gibt).
@@ -78,6 +115,39 @@ pub(crate) struct EditorPrefs {
     pub multi: MultiPrefs,
     /// Smart-Modus (#367): Vervollständigung öffnet sich von selbst.
     pub smart_auto: bool,
+    /// Hover nach dieser Ruhe der Maus (#397; `None` = aus).
+    pub smart_hover: Option<std::time::Duration>,
+    /// Größe des Hover-Popups (Breite, Höhe; #427).
+    pub smart_hover_size: (u32, u32),
+    /// Signaturhilfe öffnet sich nach den Auslösezeichen des Servers (#397).
+    pub smart_signature: bool,
+    /// Strg+Klick/F12 auf der Deklaration zeigt die Verwendungen (#429).
+    pub smart_usages: bool,
+    /// Quick-Fixes (#397): Glühbirne am Rand nach dieser Ruhe des Cursors (`None` = aus; Strg+. geht immer).
+    pub smart_bulb: Option<std::time::Duration>,
+    /// Formatieren über den Server (#397): Wahl je Sprache und Frist beim Speichern.
+    pub smart_format: SmartFormatPrefs,
+    /// Emmet (#444): Tab expandiert eine Abkürzung vor dem Cursor (Standard aus).
+    pub smart_emmet: bool,
+    /// PDF im Editor (#523): Autor neuer Anmerkungen.
+    pub pdf: crate::pdf::PdfSettings,
+    /// Bild- und Markdown-Ansicht (3.11.0, #522/#526).
+    pub views: crate::editor_svc::views::ViewSettings,
+}
+
+/// Formatieren über den Server (#397, *Einstellungen → Editor → Smart-Modus*).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SmartFormatPrefs {
+    /// Beim Speichern höchstens so lange auf den Server warten (danach unformatiert speichern, Hinweis).
+    pub save_wait: std::time::Duration,
+    /// Formatierer je Sprache (fehlt = automatisch).
+    pub formatter: BTreeMap<String, crate::lsp::formatting::Formatter>,
+}
+
+impl Default for SmartFormatPrefs {
+    fn default() -> Self {
+        SmartFormatPrefs { save_wait: std::time::Duration::from_millis(1000), formatter: BTreeMap::new() }
+    }
 }
 
 /// Schalter der mehreren Cursor (#394, *Einstellungen → Editor*): Kürzel und Befehle, Alt+Klick, mittlere Maustaste.
@@ -89,7 +159,7 @@ pub(crate) struct MultiPrefs {
 }
 
 /// Kennungen der Kürzel, die die Menüleiste anzeigt.
-pub(crate) const MENU_KEYS: [&str; 19] = [
+pub(crate) const MENU_KEYS: [&str; 25] = [
     "split_r",
     "split_d",
     "palette",
@@ -109,6 +179,12 @@ pub(crate) const MENU_KEYS: [&str; 19] = [
     "ed_problems",
     "ed_next_problem",
     "ed_prev_problem",
+    "ed_rename",
+    "ed_quick_fix",
+    "ed_outline",
+    "ed_symbol_search",
+    "ed_extend_selection",
+    "ed_shrink_selection",
 ];
 
 impl Default for EditorPrefs {
@@ -128,6 +204,15 @@ impl Default for EditorPrefs {
             diff_ignore_ws: false,
             multi: MultiPrefs::default(),
             smart_auto: true,
+            smart_hover: Some(std::time::Duration::from_millis(300)),
+            smart_hover_size: (crate::lsp::HOVER_WIDTH_DEFAULT, crate::lsp::HOVER_HEIGHT_DEFAULT),
+            smart_signature: true,
+            smart_usages: true,
+            smart_bulb: Some(std::time::Duration::from_millis(250)),
+            smart_format: SmartFormatPrefs::default(),
+            smart_emmet: false,
+            pdf: Default::default(),
+            views: Default::default(),
         }
     }
 }
@@ -193,6 +278,9 @@ pub(super) struct TabDrag {
 #[derive(Default)]
 pub(crate) struct EditorUi {
     pub(super) docs: BTreeMap<u64, DocEntry>,
+    /// Ein Agent öffnet gerade eine Datei ([`App::editor_open`]): dann bleibt die Markierung „von einem Agenten geöffnet“
+    /// eines schon offenen Dokuments, sonst (der Nutzer öffnet es) fällt sie weg (#527, Review).
+    pub(super) agent_opening: bool,
     pub(super) panes: Panes<View>,
     next_doc: u64,
     next_untitled: u32,
@@ -208,17 +296,19 @@ pub(crate) struct EditorUi {
     pub(super) find: find::FindBar,
     pub(super) goto: Option<find::GotoLine>,
     pub(super) close_ask: Option<CloseAsk>,
+    /// Rückfrage „Speichern und umwandeln“ (#558): Dokument, Pfad, Werkzeug.
+    pub(super) convert_ask: Option<(u64, PathBuf, crate::app::pdf_tools_ui::ToolKind)>,
     pub(super) drag: Option<TabDrag>,
     /// Kurzer Hinweis (z. B. „neu geladen“), unten in der Statusleiste.
     pub(super) hint: Option<(String, Instant)>,
     /// Im nächsten Bild das Textfeld der fokussierten Gruppe fokussieren.
     pub(super) want_focus: bool,
-    /// Ein Agent hat das gezeigte Dokument gewechselt: Hat ein Textfeld des Editors die Tastatur, gibt es sie im nächsten
-    /// Bild ab (Aufrufe von Agenten nehmen nie die Tastatur, [`EditorUi::end_agent`]).
-    pub(super) blur: bool,
-    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat: Lag so ein Wechsel in der Zeit, in der das Fenster
-    /// inaktiv oder minimiert war, bekommt das Textfeld die Tastatur danach nicht zurück
-    /// (`view::keep_focus_across_deactivation`).
+    /// Paneldeck-Fenster, dem `want_focus` gehört (#574); `None` = dem im Vordergrund ([`App::editor_hold_focus`]).
+    pub(super) focus_owner: Option<u64>,
+    /// Zählt, wie oft ein Agent das gezeigte Dokument gewechselt hat ([`EditorUi::end_agent`]). Jedes Fenster vergleicht den
+    /// Stand mit dem, den es zuletzt gesehen hat: Hat dort ein Textfeld des Editors die Tastatur, gibt es sie ab
+    /// (`view::yield_focus_to_agent`). Lag der Wechsel in der Zeit, in der das Fenster inaktiv oder minimiert war, bekommt
+    /// das Textfeld sie danach nicht zurück (`view::keep_focus_across_deactivation`).
     pub(super) agent_switches: u64,
     /// Flächen der Gruppen im letzten Bild (Fokus per Strg+Alt+Pfeil, Ablage gezogener Reiter).
     pub(super) group_rects: HashMap<u64, eframe::egui::Rect>,
@@ -240,16 +330,25 @@ pub(crate) struct EditorUi {
     /// Vergleichs-Reiter (#385), Kennung → Zustand.
     pub(super) diffs: BTreeMap<u64, diff_tab::DiffTab>,
     next_diff: u64,
+    /// Bild-Reiter (#522), Kennung (= `Tab::doc`) → Zustand.
+    images: BTreeMap<u64, image_tab::ImageTab>,
+    /// Markdown-Ansicht (#526) je Dokument: Modus, gelesener Stand, Bilder, Bildlauf.
+    md: HashMap<u64, md_view::MdState>,
+    /// Gemerkter Modus der Markdown-Ansicht je Datei (Pfad, `text`/`view`/`split`), neueste zuletzt.
+    pub(super) md_modes: Vec<(String, String)>,
+    /// Laufende HTML-Exporte der Markdown-Ansicht (Meldung für die Statusleiste, wenn fertig).
+    pub(super) md_exports: Vec<std::sync::mpsc::Receiver<String>>,
     /// Offenes Fenster einer Änderungsmarke.
     pub(super) mark_popup: Option<marks::MarkPopup>,
     /// Smart-Modus (#367): Language Server, Vertrauen, Diagnosen, Vervollständigen.
     pub(crate) smart: smart::SmartUi,
+    /// KI-Inline-Vervollständigung (#397): Vorschlag, laufende Anfrage, Statusleiste.
+    pub(crate) ai: ai_inline::AiUi,
     /// Fenster „Vergleichen mit Revision …“.
     pub(super) rev_picker: Option<diff_menu::RevPicker>,
     /// Wächst nach dem Speichern und wenn das Fenster den Fokus bekommt: Vergleiche und Marken lesen die Stände in
     /// git und auf der Platte neu.
     pub(super) generation: u64,
-    pub(super) was_active: bool,
     /// Zu dieser Zeile springen, sobald das (im Hintergrund geladene) Dokument da ist (#392: Strg+Klick auf
     /// `datei:12` aus WSL).
     pub(super) pending_goto: Option<(u64, usize)>,
@@ -258,6 +357,9 @@ pub(crate) struct EditorUi {
     /// *Speichern unter* auf eine Datei, die in einem anderen Reiter offen ist, schreibt im Hintergrund (WSL, #392):
     /// gespeichertes Dokument → anderes Dokument, das nach dem Schreiben neu lädt (bzw. die Leiste zeigt).
     pub(super) reload_after_save: HashMap<u64, u64>,
+    /// Formatieren beim Speichern über den Sprachserver, dessen Antwort noch aussteht (Review 3.5.0: ohne Warten im
+    /// UI-Thread; je Dokument).
+    pub(super) save_formats: HashMap<u64, smart_edit::SaveFormat>,
 }
 
 impl EditorUi {
@@ -282,6 +384,7 @@ impl EditorUi {
         self.wrap = s.wrap;
         self.minimap = s.minimap;
         self.next_untitled = s.next_untitled.max(1);
+        self.md_modes = s.md_modes.into_iter().filter(|(p, m)| !p.is_empty() && md_view::MdMode::from_id(m).is_some()).collect();
         let (store, entries) = doc::hot_entries(dir);
         for d in s.docs {
             let id = d.key.max(1);
@@ -301,6 +404,9 @@ impl EditorUi {
             entry.syntax.lang = d.language.filter(|l| crate::editor::syntax::languages::is_known(l));
             entry.syntax.mode = d.mode.as_deref().and_then(crate::editor::syntax::Mode::from_id);
             entry.syntax.mode_unknown = d.mode.filter(|m| crate::editor::syntax::Mode::from_id(m).is_none() && !m.trim().is_empty() && m.len() <= 40);
+            if let Some(m) = d.md_mode.as_deref().and_then(md_view::MdMode::from_id) {
+                self.md.entry(id).or_default().mode = Some(m);
+            }
             self.docs.insert(id, entry);
             self.next_doc = self.next_doc.max(id + 1);
         }
@@ -311,12 +417,26 @@ impl EditorUi {
                 self.next_diff = self.next_diff.max(id + 1);
             }
         }
+        // Bild-Reiter (#522): nur Dateien, die es noch gibt (WSL ungeprüft, wie bei den Dokumenten).
+        for t in s.groups.iter().flat_map(|g| g.tabs.iter()) {
+            if let Some(p) = t.image.as_deref().map(PathBuf::from)
+                && t.doc > 0
+                && !self.docs.contains_key(&t.doc)
+                && (doc::is_wsl_path(&p) || p.is_file())
+            {
+                self.images.insert(t.doc, image_tab::ImageTab::new(p));
+                self.next_doc = self.next_doc.max(t.doc + 1);
+            }
+        }
         for g in s.groups {
             let tabs: Vec<panes::Tab<View>> = g
                 .tabs
                 .into_iter()
-                .filter(|t| self.docs.contains_key(&t.doc) && t.diff.is_none_or(|d| self.diffs.contains_key(&d)) && t.extra.is_none_or(|e| self.docs.contains_key(&e)))
-                .map(|t| panes::Tab { doc: t.doc, view: View::restored(t.line, t.col, t.top), diff: t.diff, extra: t.extra.filter(|_| t.diff.is_some()) })
+                .filter(|t| match t.image {
+                    Some(_) => self.images.contains_key(&t.doc),
+                    None => self.docs.contains_key(&t.doc) && t.diff.is_none_or(|d| self.diffs.contains_key(&d)) && t.extra.is_none_or(|e| self.docs.contains_key(&e)),
+                })
+                .map(|t| panes::Tab { doc: t.doc, view: View::restored(t.line, t.col, t.top), diff: t.diff, extra: t.extra.filter(|_| t.diff.is_some()), image: t.image.as_ref().map(|_| t.doc) })
                 .collect();
             self.panes.insert_group(g.id.max(1), panes::Group { tabs, active: g.active });
         }
@@ -326,6 +446,7 @@ impl EditorUi {
         // Dokumente und Vergleiche ohne Reiter wieder vergessen.
         let shown = self.panes.docs();
         self.docs.retain(|id, _| shown.contains(id));
+        self.images.retain(|id, _| shown.contains(id));
         let diffs = self.panes.diffs();
         self.diffs.retain(|id, _| diffs.contains(id));
     }
@@ -338,7 +459,7 @@ impl EditorUi {
         let mut docs = Vec::new();
         for (id, d) in self.docs.iter() {
             let hot = d.store_hot(dir, &format!("doc{id}"), crate::state::Lang::En);
-            docs.push(persist::SavedDoc { key: *id, path: d.path.as_ref().map(|p| p.to_string_lossy().to_string()), untitled: d.untitled, hot, language: d.syntax.lang.clone(), mode: d.syntax.mode.map(|m| m.id().to_string()).or_else(|| d.syntax.mode_unknown.clone()) });
+            docs.push(persist::SavedDoc { key: *id, path: d.path.as_ref().map(|p| p.to_string_lossy().to_string()), untitled: d.untitled, hot, language: d.syntax.lang.clone(), mode: d.syntax.mode.map(|m| m.id().to_string()).or_else(|| d.syntax.mode_unknown.clone()), md_mode: self.md.get(id).and_then(|m| m.mode).map(|m| m.id().to_string()) });
         }
         let groups = self
             .panes
@@ -354,7 +475,8 @@ impl EditorUi {
                         .iter()
                         .map(|t| {
                             let (line, col) = self.docs.get(&t.doc).map(|d| t.view.cursor_linecol(d)).unwrap_or(t.view.restore_pos());
-                            persist::SavedTab { doc: t.doc, line, col, top: t.view.top_f32(), diff: t.diff, extra: t.extra }
+                            let image = t.image.and_then(|i| self.images.get(&i)).map(|i| i.path.to_string_lossy().to_string());
+                            persist::SavedTab { doc: t.doc, line, col, top: t.view.top_f32(), diff: t.diff, extra: t.extra, image }
                         })
                         .collect(),
                 }
@@ -376,6 +498,7 @@ impl EditorUi {
             minimap: self.minimap,
             next_untitled: self.next_untitled,
             diffs: self.diffs.iter().filter_map(|(id, d)| d.to_saved(*id)).collect(),
+            md_modes: self.md_modes.clone(),
         };
         persist::save(dir, &s);
         doc::prune_hot(dir, &self.docs.values().filter_map(|d| d.hot_key()).collect::<Vec<_>>());
@@ -399,7 +522,16 @@ impl EditorUi {
             path
         };
         let id = match self.doc_for_path(path) {
-            Some(id) => id,
+            Some(id) => {
+                // Öffnet der Nutzer (nicht ein Agent) eine schon offene Datei, ist es seine: kein Agent schließt sie.
+                if !self.agent_opening
+                    && let Some(d) = self.docs.get_mut(&id)
+                {
+                    d.opened_by_agent = false;
+                    d.agent_owner = None;
+                }
+                id
+            }
             None => {
                 let id = self.alloc_doc();
                 self.docs.insert(id, DocEntry::pending(Some(path.to_path_buf()), 0, None));
@@ -435,7 +567,7 @@ impl EditorUi {
     }
 
     fn alloc_doc(&mut self) -> u64 {
-        let id = self.next_doc.max(self.docs.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(1);
+        let id = self.next_doc.max(self.docs.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(self.images.keys().next_back().map(|k| k + 1).unwrap_or(1)).max(1);
         self.next_doc = id + 1;
         id
     }
@@ -495,12 +627,63 @@ impl EditorUi {
 
     /// Dokument, das der Nutzer gerade bearbeitet (aktiver Reiter der fokussierten Gruppe).
     pub(super) fn active_doc(&self) -> Option<u64> {
-        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).map(|t| t.doc)
+        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).filter(|t| t.image.is_none()).map(|t| t.doc)
+    }
+
+    /// Aktiver Bild-Reiter der fokussierten Gruppe (#522): Kennung.
+    pub(super) fn active_image(&self) -> Option<u64> {
+        self.panes.groups.get(&self.panes.focused).and_then(|g| g.active_tab()).and_then(|t| t.image)
+    }
+
+    /// Datei als Bild-Reiter öffnen (oder ihren Reiter zeigen). `side`: in einer neuen Teilung rechts. Liefert die
+    /// Kennung des Reiters.
+    pub(super) fn open_image_path(&mut self, path: &Path, side: bool) -> u64 {
+        let key = doc::path_key(path);
+        let id = match self.images.iter().find(|(_, i)| doc::path_key(&i.path) == key).map(|(id, _)| *id) {
+            Some(id) => id,
+            None => {
+                let id = self.alloc_doc();
+                self.images.insert(id, image_tab::ImageTab::new(path.to_path_buf()));
+                id
+            }
+        };
+        persist::push_recent(&mut self.recent_files, &path.to_string_lossy());
+        if let Some(root) = self.root.clone()
+            && path.starts_with(&root)
+        {
+            self.tree.reveal(&root, path);
+        }
+        if side {
+            let g = self.panes.ensure_group();
+            let has_tab = self.panes.groups.get(&g).is_some_and(|grp| !grp.tabs.is_empty());
+            if has_tab
+                && let Some(ng) = self.panes.split(g, crate::layout::Dir::Horizontal)
+                && let Some(grp) = self.panes.groups.get_mut(&ng)
+            {
+                grp.tabs.clear();
+                grp.active = 0;
+            }
+        }
+        self.panes.open_image(id);
+        self.want_focus = true;
+        id
+    }
+
+    /// Datei für den Nutzer öffnen: ein Bild (nach dem Inhalt, wenn `image_view` an ist) in der Bildansicht, alles andere
+    /// als Text. Liefert die Kennung (Dokument bzw. Bild-Reiter) und ob es ein Bild ist.
+    pub(super) fn open_any(&mut self, path: &Path, side: bool, image_view: bool) -> (u64, bool) {
+        if image_view && imageview::sniff_path(path).is_some() {
+            (self.open_image_path(path, side), true)
+        } else {
+            (self.open_path(path, side), false)
+        }
     }
 
     /// Reiter freigeben: das Dokument verschwindet, wenn es in keinem Reiter mehr offen ist (Hot-Exit-Daten mit).
     pub(super) fn release_doc(&mut self, doc: u64, dir: &Path) {
         if !self.panes.shows(doc) {
+            self.images.remove(&doc);
+            self.md.remove(&doc);
             self.cancel_format(doc);
             self.fmt.notes.remove(&doc);
             self.fmt.ask.retain(|a| a.doc != doc);
@@ -667,6 +850,9 @@ impl EditorUi {
     /// Dokument im aktiven Reiter (im Vergleichs-Reiter: die fokussierte Seite, sonst die andere).
     pub(super) fn active_file_doc(&self) -> Option<u64> {
         let t = self.panes.groups.get(&self.panes.focused)?.active_tab()?;
+        if t.image.is_some() {
+            return None;
+        }
         match t.diff {
             None => Some(t.doc),
             Some(d) => self.diffs.get(&d).and_then(|x| x.focused_doc()),
@@ -789,12 +975,12 @@ impl EditorUi {
     /// Nach einem Aufruf eines Agenten: Agenten dürfen Reiter zeigen und in den Editor-Reiter wechseln, nehmen aber nie
     /// die Tastatur – sonst landeten Tasten des Nutzers in einer Datei, die der Agent gerade geöffnet hat. Ein vom Aufruf
     /// gesetztes `want_focus` fällt weg; ist danach eine andere Teilung aktiv oder zeigt sie ein anderes Dokument, gibt
-    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab.
+    /// ein Textfeld des Editors, das die Tastatur hat, sie im nächsten Bild ab – in jedem Fenster, das den Editor zeigt. Auch
+    /// ein noch wartender Wunsch des Nutzers fällt dann weg: er galt dem Dokument, das er gerade geöffnet hatte.
     pub(super) fn end_agent(&mut self, m: AgentMark) {
         self.want_focus = m.want_focus;
         if (self.panes.focused, self.active_doc()) != m.active {
-            self.blur = true;
-            // Auch nach einem Fensterwechsel bekommt das Textfeld die Tastatur dann nicht zurück.
+            self.want_focus = false;
             self.agent_switches += 1;
         }
     }
@@ -827,6 +1013,13 @@ impl super::App {
     /// Ordnerbaum einblenden.
     pub(crate) fn editor_show_tree(&mut self) {
         self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Files;
+    }
+
+    /// Linken Bereich mit dem Reiter „Gliederung“ einblenden (#397).
+    pub(crate) fn editor_show_outline(&mut self) {
+        self.ed.tree_open = true;
+        self.ed.smart.outline.tab = smart_outline::LeftTab::Outline;
     }
 
     /// Suchleiste öffnen (mit Ersetzen) bzw. schließen.
@@ -886,6 +1079,40 @@ impl super::App {
         self.editor_prefs_from_settings()
     }
 
+    /// Speichern, deren Formatieren über den Sprachserver fertig ist (Antwort, Frist abgelaufen oder Server weg;
+    /// Review 3.5.0, [`EditorUi::save_format_start`]): jetzt schreiben – mit dem Ergebnis, sonst unformatiert. Danach
+    /// wie nach einem gewöhnlichen Speichern Hinweis (Strg+S) und Hot-Exit-Kopie löschen; Fehler wie dort melden.
+    fn editor_save_formats_tick(&mut self, ctx: &eframe::egui::Context) {
+        if self.ed.save_formats.is_empty() {
+            return;
+        }
+        let lang = self.settings.language;
+        let dir = self.dir.clone();
+        for (id, path, origin) in self.ed.save_formats_ready() {
+            let hint_before = self.ed.hint.as_ref().map(|h| h.1);
+            let r = self.editor_save_with(id, path, origin);
+            // Was das Speichern nicht abgeholt hat (z. B. Regel inzwischen ohne *Formatieren*), fällt weg – nie zweimal.
+            self.ed.save_formats.remove(&id);
+            match r {
+                Ok(()) => {
+                    if let Some(d) = self.ed.docs.get_mut(&id)
+                        && !d.disk_busy()
+                    {
+                        d.drop_hot(&dir);
+                        if origin == crate::save_actions::SaveOrigin::User && self.ed.hint.as_ref().map(|h| h.1) == hint_before {
+                            let t = d.title(lang);
+                            self.ed.set_hint(format!("{t}: {}", lang.t("gespeichert", "saved")));
+                        }
+                    }
+                }
+                Err(e) => self.notify_text(e),
+            }
+        }
+        if !self.ed.save_formats.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    }
+
     /// Jedes Bild im Hauptdurchgang, auch außerhalb des Editor-Reiters: fertige Formatier-Läufe übernehmen (#381),
     /// automatisches Speichern (Auslöser „automatisch“ für die Aktionen beim Speichern, #383).
     pub(crate) fn editor_tick(&mut self, ctx: &eframe::egui::Context) {
@@ -899,6 +1126,27 @@ impl super::App {
         } else if self.ed.smart.servers.running() > 0 {
             // Antworten der Server kommen in Hilfsfäden an: ruhig nachsehen, solange einer läuft.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Klicktest 3.5.0: Vervollständigung schließen bei Fokusverlust, Reiterwechsel, Klick, Änderung ohne Tippen.
+        let focused = ctx.memory(|m| m.focused()).and_then(|f| self.ed.panes.groups.keys().copied().find(|g| view::text_id(*g) == f));
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        self.ed.smart_completion_guard(focused, pointer);
+        // Review 3.5.0: Formatieren beim Speichern ohne Warten – mit der Antwort (bzw. nach der Frist) jetzt speichern.
+        self.editor_save_formats_tick(ctx);
+        // KI-Vervollständigung (#397): fällige Anfrage starten, Antwort abholen.
+        let c = ctx.clone();
+        if let Some(d) = self.ed.ai_tick(&self.settings.editor.ai, &self.settings.llm_servers, self.settings.language, std::sync::Arc::new(move || c.request_repaint())) {
+            ctx.request_repaint_after(d);
+        }
+        // #427: Die mit der Maus gezogene Größe des Hover-Popups dauerhaft speichern.
+        if let Some((w, h)) = self.ed.smart.info.size_save.take() {
+            let s = &mut self.settings.editor.smart;
+            if (s.hover_width, s.hover_height) != (w, h) {
+                s.hover_width = w;
+                s.hover_height = h;
+                self.settings.sanitize();
+                crate::state::save_json(&self.dir.join("settings.json"), &self.settings);
+            }
         }
         let Some(delay) = prefs.autosave else { return };
         let mut next: Option<std::time::Duration> = None;
@@ -926,9 +1174,11 @@ impl super::App {
         let dir = self.dir.clone();
         for id in due {
             let ok = self.editor_save_with(id, None, crate::save_actions::SaveOrigin::Autosave).is_ok();
+            // Review 3.5.0: Formatiert der Sprachserver noch, folgt das Schreiben in `editor_save_formats_tick`.
+            let waiting = self.ed.save_format_waiting(id);
             if let Some(d) = self.ed.docs.get_mut(&id) {
                 // WSL (#392): Speichern läuft noch im Hintergrund – die Hot-Exit-Kopie bleibt, bis es geschrieben ist.
-                if ok && !d.disk_busy() {
+                if ok && !d.disk_busy() && !waiting {
                     d.drop_hot(&dir);
                 }
                 d.edited_at = None;
@@ -946,7 +1196,7 @@ impl super::App {
 
     /// Datei öffnen und den Cursor auf Zeile/Spalte (ab 0) setzen (Treffer der Suche in Dateien).
     pub(crate) fn editor_open_at(&mut self, path: &Path, line: usize, col: usize) -> Result<u64, String> {
-        let id = self.editor_open(path, true, false)?;
+        let id = self.editor_open(path, Some(self.wins.cur), false)?;
         self.ed.goto_line(line, col);
         Ok(id)
     }
@@ -979,18 +1229,21 @@ impl super::App {
         d.apply_agent_edit(chars, lang)
     }
 
-    /// Datei im Editor öffnen (oder ihren Reiter zeigen). `show`: in den Editor-Reiter wechseln. `by_agent`: der Reiter
-    /// wird als „von einem Agenten geöffnet“ markiert und bekommt **nicht** die Tastatur (nur Aktionen des Nutzers
-    /// fokussieren das Textfeld, [`EditorUi::end_agent`]). Liefert die Dokument-Id; Fehler, wenn der Pfad keine lesbare
-    /// Datei ist (Text für Menschen in der eingestellten Sprache).
-    /// Datei für den Nutzer öffnen (#392: Strg+Klick auf einen Pfad, `--edit`), optional an Zeile `line` (ab 1).
+    /// Datei für den Nutzer öffnen (#392: Strg+Klick auf einen Pfad, `--edit`), optional an Zeile `line` (ab 1). `from`
+    /// entscheidet mit, welches Fenster sie zeigt ([`App::show_editor_user`], #574).
     /// WSL-Dateien (`\\wsl.localhost\…`) werden nie im UI-Thread geprüft oder gelesen (das könnte die WSL-VM
     /// starten): Sie laden im Hintergrund, der Sprung zur Zeile folgt dann.
-    pub(crate) fn editor_open_user(&mut self, path: &Path, line: Option<usize>) -> Result<u64, String> {
+    pub(crate) fn editor_open_user(&mut self, ctx: &eframe::egui::Context, path: &Path, line: Option<usize>, from: crate::links::ClickFrom) -> Result<u64, String> {
         let lang = self.settings.language;
         let wsl = crate::wsl::is_wsl_unc(&path.to_string_lossy());
         if !wsl && !path.is_file() {
             return Err(lang.t("Datei nicht gefunden", "File not found").to_string());
+        }
+        // Bilder (#522): in der Bildansicht (nur lokale Dateien; ohne Zeilenangabe).
+        if !wsl && line.is_none() && self.settings.editor.views.image_view && imageview::sniff_path(path).is_some() {
+            let id = self.ed.open_image_path(path, false);
+            self.show_editor_user(ctx, from);
+            return Ok(id);
         }
         let id = self.ed.open_path(path, false);
         let prefs = self.editor_prefs();
@@ -1000,7 +1253,7 @@ impl super::App {
                 return Err(e.clone());
             }
         }
-        self.set_mode(super::titlebar::Mode::Editor);
+        self.show_editor_user(ctx, from);
         if let Some(l) = line.filter(|l| *l > 0) {
             self.ed.pending_goto = Some((id, l - 1));
             self.ed.apply_pending_goto();
@@ -1008,7 +1261,42 @@ impl super::App {
         Ok(id)
     }
 
-    pub(crate) fn editor_open(&mut self, path: &Path, show: bool, by_agent: bool) -> Result<u64, String> {
+    /// Tastaturwunsch des Editors einem Paneldeck-Fenster zuordnen: mehrere können den (gemeinsamen) Editor zeigen.
+    pub(in crate::app) fn editor_focus_owner(&mut self, window: u64) {
+        self.ed.focus_owner = Some(window);
+    }
+
+    /// Das Fenster ist zu, seine Nummer wird wieder frei.
+    pub(in crate::app) fn editor_forget_focus_owner(&mut self, window: u64) {
+        self.ed.focus_owner = self.ed.focus_owner.filter(|w| *w != window);
+    }
+
+    /// Ein weitergereichter Klick kommt im Zielfenster an (`Action::ShowEditor`): Reiter zeigen, Tastatur ins Textfeld.
+    pub(in crate::app) fn editor_show_here(&mut self) {
+        self.set_mode(super::titlebar::Mode::Editor);
+        self.ed.want_focus = true;
+        self.ed.focus_owner = Some(self.wins.cur);
+    }
+
+    /// Gehört der wartende Tastaturwunsch einem anderen Fenster? Dann für dieses Bild zurückstellen; den Rückgabewert nach
+    /// dem Zeichnen an [`App::editor_release_focus`] geben.
+    fn editor_hold_focus(&mut self) -> bool {
+        self.ed.want_focus && !self.may_take_editor_focus(self.ed.focus_owner) && std::mem::take(&mut self.ed.want_focus)
+    }
+
+    fn editor_release_focus(&mut self, held: bool) {
+        self.ed.want_focus |= held;
+        if !self.ed.want_focus {
+            self.ed.focus_owner = None; // angenommen
+        }
+    }
+
+    /// Datei im Editor öffnen (oder ihren Reiter zeigen). `show`: in diesem Paneldeck-Fenster in den Editor-Reiter
+    /// wechseln (ohne es nach vorn zu holen). `by_agent`: der Reiter wird als „von einem Agenten geöffnet“ markiert und
+    /// bekommt **nicht** die Tastatur (nur Aktionen des Nutzers fokussieren das Textfeld, [`EditorUi::end_agent`]).
+    /// Liefert die Dokument-Id; Fehler, wenn der Pfad keine lesbare Datei ist (Text für Menschen in der eingestellten
+    /// Sprache).
+    pub(crate) fn editor_open(&mut self, path: &Path, show: Option<u64>, by_agent: bool) -> Result<u64, String> {
         if by_agent {
             let mark = self.ed.begin_agent();
             let r = self.editor_open_inner(path, show, true);
@@ -1018,46 +1306,93 @@ impl super::App {
         self.editor_open_inner(path, show, false)
     }
 
-    fn editor_open_inner(&mut self, path: &Path, show: bool, by_agent: bool) -> Result<u64, String> {
+    fn editor_open_inner(&mut self, path: &Path, show: Option<u64>, by_agent: bool) -> Result<u64, String> {
         let lang = self.settings.language;
         if !path.is_file() {
             return Err(lang.t("Datei nicht gefunden", "File not found").to_string());
         }
+        // Nur ein neu geöffnetes Dokument gilt als „vom Agenten geöffnet“ (mit dem Agenten als Besitzer); war es schon
+        // offen (beim Nutzer oder einem anderen Agenten), bleibt die Markierung, wie sie ist (#527, Review).
+        let before: Vec<u64> = if by_agent { self.ed.docs.keys().copied().collect() } else { Vec::new() };
+        self.ed.agent_opening = by_agent;
         let id = self.ed.open_path(path, false);
+        self.ed.agent_opening = false;
+        let owner = self.editor_agent_owner();
         let prefs = self.editor_prefs();
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.ensure_loaded_now(&prefs);
             if let Some(e) = &d.load_error {
                 return Err(e.clone());
             }
-            if by_agent {
+            if by_agent && !before.contains(&id) {
                 d.opened_by_agent = true;
+                d.agent_owner = owner;
             }
         }
-        if show {
-            self.set_mode(super::titlebar::Mode::Editor);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
         }
         Ok(id)
     }
 
     /// Neue unbenannte Datei mit Inhalt (z. B. von einem Agenten; dann ohne Tastatur wie bei [`App::editor_open`]).
     /// Liefert die Dokument-Id.
-    pub(crate) fn editor_new(&mut self, text: &str, show: bool, by_agent: bool) -> u64 {
+    pub(crate) fn editor_new(&mut self, text: &str, show: Option<u64>, by_agent: bool) -> u64 {
         let mark = by_agent.then(|| self.ed.begin_agent());
         let id = self.ed.new_untitled(Some(text));
+        let owner = if by_agent { self.editor_agent_owner() } else { None };
         if let Some(d) = self.ed.docs.get_mut(&id) {
             d.opened_by_agent = by_agent;
+            d.agent_owner = owner;
             if by_agent {
                 d.agent_edited = true;
             }
         }
-        if show {
-            self.set_mode(super::titlebar::Mode::Editor);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
         }
         if let Some(m) = mark {
             self.ed.end_agent(m);
         }
         id
+    }
+
+    /// Bild für einen Agenten öffnen (#522, MCP `editor_open`): als Bild-Reiter, nur ansehen. `None`, wenn die Datei kein Bild
+    /// ist oder die Bildansicht aus ist (sie öffnet dann als Text). Nimmt nie die Tastatur ([`EditorUi::end_agent`]).
+    pub(crate) fn editor_open_image_agent(&mut self, path: &Path, show: Option<u64>) -> Option<Result<crate::editor_svc::tools::ImageOpened, String>> {
+        let lang = self.settings.language;
+        if !self.settings.editor.views.image_view {
+            return None;
+        }
+        let probe = match imageview::probe(path) {
+            Ok(p) => p,
+            Err(imageview::Error::Unsupported) => return None,
+            Err(e) => return Some(Err(e.text(lang))),
+        };
+        let mark = self.ed.begin_agent();
+        let key = doc::path_key(path);
+        let already = self.ed.images.values().any(|i| doc::path_key(&i.path) == key);
+        let id = self.ed.open_image_path(path, false);
+        if let Some(w) = show {
+            self.set_mode_in(w, super::titlebar::Mode::Editor);
+        }
+        self.ed.end_agent(mark);
+        Some(Ok(crate::editor_svc::tools::ImageOpened { path: path.to_path_buf(), format: probe.format.name().to_string(), width: probe.width, height: probe.height, bytes: probe.file_bytes, already_open: already, active: self.ed.active_image() == Some(id) }))
+    }
+
+    /// Offene Bild-Reiter (für `editor_list`).
+    pub(crate) fn editor_images(&self) -> Vec<crate::editor_svc::tools::ImageOpened> {
+        let active = self.ed.active_image();
+        self.ed
+            .panes
+            .docs()
+            .into_iter()
+            .filter_map(|id| self.ed.images.get(&id).map(|i| (id, i)))
+            .map(|(id, i)| {
+                let (format, w, h) = i.summary().map(|(f, w, h)| (f.to_string(), w, h)).unwrap_or_else(|| imageview::probe(&i.path).map(|p| (p.format.name().to_string(), p.width, p.height)).unwrap_or_default());
+                crate::editor_svc::tools::ImageOpened { path: i.path.clone(), format, width: w, height: h, bytes: std::fs::metadata(&i.path).map(|m| m.len()).unwrap_or(0), already_open: true, active: active == Some(id) }
+            })
+            .collect()
     }
 
     /// Offene Dokumente (für `editor_list`).
@@ -1093,6 +1428,21 @@ impl super::App {
         Some(v)
     }
 
+    /// Dokument jetzt in den Speicher laden (ein unbenannter Tab mit Anfangstext lädt sonst erst beim Zeichnen; bis dahin
+    /// meldet `DocEntry::info` 0 Bytes/Zeilen und leere Kodierung, #451). Nur für Texte aus dem Speicher: ein Aufruf
+    /// für eine Datei liest sie synchron.
+    pub(crate) fn editor_ensure_loaded(&mut self, id: u64) {
+        let prefs = self.editor_prefs();
+        if let Some(d) = self.ed.docs.get_mut(&id) {
+            // WSL-Dateien (#392) nie im UI-Thread abwarten: Laden anstoßen, die Antwort zeigt es später (#465).
+            if d.path.as_deref().is_some_and(doc::is_wsl_path) {
+                d.ensure_loaded(&prefs);
+            } else {
+                d.ensure_loaded_now(&prefs);
+            }
+        }
+    }
+
     pub(crate) fn editor_text(&mut self, id: u64) -> Option<String> {
         let prefs = self.editor_prefs();
         let d = self.ed.docs.get_mut(&id)?;
@@ -1105,9 +1455,9 @@ impl super::App {
         d.text()
     }
 
-    /// Reiter eines Dokuments zeigen (wechselt in den Editor-Reiter) – für Agenten (`editor_open` mit `show`): die
+    /// Reiter eines Dokuments zeigen (wechselt in Fenster `window` in den Editor-Reiter) – für Agenten (`editor_open` mit `show`): die
     /// Teilung des Reiters wird die aktive, die Tastatur bekommt sein Textfeld aber nicht ([`EditorUi::end_agent`]).
-    pub(crate) fn editor_focus(&mut self, id: u64) -> bool {
+    pub(crate) fn editor_focus(&mut self, id: u64, window: u64) -> bool {
         if !self.ed.docs.contains_key(&id) {
             return false;
         }
@@ -1120,7 +1470,7 @@ impl super::App {
         } else {
             self.ed.panes.open(id);
         }
-        self.set_mode(super::titlebar::Mode::Editor);
+        self.set_mode_in(window, super::titlebar::Mode::Editor);
         self.ed.end_agent(mark);
         true
     }
@@ -1206,6 +1556,8 @@ impl super::App {
         let mut v = diff_menu::palette_entries(&self.ed, &prefs, self.settings.language, &next, &prev);
         // Auswahl und Kommentar (#394)
         v.extend(menu::palette_entries(&self.ed, &prefs, self.settings.language));
+        // Umwandeln (#558)
+        v.extend(convert::palette_entries(&self.ed, self.settings.language));
         v.into_iter().map(|(l, h, c)| (l, h, EditorAction(c))).collect()
     }
 

@@ -322,7 +322,8 @@ impl App {
                             let id = self.alloc_project_id();
                             let color = hub_color(id);
                             // Neue Projekte beginnen für Agenten gesperrt (#386).
-                            self.projects.push(Project { id, name: text, color, agent_access: crate::access::AgentAccess::LOCKED, ..Project::default() });
+                            // Ordner aus dem Kontextmenü „Als Projekt hinzufügen“ (#525) wird der Standardordner.
+                            self.projects.push(Project { id, name: text, color, folder: p.folder.clone(), agent_access: crate::access::AgentAccess::LOCKED, ..Project::default() });
                             actions.push(Action::SwitchProject(id));
                         }
                     }
@@ -834,7 +835,7 @@ impl OptsCheck {
 /// Speicher von egui, je `salt`). Linux-Pfade (WSL) sind in einer Sitzung, die nicht in WSL läuft, ungültig; als
 /// Standard und in Vorlagen erlaubt (gelten nur in WSL-Sitzungen).
 pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: &str, place: OptsPlace, target: &folder_picker::Target) -> OptsCheck {
-    use crate::claude_opts::{check_path, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
+    use crate::claude_opts::{check_path, form_issue, valid_autocompact, valid_budget, valid_name, valid_path, valid_system_prompt, valid_text, valid_tools, wsl_linux_path, PathIssue, MAX_DIRS};
     let cache_id = Id::new(("claude_more_paths", salt));
     let now = ctx.input(|i| i.time);
     let mut cache: PathCache = ctx.data(|d| d.get_temp(cache_id)).unwrap_or_default();
@@ -844,7 +845,7 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
             return Ok(());
         }
         if !valid_path(p) {
-            return Err(PathIssue::Invalid);
+            return Err(form_issue(p));
         }
         let key = (p.to_string(), dir);
         match cache.get(&key) {
@@ -860,7 +861,10 @@ pub(super) fn check_opts(ctx: &egui::Context, lang: Lang, o: &ClaudeOpts, salt: 
         let why = match r {
             Ok(()) => return None,
             Err(PathIssue::Invalid) => lang.t("kein absoluter lokaler Pfad (oder Zeichen \" % ! ^ & | < >)", "not an absolute local path (or contains \" % ! ^ & | < >)"),
-            Err(PathIssue::Network) => lang.t("Netzwerkpfade sind nicht erlaubt", "network paths are not allowed"),
+            Err(PathIssue::Network) => lang.t(
+                "Netzwerkfreigaben sind nicht erlaubt (WSL-Pfade wie \\\\wsl.localhost\\… und Laufwerke darauf schon)",
+                "network shares are not allowed (WSL paths like \\\\wsl.localhost\\… and drives mapped to them are)",
+            ),
             Err(PathIssue::Missing) if dir => lang.t("Ordner existiert nicht", "folder does not exist"),
             Err(PathIssue::Missing) => lang.t("Datei existiert nicht", "file does not exist"),
         };
@@ -1413,6 +1417,8 @@ pub(super) fn new_dialog_ui(
                             ui.label(lang.t("Fortsetzen nach Neustart", "Resume after restart"));
                             let r = session_settings::conv_combo(ui, "newdlg_conv", conv, lang);
                             dlg_mark(ui, "conv", &r);
+                            // Ziel des Tutorial-Schritts `claude.resume_own` (#535).
+                            let _ = r.spot(Spot::NewSessionResume);
                             ui.end_row();
                         },
                         |ui| {
@@ -1460,6 +1466,54 @@ pub(super) fn new_dialog_ui(
     out
 }
 
+/// Mehrzeiliges Feld „Startbefehl“ einer Sitzung (#422) im Dialog `salt` (Enter = neue Zeile, Strg+Enter bestätigt).
+pub(super) fn startup_edit(ui: &mut Ui, salt: &str, text: &mut String, lang: Lang) -> egui::Response {
+    let lines = text.lines().count().max(1) + usize::from(text.ends_with('\n'));
+    let r = ui.add(
+        egui::TextEdit::multiline(text)
+            .code_editor()
+            .hint_text(lang.t("z. B. npm run dev (optional, eine Zeile je Befehl)", "e.g. npm run dev (optional, one line per command)"))
+            .char_limit(crate::state::MAX_SESSION_STARTUP)
+            .desired_rows(lines.clamp(1, 4))
+            .desired_width(FIELD_W),
+    );
+    super::opts_tabs::multiline(ui, salt, &r);
+    r
+}
+
+/// Erklärung unter dem Feld „Startbefehl“ (#422).
+pub(super) fn startup_hint(lang: Lang) -> &'static str {
+    lang.t(
+        "Läuft bei jedem Start der Sitzung, auch nach einem Neustart von Paneldeck – jede Zeile wird mit Enter abgeschickt, nach dem Startbefehl des Profils. Leer = nichts.",
+        "Runs on every start of the session, also after Paneldeck restarts – each line is sent with Enter, after the profile's start command. Empty = nothing.",
+    )
+}
+
+/// Kästchen „Als Administrator starten“ (#533). Bestimmt das Profil es schon, ist es angehakt und gesperrt; ohne den Weg
+/// (Linux/macOS) gesperrt.
+fn admin_checkbox(ui: &mut Ui, admin: &mut bool, prof_admin: bool, elevated: bool, lang: Lang) -> egui::Response {
+    let enabled = elevated && !prof_admin;
+    let mut v = (*admin && elevated) || prof_admin;
+    let r = ui.add_enabled(enabled, egui::Checkbox::new(&mut v, lang.t("Als Administrator starten", "Start as administrator")));
+    if enabled {
+        *admin = v;
+    }
+    r
+}
+
+/// Hinweis unter dem Kästchen „Als Administrator starten“ (#533); `None` = keiner (nicht angehakt).
+fn admin_hint(admin: bool, prof_admin: bool, elevated: bool, lang: Lang) -> Option<&'static str> {
+    if !elevated {
+        Some(lang.t("Nur unter Windows (UAC-Abfrage).", "Windows only (UAC prompt)."))
+    } else if prof_admin {
+        Some(lang.t("Das gewählte Profil startet als Administrator.", "The selected profile starts as administrator."))
+    } else if admin {
+        Some(session_settings::admin_restart_hint(lang))
+    } else {
+        None
+    }
+}
+
 /// Anlage-Optionen aus dem Dialog „Neue Sitzung“ (mit Farbe, Tags und Notizen, #292).
 fn new_dialog_opts(d: &NewDialog) -> NewOpts {
     NewOpts {
@@ -1477,6 +1531,10 @@ fn new_dialog_opts(d: &NewDialog) -> NewOpts {
         color: d.own_color.then_some(d.color),
         tags: crate::templates::TplItem::clean_tags(&session_settings::parse_tags(&d.tags)),
         notes: d.notes.trim_end().to_string(),
+        // Eigener Startbefehl (#422): nur ohne Claude (das Feld ist dann ausgeblendet).
+        startup: if d.claude { String::new() } else { d.startup.clone() },
+        // Als Administrator (#533): nur ohne Claude (das Kästchen ist dann ausgeblendet).
+        admin: d.admin && !d.claude,
         ..NewOpts::default()
     }
 }
@@ -1539,6 +1597,21 @@ fn new_dialog_general(ui: &mut Ui, d: &mut NewDialog, shells: &[ShellSpec], prof
         }
         d.cwd = d.picker.value();
         ui.end_row();
+        if !d.claude {
+            // Als Administrator starten (#533): nur Terminals ohne Claude; unter Linux/macOS ausgegraut mit Hinweis.
+            let prof_admin = profiles.iter().any(|p| p.id == d.profile && p.admin);
+            ui.label("");
+            ui.vertical(|ui| {
+                let r = admin_checkbox(ui, &mut d.admin, prof_admin, crate::platform::process::ELEVATED, lang);
+                dlg_mark(ui, "admin", &r);
+                // Ziel des Tutorial-Schritts `data.admin` (#533).
+                let _ = r.spot(Spot::NewSessionAdmin);
+                if let Some(h) = admin_hint(d.admin, prof_admin, crate::platform::process::ELEVATED, lang) {
+                    hint_label(ui, h, style::dim(ui));
+                }
+            });
+            ui.end_row();
+        }
         ui.label(lang.t("Ordner im Baum", "Tree folder"));
         ui.add(egui::TextEdit::singleline(&mut d.group).hint_text(lang.t("z. B. Backend/API (leer = keiner)", "e.g. Backend/API (empty = none)")).desired_width(FIELD_W));
         ui.end_row();
@@ -1560,6 +1633,18 @@ fn new_dialog_general(ui: &mut Ui, d: &mut NewDialog, shells: &[ShellSpec], prof
         let r = super::opts_tabs::notes_edit(ui, "newdlg", &mut d.notes, FIELD_W);
         dlg_mark(ui, "notes", &r);
         ui.end_row();
+        if !d.claude {
+            // Eigener Startbefehl (#422): nur für Terminals ohne Claude.
+            ui.label(lang.t("Startbefehl", "Start command"));
+            let r = startup_edit(ui, "newdlg", &mut d.startup, lang);
+            dlg_mark(ui, "startup", &r);
+            // Ziel des Tutorial-Schritts `data.startup` (#422).
+            let _ = r.spot(Spot::NewSessionStartup);
+            ui.end_row();
+            ui.label("");
+            hint_label(ui, startup_hint(lang), style::dim(ui));
+            ui.end_row();
+        }
         if d.claude {
             // Git-Worktree anbieten, wenn der Ordner in einem Repository liegt (Prüfung nur bei Änderung des Pfads,
             // ohne git-Prozess pro Tastendruck; das echte Wurzelverzeichnis ermittelt erst das Anlegen).
@@ -1768,6 +1853,67 @@ mod layout_tests {
         assert_eq!(session_color(None, None, [7, 7, 7]), [7, 7, 7]);
     }
 
+    /// #422: Feld „Startbefehl“ nur für Terminals ohne Claude; der Wert erreicht die neue Sitzung, bei Claude nie.
+    #[test]
+    fn start_command_only_for_terminals_without_claude() {
+        let size = Vec2::new(1280.0, 720.0);
+        let ctx = egui::Context::default();
+        let mut d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        frame(&ctx, &mut d, size, 0.0, vec![]);
+        frame(&ctx, &mut d, size, 0.1, vec![]);
+        assert!(mark(&ctx, "startup", 0).is_some(), "Terminal: Feld sichtbar");
+        assert_eq!(new_dialog_opts(&d).startup, "", "Standard leer");
+        d.startup = "cd src\nnpm run dev".into();
+        assert_eq!(new_dialog_opts(&d).startup, "cd src\nnpm run dev");
+        let ctx = egui::Context::default();
+        let mut c = NewDialog::new("pwsh".into(), true, ClaudeOpts::default());
+        c.startup = "npm run dev".into();
+        frame(&ctx, &mut c, size, 0.0, vec![]);
+        frame(&ctx, &mut c, size, 0.1, vec![]);
+        assert!(mark(&ctx, "startup", 0).is_none(), "Claude-Sitzung: kein Feld");
+        assert_eq!(new_dialog_opts(&c).startup, "", "Claude-Sitzung: kein Startbefehl");
+    }
+
+    /// #533: Kästchen „Als Administrator starten“ nur für Terminals ohne Claude; ein Klick setzt es nur unter Windows,
+    /// der Wert erreicht die Anlage, bei Claude nie. Kein UAC: der Test legt keine Sitzung an.
+    #[test]
+    fn admin_checkbox_only_for_terminals_without_claude() {
+        let size = Vec2::new(1280.0, 720.0);
+        let ctx = egui::Context::default();
+        let mut d = NewDialog::new("pwsh".into(), false, ClaudeOpts::default());
+        frame(&ctx, &mut d, size, 0.0, vec![]);
+        frame(&ctx, &mut d, size, 0.1, vec![]);
+        let r = mark(&ctx, "admin", 0).expect("Terminal: Kästchen sichtbar");
+        assert!(!new_dialog_opts(&d).admin, "Standard aus");
+        let p = r.left_center() + Vec2::new(8.0, 0.0);
+        frame(&ctx, &mut d, size, 0.2, vec![Event::PointerMoved(p), Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        frame(&ctx, &mut d, size, 0.3, vec![Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        let elevated = crate::platform::process::ELEVATED;
+        assert_eq!(d.admin, elevated, "Klick setzt es nur, wo es den Weg gibt");
+        assert_eq!(new_dialog_opts(&d).admin, elevated);
+        d.admin = true;
+        d.claude = true;
+        assert!(!new_dialog_opts(&d).admin, "mit Claude nie");
+        let ctx = egui::Context::default();
+        let mut c = NewDialog::new("pwsh".into(), true, ClaudeOpts::default());
+        frame(&ctx, &mut c, size, 0.0, vec![]);
+        frame(&ctx, &mut c, size, 0.1, vec![]);
+        assert!(mark(&ctx, "admin", 0).is_none(), "Claude-Sitzung: kein Kästchen");
+    }
+
+    /// #533: Hinweise unter dem Kästchen – ohne Windows, Profil bestimmt es, angehakt; sonst keiner. Zweisprachig.
+    #[test]
+    fn admin_hint_explains_the_choice() {
+        for lang in [Lang::De, Lang::En] {
+            assert!(admin_hint(false, false, false, lang).is_some_and(|h| h.contains("Windows")));
+            assert!(admin_hint(true, false, false, lang).is_some_and(|h| h.contains("Windows")), "ohne Windows immer dieser Hinweis");
+            assert!(admin_hint(false, true, true, lang).is_some(), "Profil");
+            assert!(admin_hint(true, false, true, lang).is_some_and(|h| h.contains("UAC")), "angehakt: UAC und eigenes Fenster");
+            assert_eq!(admin_hint(false, false, true, lang), None);
+        }
+        assert_ne!(admin_hint(true, false, true, Lang::De), admin_hint(true, false, true, Lang::En));
+    }
+
     #[test]
     fn enter_creates_from_every_tab() {
         use super::super::opts_tabs::{self as tabs, Tab};
@@ -1837,6 +1983,7 @@ mod layout_tests {
         assert_eq!((ConvChoice::Resume.continue_last(), ConvChoice::Resume.mode()), (false, ResumeMode::Continue));
         assert_eq!((ConvChoice::ContinueLast.continue_last(), ConvChoice::ContinueLast.mode()), (true, ResumeMode::Continue));
         assert_eq!((ConvChoice::Pick.continue_last(), ConvChoice::Pick.mode()), (false, ResumeMode::Pick));
+        assert_eq!((ConvChoice::Own.continue_last(), ConvChoice::Own.mode()), (false, ResumeMode::Own));
         assert_eq!((ConvChoice::AlwaysNew.continue_last(), ConvChoice::AlwaysNew.mode()), (false, ResumeMode::Off));
         for c in ConvChoice::ALL {
             assert_eq!(ConvChoice::of(c.mode(), c.continue_last()), c);

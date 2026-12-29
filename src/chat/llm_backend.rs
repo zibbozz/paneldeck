@@ -63,6 +63,18 @@ pub struct Prepared {
     pub learn_vision: bool,
     /// llama.cpp (#404): Paneldeck startet den Server selbst; Adresse und Schlüssel kommen erst, wenn er bereit ist.
     pub managed: Option<crate::llm::llamacpp::manager::LaunchSpec>,
+    /// Agentenmodus (#328): Ordner, Schalter `CLAUDE.md`, Höchstgröße und der Text von `AGENTS.md`, der im Systemprompt
+    /// steht – `run` liest vor dem Senden neu und tauscht ihn bei einer Änderung aus.
+    pub notes: Option<(std::path::PathBuf, bool, usize, Option<String>)>,
+    /// Agentenmodus (#328): Datenordner mit `agent-prompt.md` – `run` liest die Vorlage im Hintergrund neu (gilt ab der
+    /// nächsten Anfrage).
+    pub prompt_dir: Option<std::path::PathBuf>,
+    /// Gedächtnis über Chats hinweg (#510): Datei, Ordner und der Abschnitt, der im Systemprompt steht – `run` liest vor
+    /// dem Senden neu und tauscht ihn bei einer Änderung aus.
+    pub memory: Option<(std::path::PathBuf, String, Option<String>)>,
+    /// Wissensdatenbank im Modus „automatisch“ (#458): Auszüge zur Frage (Text der letzten Nutzer-Nachricht) werden erst im
+    /// Thread gesucht und an den Systemprompt gehängt (Platz dafür ist in `sys_tokens` reserviert).
+    pub knowledge: Option<(crate::knowledge::api::TurnKnowledge, String)>,
 }
 
 /// Endpunkt eines Servers: llama.cpp bekommt einen Platzhalter (die Adresse vergibt Paneldeck beim Laden, #404).
@@ -136,8 +148,84 @@ pub fn system_prompt_variant(policy: &ToolPolicy, model: &str, cx: &TurnContext,
         let part = if v == super::master_prompt::Variant::Compact { super::plan::instructions_compact(phase, &names) } else { super::plan::instructions(phase, &names) };
         text = format!("{}\n\n{}", text.trim_end(), part);
     }
+    // Agentenmodus (#328): Vorlage des Hauptagenten bzw. Aufgabe des Subagenten, dazu `AGENTS.md` des Projekts.
+    if let Some(a) = &cx.agent_mode {
+        let part = match a.role {
+            super::agent_mode::AgentRole::Main => super::agent_mode::fill_prompt(&a.template, a.max_steps, &clean_field(&cx.project), &clean_field(&cx.folder)),
+            super::agent_mode::AgentRole::Sub(k) => k.prompt().to_string(),
+        };
+        text = format!("{}\n\n{}", text.trim_end(), part.trim());
+        if let Some(n) = agent_notes(cx) {
+            text = format!("{}\n\n{}", text.trim_end(), n.text);
+        }
+    }
+    // Wissensdatenbank im Werkzeug-Modus (#458): welche Datenbank, wie suchen, wie zitieren.
+    if let Some(part) = cx.knowledge.as_ref().and_then(|k| k.prompt_part()) {
+        text = format!("{}\n\n{part}", text.trim_end());
+    }
+    // Gedächtnis über Chats hinweg (#510): Notizen des Ordners, die von Modellen als nicht vertrauenswürdig gekennzeichnet.
+    if let Some(part) = cx.agent.memory.as_ref().and_then(super::memory::cached_part) {
+        text = format!("{}\n\n{part}", text.trim_end());
+    }
     let line = context_line(cx);
-    if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) }
+    let text = if line.is_empty() { text } else { format!("{}\n\n{line}", text.trim_end()) };
+    // Eigener Systemprompt (#479): vor dem Master-Prompt; die Durchsetzung der Regeln im Code bleibt davon unberührt.
+    match &cx.user_prompt {
+        Some(p) => {
+            let vars = crate::user_prompts::Vars::now(model, &cx.project, &cx.user_name, &p.name);
+            crate::user_prompts::compose(Some(p), &vars, &text)
+        }
+        None => text,
+    }
+}
+
+/// `AGENTS.md` (und mit Schalter `CLAUDE.md`) für diese Anfrage aus dem Zwischenspeicher (#328; liest nur beim ersten
+/// Mal von der Platte, danach prüft die Anfrage im Hintergrund auf Änderungen, [`refresh_notes`]).
+pub fn agent_notes(cx: &TurnContext) -> Option<super::agent_mode::ProjectNotes> {
+    let a = cx.agent_mode.as_ref()?;
+    let max = match a.role {
+        super::agent_mode::AgentRole::Main => super::agent_mode::AGENTS_MD_MAX,
+        super::agent_mode::AgentRole::Sub(k) => k.agents_md_max(),
+    };
+    super::agent_mode::project_notes_cached(&notes_folder(cx)?, a.claude_md, max)
+}
+
+/// Ordner, in dem `AGENTS.md` gesucht wird: der Projektordner des Chats (nur dort, nicht darüber).
+fn notes_folder(cx: &TurnContext) -> Option<std::path::PathBuf> {
+    cx.agent.root.clone().or_else(|| (!cx.folder.trim().is_empty()).then(|| std::path::PathBuf::from(cx.folder.trim())))
+}
+
+/// Im Hintergrund vor dem Senden (#328): hat sich `AGENTS.md` geändert, kommt die neue Fassung in den Systemprompt.
+fn refresh_notes(p: &mut Prepared) {
+    let Some((folder, claude, max, used)) = p.notes.take() else { return };
+    let fresh = super::agent_mode::project_notes(&folder, claude, max).map(|n| n.text);
+    if fresh == used {
+        return;
+    }
+    let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) else { return };
+    match (&used, &fresh) {
+        (Some(old), Some(new)) => sys.content = sys.content.replacen(old.as_str(), new, 1),
+        (Some(old), None) => sys.content = sys.content.replacen(old.as_str(), "", 1),
+        (None, Some(new)) => sys.content = format!("{}\n\n{new}", sys.content.trim_end()),
+        (None, None) => {}
+    }
+}
+
+/// Im Hintergrund vor dem Senden (#510): hat sich das Gedächtnis geändert (Nutzer, anderer Chat), kommt der neue Stand in
+/// den Systemprompt.
+fn refresh_memory(p: &mut Prepared) {
+    let Some((file, folder, used)) = p.memory.take() else { return };
+    let fresh = super::memory::fresh_part(&file, &folder);
+    if fresh == used {
+        return;
+    }
+    let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) else { return };
+    match (&used, &fresh) {
+        (Some(old), Some(new)) => sys.content = sys.content.replacen(old.as_str(), new, 1),
+        (Some(old), None) => sys.content = sys.content.replacen(old.as_str(), "", 1),
+        (None, Some(new)) => sys.content = format!("{}\n\n{new}", sys.content.trim_end()),
+        (None, None) => {}
+    }
 }
 
 /// Kurze Kontextzeile mit Projekt und Ordner des Chats (Englisch wie der Prompt; leer, wenn beides fehlt).
@@ -252,12 +340,12 @@ pub fn map_history_with(history: &[ChatMsg], imgs: Option<SendImages>) -> (Vec<C
         }
         let own_images: Vec<llm::ImagePart> = if mrole == store::Role::User { own.into_iter().map(|(_, p)| p).collect() } else { Vec::new() };
         if let Some(prev) = msgs.last_mut().filter(|p: &&mut ChatMessage| p.role == Role::User && r == Role::User) {
-            prev.content = if std::mem::take(&mut after_summary) {
-                super::compact::with_user_message(&prev.content, &m.content)
-            } else {
-                format!("{}\n\n{}", prev.content.trim_end(), m.content)
-            };
+            // Eine Zusammenfassung direkt hinter der Nutzer-Nachricht ihrer Runde (Schnitt mitten in einer Runde, #541) kommt
+            // als `<summary>`-Block dazu.
+            let body = if summary { super::compact::summary_block(&m.content) } else { m.content.clone() };
+            prev.content = if std::mem::take(&mut after_summary) { super::compact::with_user_message(&prev.content, &body) } else { format!("{}\n\n{body}", prev.content.trim_end()) };
             prev.images.extend(own_images);
+            after_summary = summary;
             continue;
         }
         after_summary = summary;
@@ -311,7 +399,7 @@ pub const CONTROL_SIMPLE_AUTO_CONTEXT: u32 = 32768;
 /// Schemas stehen in der Anfrage), sie passt also weiter in 32768 – Lesen bekommt wie vor #414 die volle Fassung, ohne
 /// dass hier eine Grenze nötig wäre.
 pub fn auto_context_cap(policy: &ToolPolicy) -> Option<u32> {
-    (policy.prompt_level() == McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
+    (policy.prompt_level() >= McpLevel::Control && !policy.expert).then_some(CONTROL_SIMPLE_AUTO_CONTEXT)
 }
 
 /// Plant den Prompt: voller Master-Prompt mit den eingeschalteten Teilen, Kontextlänge (ohne eigene Angabe nach
@@ -326,20 +414,25 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
     } else {
         policy
     };
-    let scale = if cx.token_scale.is_finite() { cx.token_scale.clamp(1.0, 4.0) } else { 1.0 };
+    let scale = super::context::budget_scale(cx.token_scale);
     let tokens_of = |tools: &[llm::ToolSpec]| if tools.is_empty() { 0 } else { llm::tokens::estimate_tokens(&serde_json::to_string(tools).unwrap_or_default()) };
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
     let mut system = system_prompt(policy, model, cx);
     // Die Werkzeug-Beschreibungen belegen ebenfalls Kontext.
     let mut tools = super::master_prompt::request_specs(policy, super::master_prompt::Variant::Full);
     let mut tool_tokens = tokens_of(&tools);
-    let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
+    // Wissensdatenbank im Modus „automatisch“ (#458): Platz für die Auszüge, die erst beim Senden dazukommen.
+    let kb_reserve = cx.knowledge.as_ref().map_or(0, |k| k.reserve_tokens());
+    let mut sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone())) + kb_reserve;
     // Ohne eigene Angabe: so viel Kontext, wie der volle Prompt und die Werkzeuge samt Platz für das Gespräch brauchen
     // (in echten Tokens). Ohne Werkzeuge (Stufe Aus, keine Werkzeug-Fähigkeit) bleibt es bei 8192.
     let mut ctx_len = server.request_context(model, policy.enabled().then_some(real(sys_tokens + tool_tokens)));
     // Obergrenze des automatischen Kontexts je Stufe/Modus (nur ohne eigene Angabe und nur, wo Paneldeck den Kontext
     // selbst bemisst – Ollama): passt die volle Fassung darunter nicht, gilt die Kurzfassung mit `more_tools`.
-    if let Some(cap) = auto_context_cap(policy).filter(|_| server.kind == llm::ServerKind::Ollama && server.user_context(model).is_none()) {
+    // Agentenmodus (#328): Ollama bekommt bis zur Länge des Modells, höchstens 131072 (eigene Angabe gilt vor).
+    if let Some(c) = server.agent_num_ctx(model).filter(|_| policy.agent_role.is_some()) {
+        ctx_len = c;
+    } else if let Some(cap) = auto_context_cap(policy).filter(|_| server.kind == llm::ServerKind::Ollama && server.user_context(model).is_none()) {
         ctx_len = ctx_len.min(cap);
     }
     // Passt der volle Prompt nicht gut in diesen Kontext (eigene kleine Angabe, OpenAI-kompatibler Server ohne
@@ -350,7 +443,7 @@ pub fn plan_prompt(server: &crate::llm::config::LlmServer, model: &str, policy: 
         // Nur Kern, nachgeladene und `more_tools` (#393); erlaubt bleibt alles aus `policy.specs()`.
         tools = super::master_prompt::request_specs(policy, variant);
         tool_tokens = tokens_of(&tools);
-        sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone()));
+        sys_tokens = llm::tokens::message_tokens(&ChatMessage::new(Role::System, system.clone())) + kb_reserve;
     }
     PromptPlan { system, tools, sys_tokens, tool_tokens, ctx_len, variant }
 }
@@ -382,7 +475,24 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     // Über `more_tools` nachgeladene Werkzeuge (#393) listet die Kurzfassung mit – nur, soweit die Regeln sie erlauben.
     // Stufe des Projekts (#386, Review 3.2.0): ein gesperrtes oder nur lesbares Projekt bekommt weder Schemas noch Doku
     // verbotener Werkzeuge, und der Prompt nennt die wirksame Stufe.
-    let policy = ToolPolicy::new(cfg.clone(), server.tools_supported(model), cx.expert).with_agent(cx.agent.clone()).with_loaded(super::more_tools::loaded(history)).with_project_cap(cx.project_cap);
+    let policy = ToolPolicy::new(cfg.clone(), server.tools_supported(model), cx.expert)
+        .with_agent(cx.agent.clone())
+        .with_loaded(super::more_tools::loaded(history))
+        .with_project_cap(cx.project_cap)
+        .with_agent_role(cx.agent_mode.as_ref().map(|a| a.role), cx.agent_mode.as_ref().is_some_and(|a| a.auto_edit));
+    // Agentenmodus (#328): `AGENTS.md` für den Systemprompt (aus dem Zwischenspeicher; vor dem Senden prüft `run`, ob sie
+    // sich geändert hat) – im Füllstand eigens ausgewiesen.
+    let notes = agent_notes(cx);
+    let notes_tokens = notes.as_ref().map_or(0, |n| n.tokens);
+    let notes_key = cx.agent_mode.as_ref().and_then(|a| {
+        let max = match a.role {
+            super::agent_mode::AgentRole::Main => super::agent_mode::AGENTS_MD_MAX,
+            super::agent_mode::AgentRole::Sub(k) => k.agents_md_max(),
+        };
+        notes_folder(cx).map(|f| (f, a.claude_md, max, notes.as_ref().map(|n| n.text.clone())))
+    });
+    // Gedächtnis (#510): der Abschnitt im Systemprompt (aus dem Zwischenspeicher); `run` prüft vor dem Senden auf Änderungen.
+    let memory_key = cx.agent.memory.as_ref().map(|m| (m.file.clone(), m.folder.clone(), super::memory::cached_part(m)));
     // Bilder (#357): an alle Modelle außer denen, die sicher keine lesen (unbekannt = versuchen; lehnt der Server ab,
     // merkt sich die App „keine Bilder“). Ohne Bildverständnis ein Hinweis, wenn die laufende Runde Bilder hat.
     let vision = server.vision_supported(model);
@@ -394,8 +504,12 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let image_note = (!send_images && history[round.min(history.len())..].iter().any(|m| logic::sendable(m) && !m.images.is_empty())).then(|| super::images::no_vision_note(lang, &super::images::suitable_models(&cx.servers)));
     // Alle Rechnungen in geschätzten Tokens: zählt der Server mehr als geschätzt (Faktor aus der letzten Antwort),
     // ist entsprechend weniger Platz.
-    let scale = if cx.token_scale.is_finite() { cx.token_scale.clamp(1.0, 4.0) } else { 1.0 };
+    // Zwei Faktoren (#540): `shown` (Abgleich mit dem Server, darf unter 1 fallen) für die Anzeige, `scale` (mit
+    // Sicherheitsabstand unter 1) für alles, was Platz bemisst – so läuft eine Anfrage nie über den echten Kontext.
+    let shown = super::context::display_scale(cx.token_scale);
+    let scale = super::context::budget_scale(cx.token_scale);
     let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
+    let real_shown = |n: usize| (n as f64 * shown as f64).ceil() as usize;
     let PromptPlan { system, tools, sys_tokens, tool_tokens, ctx_len, .. } = plan_prompt(server, model, &policy, cx);
     let mut messages = Vec::with_capacity(hist.len() + 1);
     messages.push(ChatMessage::new(Role::System, system));
@@ -427,10 +541,14 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let first = llm::tokens::first_turn(&messages);
     // Die Zusammenfassung (#359) bleibt wie der Systemprompt: fällt ihre Runde der Kürzung zum Opfer, kommt sie vor die
     // erste behaltene Nachricht (die Kürzung macht dafür Platz).
+    // (#541: Auch eine Zusammenfassung, die mit der Aufgabe ihrer Runde verschmolzen ist, bleibt, wenn diese Runde wegfällt.)
     let pinned = (start > first)
-        .then(|| origin.first().and_then(|&i| history.get(i)).filter(|m| m.summary.is_some() && !m.compacted))
-        .flatten()
-        .map(|m| super::compact::summary_block(&m.content));
+        .then(|| {
+            let kept_from = origin.get(start - first).copied()?;
+            let s = super::compact::active_summary(history).filter(|s| *s < kept_from)?;
+            Some(super::compact::summary_block(&history[s].content))
+        })
+        .flatten();
     if let Some(block) = &pinned {
         let extra = llm::tokens::estimate_tokens(block) + 16;
         start = start.max(llm::tokens::trim_to_budget(&messages, budget.saturating_sub(tool_tokens).saturating_sub(extra)));
@@ -439,8 +557,10 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let context_start = (start > first).then(|| origin.get(start - first).copied()).flatten();
     let mut messages = llm::tokens::visible(&messages, start);
     if let Some(block) = pinned {
-        if let Some(m) = messages.get_mut(first).filter(|m| m.role == Role::User) {
-            m.content = super::compact::with_user_message(&block, &m.content);
+        // Beginnt der behaltene Teil mit einer Antwort (Schnitt mitten in einer Runde, #541), steht der Block allein davor.
+        match messages.get_mut(first).filter(|m| m.role == Role::User) {
+            Some(m) => m.content = super::compact::with_user_message(&block, &m.content),
+            None => messages.insert(first.min(messages.len()), ChatMessage::new(Role::User, block)),
         }
     }
     // Plan-Runde (#358): die Regeln der Stufe zusätzlich an die letzte Nutzer-Nachricht (nur in der Anfrage) – kleine
@@ -455,18 +575,24 @@ fn build(meta: &ChatMeta, history: &[ChatMsg], cx: &TurnContext, with_key: bool)
     let num_ctx = ollama.then_some(ctx_len);
     // Ollama: die Antwort darf nur die Reserve nutzen, sonst schöbe sie den Anfang der Anfrage aus dem Kontext.
     let num_predict = ollama.then_some(ctx_len.saturating_sub(budget_real as u32).max(1));
-    let request = ChatRequest { model: model.to_string(), messages, tools, temperature: cfg.temperature, num_ctx, num_predict, max_tokens: None };
+    let id_slot = cx.agent_mode.as_ref().and_then(|a| a.slot).filter(|_| server.kind == llm::ServerKind::LlamaCpp);
+    let request = ChatRequest { model: model.to_string(), messages, tools, temperature: cfg.temperature, num_ctx, num_predict, max_tokens: None, id_slot };
     // Für die Anzeige in echten Tokens (mit dem Abgleich hochgerechnet).
     let parts = ContextParts {
-        system: real(sys_tokens),
-        tools: real(tool_tokens),
-        history: real(prompt_estimate.saturating_sub(sys_tokens + tool_tokens)),
+        system: real_shown(sys_tokens),
+        tools: real_shown(tool_tokens),
+        history: real_shown(prompt_estimate.saturating_sub(sys_tokens + tool_tokens)),
         max: ctx_len,
         reserve: ctx_len.saturating_sub(budget_real as u32),
         dropped: context_start.is_some(),
-        scale,
+        scale: shown,
+        notes: real_shown(notes_tokens),
     };
-    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed })
+    let knowledge = cx.knowledge.clone().filter(|k| k.mode == crate::knowledge::api::ChatMode::Auto).and_then(|k| {
+        let q = history.get(round).filter(|m| m.role == store::Role::User).map(|m| m.content.trim().to_string()).filter(|q| !q.is_empty())?;
+        Some((k, q))
+    });
+    Ok(Prepared { endpoint, request, context_start, note, context_notice, history_budget, prompt_estimate, parts, learn_vision, managed, notes: notes_key, prompt_dir: cx.agent_mode.as_ref().and(cx.agent.data_dir.clone()), knowledge, memory: memory_key })
 }
 
 /// Zusammenfassungs-Anfrage beim Kompaktieren (#359): dasselbe Modell und dieselbe Kontextlänge wie der Chat (Ollama lädt
@@ -493,8 +619,9 @@ pub fn prepare_summary(meta: &ChatMeta, req: &super::compact::SummaryRequest, cx
         num_ctx: ollama.then_some(req.ctx),
         num_predict: ollama.then_some(req.max_answer),
         max_tokens: (!ollama).then_some(req.max_answer),
+        id_slot: None,
     };
-    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed })
+    Ok(Prepared { endpoint, request, context_start: None, note: None, context_notice: None, history_budget: 0, prompt_estimate, parts: ContextParts::default(), learn_vision: false, managed, notes: None, prompt_dir: None, knowledge: None, memory: None })
 }
 
 /// llama.cpp (#404): Server laden bzw. auf ihn warten, dann Adresse und Schlüssel in den Endpunkt. `Err` = Text für
@@ -601,6 +728,26 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
     if let Some(n) = &p.context_notice {
         send(TurnEvent::ContextNotice(n.clone()));
     }
+    // Wissensdatenbank (#458): Auszüge zur Frage suchen (Platte, ggf. Einbettung über einen lokalen Server – darum hier im
+    // Thread) und an den Systemprompt hängen; die Oberfläche bekommt die Quellen für die Liste an der Antwort.
+    if let Some((mut k, q)) = p.knowledge.take() {
+        k.ctx.cancel = cancel.clone();
+        match crate::knowledge::api::auto_context(&k.ctx, &k.base.id, &q, k.auto_chunks) {
+            Ok(Some((text, sources))) => {
+                if let Some(sys) = p.request.messages.first_mut().filter(|m| m.role == Role::System) {
+                    sys.content = format!("{}\n\n{text}", sys.content.trim_end());
+                }
+                send(TurnEvent::Knowledge(sources));
+            }
+            Ok(None) => {}
+            Err((_, e)) => send(TurnEvent::Note(format!("{}: {e}", lang.t("Wissensdatenbank", "Knowledge base")))),
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return;
+        }
+    }
+    // Statistik (#328): Laden, erstes Token, Dauer – gemessen, falls der Server keine eigenen Zeiten meldet.
+    let load_start = std::time::Instant::now();
     // llama.cpp (#404): Server laden bzw. auf ihn warten („Modell wird geladen …“); er bleibt während der Antwort belegt.
     let _in_use = match p.managed.take() {
         Some(spec) => match ensure_managed(spec, &mut p.endpoint, &cancel, lang, |l| send(TurnEvent::Loading(l))) {
@@ -610,6 +757,17 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
         },
         None => None,
     };
+    let loaded_ms = load_start.elapsed().as_millis() as u64;
+    // Agentenmodus (#328): hat sich `AGENTS.md` geändert, geht die neue Fassung mit (hier im Hintergrund gelesen).
+    refresh_notes(&mut p);
+    refresh_memory(&mut p);
+    if let Some(d) = p.prompt_dir.take() {
+        super::agent_mode::load_prompt(&d);
+    }
+
+    let start = std::time::Instant::now();
+    let mut ttft: Option<u64> = None;
+    let mut server_times: Option<llm::ServerTimings> = None;
     let mut ended = false;
     let with_tools = !p.request.tools.is_empty();
     // Was kam an? Eine Antwort ohne Text und ohne Werkzeugaufruf wäre im Chat unsichtbar (#299).
@@ -618,10 +776,17 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
         llm::chat(t.as_ref(), &p.endpoint, &p.request, &cancel, &mut |ev| match ev {
             StreamEvent::Delta(d) => {
                 answered |= !d.trim().is_empty();
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 send(TurnEvent::Delta(d))
             }
+            StreamEvent::Timings(st) => server_times = Some(st),
             // Nur einmal melden: die Oberfläche braucht bloß „denkt nach“.
             StreamEvent::Thinking => {
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 if !thought {
                     thought = true;
                     send(TurnEvent::Thinking);
@@ -631,13 +796,24 @@ fn run(t: Arc<dyn Transport>, mut p: Prepared, cancel: Arc<AtomicBool>, tx: std:
             // „unknown_tool“/„forbidden“ von der Werkzeug-Schleife).
             StreamEvent::ToolCalls(calls) => {
                 answered |= !calls.is_empty();
+                if ttft.is_none() {
+                    ttft = Some(start.elapsed().as_millis() as u64);
+                }
                 for c in calls {
                     send(TurnEvent::ToolCall(store::ToolCall { id: c.id, name: c.name, arguments: c.arguments }));
                 }
             }
             StreamEvent::Done { prompt_tokens, completion_tokens, finish_reason } => {
                 ended = true;
+                // Eingabe-Tokens einschließlich des Zwischenspeichers des Servers (#540): llama.cpp meldet in `usage` je nach
+                // Version nur die neu verarbeiteten, `timings.cache_n` die übernommenen.
+                let prompt_tokens = super::agent_mode::prompt_with_cache(prompt_tokens, server_times.as_ref());
+                let measured = super::agent_mode::Measured { ttft_ms: ttft, total_ms: start.elapsed().as_millis() as u64, load_ms: (loaded_ms >= 100).then_some(loaded_ms), prompt_tokens, completion_tokens };
+                send(TurnEvent::Stats(super::agent_mode::stats_of(&measured, server_times.as_ref())));
+                // Ollama zählt nur neu verarbeitete Tokens – dort darf der Abgleich nicht unter 1 fallen.
+                send(TurnEvent::CountIncludesCache(p.endpoint.kind != llm::ServerKind::Ollama));
                 send(TurnEvent::Usage { prompt_tokens, completion_tokens });
+
                 let cut = finish_reason.as_deref() == Some("length");
                 if !answered {
                     // Leere Antwort: als Fehler mit „Wiederholen“, nie stilles Nichts.
@@ -1068,6 +1244,56 @@ mod tests {
         assert!(matches!(ev.get(1), Some(TurnEvent::Context(p)) if p.max == 8192 && p.reserve == 2048 && p.total() > 0), "dann die Aufteilung: {ev:?}");
         // Ollama: die Antwort bekommt nur die Reserve (25 % von 8192)
         assert!(seen.contains("\"num_predict\":2048"), "{seen}");
+    }
+
+    /// #540: llama.cpp meldet in `usage` nur die neu verarbeiteten Tokens, `timings.cache_n` die übernommenen – die Eingabe
+    /// zählt beides (Anzeige, Abgleich und Statistik der Antwort).
+    #[test]
+    fn usage_counts_the_prompt_tokens_taken_from_the_servers_cache() {
+        use crate::llm::http::{fake::{Canned, Fake}, Method};
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":3},\"timings\":{\"cache_n\":950,\"prompt_n\":50,\"prompt_ms\":10.0,\"predicted_n\":3,\"predicted_ms\":5.0}}\n\ndata: [DONE]\n\n";
+        let fake = Arc::new(Fake::default().with(Method::Post, "http://localhost:1234/v1/chat/completions", Canned::ok(body)));
+        let b = LlmBackend::with_transport(fake);
+        let h = b.start(&meta(), &[msg(store::Role::User, "hi")], &cx(vec![server("http://localhost:1234/v1", ServerKind::OpenAi)]), Arc::new(|| {}));
+        let mut ev = Vec::new();
+        while let Ok(e) = h.rx.recv_timeout(Duration::from_secs(20)) {
+            let end = matches!(e, TurnEvent::Done | TurnEvent::Error(_));
+            ev.push(e);
+            if end {
+                break;
+            }
+        }
+        assert!(ev.contains(&TurnEvent::Usage { prompt_tokens: Some(1000), completion_tokens: Some(3) }), "{ev:?}");
+        assert!(ev.contains(&TurnEvent::CountIncludesCache(true)), "{ev:?}");
+        let stats = ev.iter().find_map(|e| if let TurnEvent::Stats(s) = e { Some(s.clone()) } else { None }).expect("Statistik");
+        assert_eq!((stats.prompt_tokens, stats.cached_tokens), (Some(1000), Some(950)));
+    }
+
+    /// #540: Mit einem Abgleich unter 1 passt mehr Verlauf in die Anfrage – aber, in echten Tokens mit dem ungünstigsten
+    /// Faktor (der Abgleich selbst, höchstens um den Sicherheitsabstand zu hoch angesetzt), nie mehr als der echte Platz.
+    #[test]
+    fn a_calibrated_scale_below_one_never_lets_the_request_exceed_the_real_context() {
+        let mut s = server("http://localhost:1234/v1", ServerKind::OpenAi);
+        s.set_model_cfg(LlmModel { context_length: Some(4096), ..LlmModel::named("m1") });
+        let mut hist = Vec::new();
+        for i in 0..40 {
+            hist.push(msg(store::Role::User, &format!("question {i} {}", "q".repeat(200))));
+            hist.push(msg(store::Role::Assistant, &"a".repeat(300)));
+        }
+        let budget_real = 4096usize * 75 / 100;
+        let one = prepare(&meta(), &hist, &cx(vec![s.clone()])).unwrap();
+        for scale in [0.6f32, 0.7, 0.9, 1.0, 2.5] {
+            let mut c = cx(vec![s.clone()]);
+            c.token_scale = scale;
+            let p = prepare(&meta(), &hist, &c).unwrap();
+            // Was das Modell wirklich bekommt, geschätzt (ohne Abgleich) und mit dem Abgleich auf echte Tokens gebracht.
+            let est = p.prompt_estimate as f64;
+            assert!(est * scale as f64 <= budget_real as f64 + 8.0, "{scale}: {est} × {scale} > {budget_real}");
+            assert_eq!(p.parts.scale, scale, "die Anzeige rechnet mit dem Abgleich selbst");
+            if scale < 1.0 {
+                assert!(p.history_budget > one.history_budget, "{scale}: mehr Platz");
+            }
+        }
     }
 
     #[test]
@@ -1753,6 +1979,9 @@ mod tests {
                     match (level, expert) {
                         (McpLevel::Control, false) => assert_eq!((ctx, plan.variant), (32768, super::super::master_prompt::Variant::Compact), "{model}"),
                         (McpLevel::Control, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
+                        // Lesen im Expertenmodus: seit #460 (rund 3450 Tokens mehr lesende Werkzeuge) passt die volle Fassung
+                        // (rund 20,6k Tokens) nicht mehr in 32768 (Grenze 18432), sondern braucht 65536.
+                        (McpLevel::Read, true) => assert_eq!((ctx, plan.variant), (65536, super::super::master_prompt::Variant::Full), "{model}"),
                         _ => {
                             assert!(ctx <= 32768 && plan.variant == super::super::master_prompt::Variant::Full, "{model} {expert} {level:?}: {ctx} {:?}", plan.variant);
                             assert!(crate::llm::config::prompt_fits(32768, full + full_tools), "{model} {expert}: Lesen voll in 32768: {}", full + full_tools);
@@ -1776,11 +2005,13 @@ mod tests {
         // erkannte Länge kleiner: höchstens diese
         s.last_models[0].context_length = Some(4096);
         assert_eq!(prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap().request.num_ctx, Some(4096));
-        // eigene Angabe 8192: seit #393 (Kurzfassung nur mit Kern und `more_tools`) genug für Steuern – kein Hinweis
+        // eigene Angabe 16384: genug für Steuern – kein Hinweis. Vor #460 reichten dafür 8192 (Kurzfassung nur mit Kern und
+        // `more_tools`); seit #460 liegt die Kurzfassung knapp über der Grenze von 8192 (Prompt + 4096 Platz > 6144: mehr Fehlercodes wie
+        // `ownership_denied` und mehr Namen in der Liste von `more_tools`, rund 60 Tokens), die Zahl wird dort gemessen und nicht geküzt.
         s.last_models[0].context_length = Some(131_072);
-        s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(8192), ..LlmModel::named("m1") });
+        s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(16384), ..LlmModel::named("m1") });
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap();
-        assert_eq!((p.request.num_ctx, p.context_notice.as_deref()), (Some(8192), None));
+        assert_eq!((p.request.num_ctx, p.context_notice.as_deref()), (Some(16384), None));
         // eigene zu kleine Angabe: bleibt, aber mit Hinweis
         s.set_model_cfg(LlmModel { level: McpLevel::Control, level_chosen: true, context_length: Some(4096), ..LlmModel::named("m1") });
         let p = prepare(&meta(), &[msg(store::Role::User, "q")], &cx(vec![s.clone()])).unwrap();

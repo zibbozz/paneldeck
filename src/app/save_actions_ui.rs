@@ -843,6 +843,10 @@ impl App {
     ///
     /// Die Datei wird immer gespeichert, auch wenn eine Aktion scheitert. Hot Exit speichert nie (geht hier nicht durch).
     pub(crate) fn editor_save_with(&mut self, id: u64, path: Option<PathBuf>, origin: SaveOrigin) -> Result<(), String> {
+        // PDF-Reiter (#523): ganze Datei, atomar, keine Aktionen beim Speichern.
+        if let Some(r) = self.pdf_save_with(id, path.clone(), origin) {
+            return r;
+        }
         let lang = self.settings.language;
         let prefs = self.editor_prefs();
         let without = std::mem::take(&mut self.save_actions.without_next);
@@ -869,6 +873,18 @@ impl App {
         }
         // Vor dem Schreiben: Text-Aktionen der Regeln (ein rückgängig machbarer Schritt), dann schreiben.
         let list: Vec<Builtin> = plan.builtins.iter().map(|(b, ..)| b.clone()).collect();
+        // Review 3.5.0: *Formatieren* über den Sprachserver hält bei Strg+S und beim automatischen Speichern die
+        // Oberfläche nicht an – erst fragen, geschrieben wird mit der Antwort bzw. nach der Frist (`editor_tick`). Nur
+        // wenn *Formatieren* die erste Text-Aktion ist (sonst änderten die Aktionen davor den gefragten Stand); die
+        // übrigen Wege (Schließen, Alle speichern, Speichern unter, Agenten) warten wie bisher höchstens die Frist.
+        if matches!(origin, SaveOrigin::User | SaveOrigin::Autosave) && list.first() == Some(&Builtin::Format) && !self.ed.save_format_ready(id) {
+            if self.ed.save_format_waiting(id) {
+                return Ok(());
+            }
+            if self.ed.format_engine(id, &prefs, false) == crate::lsp::formatting::Engine::Server && self.ed.save_format_start(id, path.clone(), origin, prefs.smart_format.save_wait) {
+                return Ok(());
+            }
+        }
         let saved = self.ed.save_doc(id, path, &list, &prefs, lang, &keep_lines)?;
         let after = AfterWrite { plan, builtins: saved.builtins, target, origin };
         if saved.pending {

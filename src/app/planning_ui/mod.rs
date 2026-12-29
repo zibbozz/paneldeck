@@ -316,6 +316,13 @@ impl PlanUi {
     pub(super) fn invalidate(&mut self) {
         self.dirty = true;
         self.dash_invalidate();
+        // #554 A: Agenten ändern auch die Struktur (Boards, Sprints, Versionen, gespeicherte Filter, Suchschema)
+        self.boards.stale = true;
+        self.sprints.invalidate();
+        self.releases.invalidate();
+        self.search.schema.invalidate();
+        self.search.bar.filters.invalidate();
+        self.tq.invalidate_schema();
     }
 
     /// Reiter der Projektansicht als feste Kennung (Tutorial, #143).

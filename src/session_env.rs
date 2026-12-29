@@ -29,6 +29,12 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// Setzt (oder entfernt) eine dieser Variablen `CLAUDE_CONFIG_DIR`? Nur der Name zählt, auch bei geheimen – der Wert wird
+/// nie gelesen (#535: Claude legt seine Konversationen dann womöglich nicht unter `~/.claude` ab).
+pub fn names_config_dir(vars: &[EnvVar]) -> bool {
+    vars.iter().any(|v| v.name.trim().eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
+}
+
 /// Wie eine Variable wirkt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "lowercase")]
@@ -847,6 +853,17 @@ mod tests {
     use super::*;
     use crate::llm::secret::SecretError;
     use crate::state::Lang;
+
+    /// #535: `CLAUDE_CONFIG_DIR` zählt auch geheim oder zum Entfernen – erkannt nur am Namen.
+    #[test]
+    fn a_config_dir_is_recognised_by_name_only() {
+        let secret = EnvVar { name: "claude_config_dir".into(), secret: true, ..EnvVar::default() };
+        let remove = EnvVar { name: "CLAUDE_CONFIG_DIR".into(), remove: true, ..EnvVar::default() };
+        for v in [EnvVar::plain("CLAUDE_CONFIG_DIR", "x"), secret, remove] {
+            assert!(names_config_dir(&[EnvVar::plain("A", "1"), v]));
+        }
+        assert!(!names_config_dir(&[EnvVar::plain("A", "CLAUDE_CONFIG_DIR")]));
+    }
 
     fn fake_protect(v: &str) -> String {
         format!("ENC:{}", v.chars().rev().collect::<String>())

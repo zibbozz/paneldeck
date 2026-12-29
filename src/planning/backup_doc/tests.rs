@@ -1451,3 +1451,55 @@ fn lucide_icons_survive_the_backup_and_unknown_ones_do_not_stop_the_import() {
     let e = fails(&bad);
     assert!(format!("{e:?}").contains("IconInvalid"), "{e:?}");
 }
+
+#[test]
+fn import_details_and_the_external_id_field_survive_the_roundtrip() {
+    // Review #554: imported_at/resolved_at, Originalautor/-datum und die Feldart Externe Kennung (über `TemplateDoc`)
+    let fx = Fx::new();
+    let c = &fx.c;
+    let mut n = crate::planning::fields::NewField::new(fx.story, "Tracker", FieldKind::Text);
+    n.options = FieldOptions { external_id: Some(true), url_template: Some("https://t.example/i/{id}".into()), ..Default::default() };
+    let ext = crate::planning::fields::create_field(c, &n).unwrap();
+    let t = fx.mk(fx.story, "Imported");
+    update_ticket(c, t.id, &TicketUpdate { title: None, values: vec![(ext, json!("OLD-7"))] }, &Source::ui()).unwrap();
+    let at = |s: &str| chrono::NaiveDateTime::parse_from_str(s, crate::planning::provenance::ISO).unwrap();
+    let batch = crate::planning::history::next_batch(c).unwrap();
+    let agent = Source::agent("Importer");
+    crate::planning::provenance::mark_imported(c, t.id, &at("2024-03-01T00:00:00"), Some(&at("2024-03-05T10:00:00")), &agent, batch).unwrap();
+    crate::planning::comments::add_comment_original(c, t.id, "Old", Some("Jane Doe"), Some("2024-03-02T09:00:00"), &agent).unwrap();
+    let a = export_project(c, fx.project).unwrap();
+    let dt = a.tickets.iter().find(|x| x.title == "Imported").unwrap();
+    assert_eq!((dt.created_at.as_str(), dt.resolved_at.as_deref()), ("2024-03-01T00:00:00", Some("2024-03-05T10:00:00")));
+    assert!(dt.imported_at.is_some());
+    assert_eq!((dt.comments[0].original_author.as_deref(), dt.comments[0].original_date.as_deref()), (Some("Jane Doe"), Some("2024-03-02T09:00:00")));
+    assert!(dt.history.iter().any(|h| h.field == "imported"), "Verlaufseintrag des Imports");
+    let back = ProjectDoc::from_json(&a.to_json()).unwrap();
+    assert_eq!(back, a);
+    let c2 = fresh();
+    let res = import(&c2, &back);
+    assert_eq!(norm(export_project(&c2, res.project_id).unwrap()), norm(a.clone()));
+    // in der Datenbank: Spalten, Feldart, Link-Vorlage und Wert
+    let t2 = crate::planning::tickets::ticket_by_key(&c2, &t.key()).unwrap();
+    let info = crate::planning::provenance::import_info(&c2, t2.id).unwrap();
+    assert!(info.imported() && info.resolved_at.as_deref() == Some("2024-03-05T10:00:00"));
+    let f = crate::planning::fields::list_fields(&c2, t2.type_id).unwrap().into_iter().find(|f| f.is_external_id()).expect("Feldart überlebt die Vorlage");
+    assert_eq!(f.options.url_template.as_deref(), Some("https://t.example/i/{id}"));
+    assert_eq!(crate::planning::values::get_value(&c2, t2.id, &f).unwrap(), Some(json!("OLD-7")));
+    // ältere Fassung ohne die Angaben: geht, ohne Import-Kennzeichen
+    let mut old = back.clone();
+    let ot = ticket_mut(&mut old, "Imported");
+    (ot.imported_at, ot.resolved_at, ot.comments[0].original_author, ot.comments[0].original_date) = (None, None, None, None);
+    let text = old.to_json();
+    assert!(!text.contains("imported_at") && !text.contains("original_author"), "fehlende Angaben werden nicht geschrieben");
+    let c3 = fresh();
+    let res = import(&c3, &ProjectDoc::from_json(&text).unwrap());
+    let t3 = crate::planning::tickets::ticket_by_key(&c3, &format!("{}-{}", res.key, t.number)).unwrap();
+    assert!(!crate::planning::provenance::import_info(&c3, t3.id).unwrap().imported());
+    // Fremdeingabe: Originalautor mit täuschenden Zeichen oder ungültiges Datum wird abgelehnt
+    let mut bad = back.clone();
+    ticket_mut(&mut bad, "Imported").comments[0].original_author = Some("evil\u{202e}gpj".into());
+    assert_eq!(fails(&bad), BackupError::At(Where::Comment(t.number, 0), Problem::OriginalAuthor));
+    let mut bad = back.clone();
+    ticket_mut(&mut bad, "Imported").resolved_at = Some("gestern".into());
+    assert!(matches!(fails(&bad), BackupError::At(Where::Ticket(_), Problem::Timestamp(_))));
+}

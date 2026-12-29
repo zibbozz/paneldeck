@@ -178,7 +178,6 @@ pub(super) fn on_page(p: Page) -> impl Iterator<Item = &'static Item> {
 fn build() -> Vec<Item> {
     use Page::*;
     let win = cfg!(windows);
-    let mac = cfg!(target_os = "macos");
     let mut v = vec![
         // ---- Allgemein › Sprache & Start
         it(GeneralStart, "language", ("Sprache", "Language"), NO, &["deutsch", "english", "englisch", "german", "language"], Def::None),
@@ -231,32 +230,38 @@ fn build() -> Vec<Item> {
         )
         .risky(),
     ];
-    if !mac {
-        v.push(
-            it(
-                GeneralIntegration,
-                "context_menu",
-                if win { ("Explorer-Kontextmenü", "Explorer context menu") } else { ("Dateimanager: „In Paneldeck öffnen“", "File manager: “Open in Paneldeck”") },
-                if win {
-                    ("Rechtsklick auf Ordner: „In Paneldeck öffnen“ / „Mit Claude starten“", "Right-click a folder: “Open in Paneldeck” / “Start with Claude”")
-                } else {
-                    ("Rechtsklick auf Ordner in Dolphin und Nemo; in Nautilus unter „Skripte“. Ausschalten entfernt die Dateien wieder.", "Right-click a folder in Dolphin and Nemo; in Nautilus under “Scripts”. Turning it off removes the files again.")
-                },
-                &["rechtsklick", "right-click", "ordner", "folder", "kontextmenü", "context menu", "explorer"],
-                Def::A { modified: |a| a.win_context.is_mine(), reset: Some(App::reset_context_menu) },
-            )
-            .risky(),
-        );
-    }
+    // ---- Allgemein › Kontextmenü (#525)
+    v.push(
+        it(
+            GeneralContextMenu,
+            "context_menu",
+            ("Einträge der Gruppe „Paneldeck ▸“", "Entries of the group “Paneldeck ▸”"),
+            ("Jeder Eintrag einzeln; ein Eintrag erscheint nur, wenn er zur Auswahl passt. Neue Einträge sind aus.", "Each entry on its own; an entry only appears when it fits the selection. New entries are off."),
+            &["rechtsklick", "right-click", "ordner", "folder", "datei", "file", "kontextmenü", "context menu", "explorer", "finder", "dolphin", "nautilus", "nemo", "thunar", "vergleichen", "compare", "editor", "chat", "projekt", "project", "img2img", "pdf"],
+            Def::A { modified: |a| a.settings.context_menu.any_on(), reset: Some(App::reset_context_menu) },
+        )
+        .risky(),
+    );
+    v.push(
+        it(
+            GeneralContextMenu,
+            "ctx_profile_submenu",
+            ("„Terminal hier öffnen“ mit Profilen", "“Open terminal here” with profiles"),
+            ("Als Untermenü: Standard und jedes Terminal-Profil", "As a submenu: default and every terminal profile"),
+            &["profil", "profile", "untermenü", "submenu", "kontextmenü", "context menu"],
+            Def::A { modified: |a| a.settings.context_menu.profile_submenu, reset: Some(App::reset_ctx_profile_submenu) },
+        )
+        .risky(),
+    );
     if win {
         v.push(
             it(
-                GeneralIntegration,
-                "edit_context",
-                ("Explorer: „In Paneldeck-Editor öffnen“", "Explorer: “Open in Paneldeck editor”"),
-                ("Rechtsklick auf eine Datei öffnet sie in einem neuen Editor-Tab (alle Dateiarten)", "Right-click a file to open it in a new editor tab (all file types)"),
-                &["editor", "datei", "file", "kontextmenü", "context menu", "rechtsklick", "right-click"],
-                Def::A { modified: |a| a.editor_svc.edit_context.is_mine(), reset: Some(App::reset_edit_context) },
+                GeneralContextMenu,
+                "ctx_win11",
+                ("Im ersten Windows-11-Menü (experimentell)", "In the first Windows 11 menu (experimental)"),
+                ("Gruppe direkt im neuen Rechtsklickmenü statt unter „Weitere Optionen anzeigen“ (Paket, auf diesem Rechner signiert; Administratorrechte)", "Group directly in the new right-click menu instead of under “Show more options” (package signed on this computer; admin rights)"),
+                &["windows 11", "kontextmenü", "context menu", "weitere optionen", "more options", "experimentell", "experimental"],
+                Def::A { modified: |a| a.settings.context_menu.win11, reset: Some(App::reset_ctx_win11) },
             )
             .risky(),
         );
@@ -413,9 +418,16 @@ fn build() -> Vec<Item> {
         // ---- Editor › Allgemein
         it(EditorGeneral, "editor_font", ("Schrift", "Font"), ("Standard: die Terminalschrift", "Default: the terminal font"), &["font", "schriftart", "monospace"], f!(editor.font)),
         it(EditorGeneral, "large_file_mb", ("Große Dateien ab", "Large files from"), ("Ohne Minimap, Umbruch und Syntaxfarben; die Suche in Dateien überspringt sie", "Without minimap, wrapping and syntax colours; search in files skips them"), &["mb", "groß", "large", "minimap"], f!(editor.large_file_mb)),
+        it(EditorGeneral, "image_view", ("Bildansicht", "Image view"), ("Bilder (PNG, JPEG, GIF, WebP, SVG, TIFF …) öffnen in einer Ansicht zum Zoomen, Verschieben und Drehen statt als Text; es wird nichts verändert", "Open images (PNG, JPEG, GIF, WebP, SVG, TIFF …) in a view for zooming, panning and rotating instead of as text; nothing is changed"), &["bild", "image", "png", "jpg", "svg", "zoom", "gif"], f!(editor.views.image_view)),
+        it(EditorGeneral, "image_memory_mb", ("Speichergrenze für Bilder", "Memory limit for images"), ("0 = automatisch (kleinerer Wert aus 1 GB und einem Viertel des Arbeitsspeichers); größere Bilder öffnen nicht", "0 = automatic (the smaller of 1 GB and a quarter of the RAM); larger images do not open"), &["bild", "image", "speicher", "memory", "ram", "limit"], f!(editor.views.image_memory_mb)),
+        it(EditorGeneral, "md_mode", ("Markdown-Ansicht", "Markdown view"), ("Wie Markdown-Dateien öffnen: als Text, als Ansicht oder geteilt (Text und Ansicht nebeneinander); die Wahl über der Datei gilt je Datei und wird gemerkt", "How Markdown files open: as text, as a view or split (text and view side by side); the choice above the file applies per file and is remembered"), &["markdown", "md", "vorschau", "preview", "ansicht", "view", "geteilt", "split"], f!(editor.views.md_mode)),
+        it(EditorGeneral, "md_emoji", ("Emoji-Kürzel in Markdown", "Emoji shortcodes in Markdown"), ("`:smile:` und Co. erscheinen in der Markdown-Ansicht als Emoji", "`:smile:` and the like appear as emoji in the Markdown view"), &["markdown", "emoji", "shortcode", "kürzel"], f!(editor.views.md_emoji)),
+        it(EditorGeneral, "md_math", ("Formeln in Markdown", "Math in Markdown"), ("`$…$`, `$$…$$`, ```` ```math ````, `\\(…\\)` und `\\[…\\]` als Formeln erkennen (Geldbeträge wie $5 bleiben Text)", "Recognise `$…$`, `$$…$$`, ```` ```math ````, `\\(…\\)` and `\\[…\\]` as math (amounts like $5 stay text)"), &["markdown", "formel", "math", "latex", "tex", "katex"], f!(editor.views.md_math)),
+        it(EditorGeneral, "md_mermaid", ("Mermaid-Diagramme in Markdown", "Mermaid diagrams in Markdown"), ("```` ```mermaid ````-Blöcke als Diagramme erkennen", "Recognise ```` ```mermaid ```` blocks as diagrams"), &["markdown", "mermaid", "diagramm", "diagram", "flowchart"], f!(editor.views.md_mermaid)),
         it(EditorGeneral, "autosave", ("Automatisch speichern", "Autosave"), ("Nur Dateien, die es schon gibt; unbenannte Tabs nie", "Only files that already exist; never untitled tabs"), &["speichern", "save", "auto"], f!(editor.autosave)),
         it(EditorGeneral, "autosave_delay", ("Verzögerung", "Delay"), ("Nach der letzten Eingabe", "After the last change"), &["autosave", "automatisch speichern", "sekunden", "seconds"], f!(editor.autosave_delay_ms)),
         it(EditorGeneral, "menu_bar", ("Menüleiste", "Menu bar"), ("Datei · Bearbeiten · Auswahl · Ansicht · Format über jeder Teilung", "File · Edit · Selection · View · Format above every split"), &["menü", "menu"], f!(editor.menu_bar)),
+        it(EditorGeneral, "pdf_author", ("PDF: Autor von Anmerkungen", "PDF: annotation author"), ("Name in neuen PDF-Anmerkungen; leer = ohne Namen", "Name in new PDF annotations; empty = no name"), &["pdf", "autor", "author", "anmerkung", "annotation", "kommentar", "comment"], f!(editor.pdf.author)),
         it(
             EditorGeneral,
             "multi_cursor",
@@ -466,6 +478,31 @@ fn build() -> Vec<Item> {
         .risky(),
         // ---- Editor › Smart-Modus
         it(EditorSmart, "smart_auto_complete", ("Vervollständigen von selbst", "Complete automatically"), ("Nach Auslösezeichen und 2 Wortzeichen; Strg+Leertaste geht immer", "After trigger characters and 2 word characters; Ctrl+Space always works"), &["completion", "vervollständigen", "autocomplete", "lsp"], f!(editor.smart.auto_complete)),
+        it(EditorSmart, "smart_hover", ("Hover nach Ruhe der Maus", "Hover after the mouse rests"), ("Diagnose und Dokumentation in einem Popup (Größe mit der Maus am Rand ziehen); das Kürzel geht immer", "Diagnostic and documentation in one popup (drag its edge to resize); the shortcut always works"), &["hover", "tooltip", "dokumentation", "documentation", "maus", "mouse", "ms", "lsp"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.hover != d.editor.smart.hover || s.editor.smart.hover_delay_ms != d.editor.smart.hover_delay_ms || s.editor.smart.hover_width != d.editor.smart.hover_width || s.editor.smart.hover_height != d.editor.smart.hover_height),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.hover = d.editor.smart.hover;
+                s.editor.smart.hover_delay_ms = d.editor.smart.hover_delay_ms;
+                s.editor.smart.hover_width = d.editor.smart.hover_width;
+                s.editor.smart.hover_height = d.editor.smart.hover_height;
+            })),
+        }),
+        it(EditorSmart, "smart_signature", ("Signaturhilfe von selbst", "Signature help automatically"), ("Nach den Auslösezeichen des Servers, z. B. „(“; Strg+Umschalt+Leertaste geht immer", "After the server's trigger characters, e.g. “(”; Ctrl+Shift+Space always works"), &["signature", "signatur", "parameter", "argumente", "arguments", "lsp"], f!(editor.smart.signature_auto)),
+        it(EditorSmart, "smart_go_to_usages", ("Strg+Klick auf Deklaration zeigt Verwendungen", "Ctrl+click on a declaration shows usages"), ("Strg+Klick und F12 auf der Deklaration eines Symbols zeigen dessen Verwendungen (eine: Sprung, mehrere: Liste), auf einer Verwendung geht es zur Deklaration; aus = immer zur Definition", "Ctrl+click and F12 on a symbol's declaration show its usages (one: jump, several: list); on a usage they go to the declaration; off = always to the definition"), &["usages", "verwendungen", "deklaration", "declaration", "strg+klick", "ctrl+click", "gehe zu", "go to", "f12", "lsp"], f!(editor.smart.go_to_usages)),
+        it(EditorSmart, "smart_outline_follow", ("Gliederung folgt dem Cursor", "Outline follows the cursor"), ("Der Reiter „Gliederung“ im linken Bereich hebt das Symbol am Cursor hervor und rollt hin; aus = er zeigt nur die Liste", "The “Outline” tab in the left panel highlights the symbol at the cursor and scrolls to it; off = it only shows the list"), &["outline", "gliederung", "symbole", "symbols", "cursor", "folgt", "follow", "lsp"], f!(editor.smart.outline_follow)),
+        it(EditorSmart, "smart_quick_fix", ("Glühbirne der Quick-Fixes", "Quick-fix light bulb"), ("Am Rand der Cursorzeile, wenn der Server dort einen Quick-Fix hat; Code-Aktionen nach dieser Ruhe des Cursors. Strg+. geht immer", "In the gutter of the cursor line when the server has a quick fix there; code actions after the cursor rests this long. Ctrl+. always works"), &["quick fix", "quick-fix", "glühbirne", "light bulb", "code action", "code-aktion", "lsp", "ms"], Def::S {
+            modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.quick_fix_bulb != d.editor.smart.quick_fix_bulb || s.editor.smart.code_action_delay_ms != d.editor.smart.code_action_delay_ms),
+            reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                s.editor.smart.quick_fix_bulb = d.editor.smart.quick_fix_bulb;
+                s.editor.smart.code_action_delay_ms = d.editor.smart.code_action_delay_ms;
+            })),
+        }),
+        it(EditorSmart, "smart_emmet", ("Emmet mit Tab", "Emmet with Tab"), ("Tab expandiert eine Abkürzung vor dem Cursor (z. B. ul>li*3 oder m10) in HTML, XML, PHP, CSS, SCSS, Less (und Vue, Svelte, Sass); sonst bleibt Tab normal. Braucht den Smart-Modus und das Sprachpaket; Standard aus", "Tab expands an abbreviation before the cursor (e.g. ul>li*3 or m10) in HTML, XML, PHP, CSS, SCSS, Less (and Vue, Svelte, Sass); otherwise Tab stays normal. Needs Smart mode and the language pack; default off"), &["emmet", "tab", "abkürzung", "abbreviation", "expandieren", "expand", "html", "css", "snippet", "lsp"], f!(editor.smart.emmet)),
+        it(EditorSmart, "smart_format_wait",("Beim Speichern auf den Server warten", "Wait for the server on save"), ("Höchstens so lange formatiert der Sprachserver bei der Aktion „Formatieren“; ist er langsamer, wird unformatiert gespeichert", "At most this long the language server formats for the “Format” action; if it is slower, the file is saved unformatted"), &["format on save", "beim speichern formatieren", "formatieren", "format", "timeout", "zeitgrenze", "ms", "lsp"], f!(editor.smart.format_save_wait_ms)),
+        it(EditorSmart, "smart_highlight", ("Vorkommen hervorheben", "Highlight occurrences"), ("Steht der Cursor auf einem Symbol, markiert der Sprachserver alle Vorkommen in der Datei: Lesen, Schreiben und sonstige Treffer in verschiedenen Farben", "With the cursor on a symbol the language server marks all its occurrences in the file: reads, writes and other matches in different colours"), &["highlight", "hervorheben", "vorkommen", "occurrences", "usages", "verwendungen", "symbol", "lsp"], f!(editor.smart.document_highlight)),
+        it(EditorSmart, "smart_linked_editing", ("HTML-Tags gemeinsam umbenennen", "Rename HTML tags together"), ("Wer den Namen des Start-Tags ändert, ändert den des End-Tags mit (HTML, JSX …, wenn der Server es kann)", "Changing the name of a start tag changes the end tag too (HTML, JSX …, if the server supports it)"), &["linked editing", "tags", "html", "jsx", "xml", "umbenennen", "rename", "lsp"], f!(editor.smart.linked_editing)),
+        it(EditorSmart, "smart_on_type_formatting", ("Formatieren beim Tippen", "Format while typing"), ("Der Sprachserver richtet nach bestimmten Zeichen (z. B. }, ; oder Enter) die Zeile bzw. den Block aus – ein Schritt mit dem getippten Zeichen rückgängig; nur bei einem Cursor, standardmäßig aus", "After certain characters (e.g. }, ; or Enter) the language server fixes the line or block – undone in one step with the typed character; with one cursor only, off by default"), &["on type", "format on type", "beim tippen", "formatieren", "format", "typing", "lsp"], f!(editor.smart.on_type_formatting)),
+        it(EditorSmart, "smart_color_preview", ("Farbvorschau", "Colour preview"), ("Kleines Farbkästchen vor Farbwerten wie #ff8800 oder rgb(…) in CSS, SCSS und anderen Sprachen; ein Klick öffnet den Farbwähler", "A small colour swatch before colour values such as #ff8800 or rgb(…) in CSS, SCSS and other languages; a click opens the colour picker"), &["color", "colour", "farbe", "farbwähler", "picker", "vorschau", "preview", "css", "hex", "rgb", "lsp"], f!(editor.smart.color_preview)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),
@@ -503,7 +540,94 @@ fn build() -> Vec<Item> {
                 })),
             },
         ),
+        it(
+            EditorSmart,
+            "smart_formatters",
+            ("Formatierer je Sprache", "Formatter per language"),
+            ("Automatisch (Sprachserver, JSON/XML eingebaut), Sprachserver oder eingebaut", "Automatic (language server, JSON/XML built-in), language server or built-in"),
+            &["formatter", "formatierer", "formatieren", "format", "json", "xml", "server", "lsp"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.formatter != d.editor.smart.formatter),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| s.editor.smart.formatter = d.editor.smart.formatter.clone())),
+            },
+        ),
         it(EditorSmart, "smart_trust", ("Vertrauenswürdige Ordner", "Trusted folders"), ("Entziehen beendet die Server dort sofort", "Revoking stops the servers there at once"), &["trust", "vertrauen", "ordner", "folder", "sicherheit", "security"], Def::None),
+        it(EditorSmart, "smart_project", ("Server des Projekts", "Project servers"), ("Antworten auf „Projektversion verwenden?“ je Ordner; Entziehen beendet sie sofort", "Answers to “Use the project version?” per folder; revoking stops them at once"), &["project", "projekt", "node_modules", "venv", ".venv", "vendor", "composer", "npm", "version", "trust", "vertrauen", "sicherheit", "security"], Def::None),
+        // ---- Editor › KI-Vervollständigung (#397)
+        it(EditorAi, "ai_enabled", ("KI-Vervollständigung", "AI completion"), ("Vorschläge nach einer Tipp-Pause; Standard aus", "Suggestions after a typing pause; off by default"), &["ki", "ai", "inline", "ghost", "geistertext", "copilot", "vervollständigen", "completion", "llm"], f!(editor.ai.enabled)),
+        it(EditorAi, "ai_server", ("Server", "Server"), ("Aus Modelle → Server & Modelle; einer für alle Dateien", "From Models → Servers & models; one for all files"), &["server", "ollama", "lm studio", "llama.cpp", "vllm", "llm"], f!(editor.ai.server)),
+        it(EditorAi, "ai_model", ("Modell", "Model"), ("FIM-fähige Modelle sind markiert; andere gehen mit Warnung", "FIM-capable models are marked; others work with a warning"), &["modell", "model", "fim", "fill in the middle", "coder", "insert"], f!(editor.ai.model)),
+        it(EditorAi, "ai_api", ("Endpunkt", "Endpoint"), ("Ollama /api/generate, OpenAI /v1/completions oder llama.cpp /infill", "Ollama /api/generate, OpenAI /v1/completions or llama.cpp /infill"), &["endpoint", "endpunkt", "api", "infill", "completions", "generate", "suffix"], f!(editor.ai.api)),
+        it(EditorAi, "ai_test", ("FIM testen", "Test FIM"), ("Schickt eine kleine Lücke an den Server", "Sends a small gap to the server"), &["test", "testen", "prüfen", "check", "fim"], Def::None),
+        it(EditorAi, "ai_delay", ("Tipp-Pause", "Typing pause"), ("So lange nach dem letzten Tastendruck wird gefragt (100–2000 ms)", "The request goes out this long after the last key press (100–2000 ms)"), &["pause", "verzögerung", "delay", "ms", "tippen", "typing"], f!(editor.ai.delay_ms)),
+        it(
+            EditorAi,
+            "ai_context",
+            ("Kontext in Tokens", "Context in tokens"),
+            ("Nur die aktuelle Datei, vor und nach dem Cursor; höchstens die Kontextlänge des Modells", "Only the current file, before and after the cursor; at most the model's context length"),
+            &["kontext", "context", "tokens", "davor", "danach", "before", "after"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.before_tokens != d.editor.ai.before_tokens || s.editor.ai.after_tokens != d.editor.ai.after_tokens),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.before_tokens = d.editor.ai.before_tokens;
+                    s.editor.ai.after_tokens = d.editor.ai.after_tokens;
+                })),
+            },
+        ),
+        it(
+            EditorAi,
+            "ai_limits",
+            ("Länge eines Vorschlags", "Length of a suggestion"),
+            ("Höchstens so viele Zeilen und Tokens", "At most this many lines and tokens"),
+            &["zeilen", "lines", "tokens", "leerzeile", "empty line", "länge", "length"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| {
+                    let (a, b) = (&s.editor.ai, &d.editor.ai);
+                    (a.max_lines, a.max_tokens, a.stop_at_empty_line) != (b.max_lines, b.max_tokens, b.stop_at_empty_line)
+                }),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.max_lines = d.editor.ai.max_lines;
+                    s.editor.ai.max_tokens = d.editor.ai.max_tokens;
+                    s.editor.ai.stop_at_empty_line = d.editor.ai.stop_at_empty_line;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_shortcut", ("Von Hand anfragen", "Request manually"), ("Kürzel „Editor: KI-Vorschlag anfragen“ (Standard: keins), auch mitten in der Zeile", "Shortcut “Editor: request AI suggestion” (default: none), also in the middle of a line"), &["kürzel", "shortcut", "taste", "key", "manuell", "manual"], Def::None),
+        it(
+            EditorAi,
+            "ai_exclude",
+            ("Ausgeschlossene Dateien", "Excluded files"),
+            ("Standard: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* und was .gitignore ausschließt; der Datenordner nie", "Default: .env, .env.*, *.pem, *.key, id_*, *.p12, *.pfx, *.kdbx, *.asc, *.gpg, .npmrc, .pypirc, .netrc, _netrc, credentials*, secrets.* and what .gitignore excludes; never the data folder"),
+            &["ausschluss", "exclude", "gitignore", "env", "pem", "key", "geheim", "secret", "datenschutz", "privacy"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.ai.exclude != d.editor.ai.exclude || s.editor.ai.exclude_gitignored != d.editor.ai.exclude_gitignored),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.ai.exclude = d.editor.ai.exclude.clone();
+                    s.editor.ai.exclude_gitignored = d.editor.ai.exclude_gitignored;
+                })),
+            },
+        ),
+        it(EditorAi, "ai_hint_hosts", ("Bestätigte Server", "Confirmed servers"), ("Server außerhalb dieses Rechners, für die der Hinweis „Dateiinhalt geht an …“ bestätigt ist", "Servers outside this computer for which the hint “file content goes to …” was confirmed"), &["hinweis", "hint", "host", "netzwerk", "network", "lan", "datenschutz", "privacy"], f!(editor.ai.hint_hosts)),
+        // ---- Editor › Sprachpaket (#368)
+        it(EditorPack, "pack_folder", ("Ordner und Kennung", "Folder and ID"), ("Wo das Sprachpaket liegt, Kennung des Pakets; Warnung bei einem unbekannten Format", "Where the language pack lives, the pack ID; warning for an unknown format"), &["langpack", "sprachpaket", "ordner", "folder", "version", "kennung"], Def::None),
+        it(EditorPack, "pack_style", ("Stilprüfungen der eigenen Server", "Style checks of the own servers"), ("paneldeck-ls: z. B. fehlendes @echo off, Pfade ohne Anführungszeichen (Standard aus)", "paneldeck-ls: e.g. missing @echo off, unquoted paths (off by default)"), &["style", "stil", "lint", "paneldeck-ls", "batch"], f!(editor.smart.langpack.style)),
+        it(
+            EditorPack,
+            "pack_tools",
+            ("Werkzeuge", "Tools"),
+            ("Version, Herkunft, Version prüfen, eigener Pfad; Formatierer und Linter einschalten", "Version, origin, check version, own path; switch on formatters and linters"),
+            &["prettier", "phpstan", "sqruff", "linter", "formatter", "node", "php", "version", "pfad", "path"],
+            Def::S {
+                modified: Arc::new(|s: &Settings, d: &Settings| s.editor.smart.langpack.enabled != d.editor.smart.langpack.enabled || s.editor.smart.langpack.tool_paths != d.editor.smart.langpack.tool_paths),
+                reset: Some(Arc::new(|s: &mut Settings, d: &Settings| {
+                    s.editor.smart.langpack.enabled = d.editor.smart.langpack.enabled.clone();
+                    s.editor.smart.langpack.tool_paths = d.editor.smart.langpack.tool_paths.clone();
+                })),
+            },
+        ),
+        it(EditorPack, "pack_system_tools", ("Installierte Programme", "Installed programs"), ("ISCC, makensis, Au3Check, Tidy – nicht im Paket, Standard aus", "ISCC, makensis, Au3Check, Tidy – not in the pack, off by default"), &["iscc", "makensis", "au3check", "tidy", "compiler"], Def::None),
+        it(EditorPack, "pack_own_tools", ("Eigene Werkzeuge", "Own tools"), ("Eigene Formatierer/Linter (tool-definitions.json)", "Own formatters/linters (tool-definitions.json)"), &["tool-definitions", "eigene", "own", "linter", "formatter", "sarif", "regex"], Def::None),
+        it(EditorPack, "pack_rules", ("Regel-Browser", "Rule browser"), ("Regeln je Projekt; mit eigener Konfiguration nur lesend", "Rules per project; read-only with an own configuration"), &["rules", "regeln", "ruff", "biome", "shellcheck", "phpstan", "phpcs", "mago", "sqruff", "checkmake", "clang-tidy"], Def::None),
         // ---- Editor › Vergleich
         it(EditorDiff, "change_markers", ("Änderungsmarken am Rand", "Change markers in the gutter"), ("Hinzugefügte, geänderte und entfernte Zeilen; nicht in großen Dateien", "Added, modified and removed lines; not in large files"), &["gutter", "rand", "marken", "markers", "git", "diff"], f!(editor.change_markers)),
         it(EditorDiff, "marker_base", ("Grundlage der Marken", "Markers compare with"), ("git: nicht gestagt und gestagt in eigenen Farben; außerhalb eines Repositorys die gespeicherte Datei", "git: unstaged and staged in their own colours; outside a repository the saved file"), &["git", "head", "index", "staged"], f!(editor.marker_base)),
@@ -570,6 +694,26 @@ fn build() -> Vec<Item> {
             Def::A { modified: |a| a.hooks_global, reset: Some(App::reset_hooks_global) },
         )
         .risky(),
+        it(
+            ClaudeHooks,
+            "claude_statusline",
+            ("Nutzung in der Seitenleiste", "Usage in the sidebar"),
+            (
+                "Zeigt die Limits (5 Stunden, 7 Tage) oben in der Seitenleiste und Kontext und Modell an jeder Claude-Sitzung. Trägt Paneldeck als Statuszeile in ~/.claude/settings.json ein; die bisherige Statuszeile läuft unverändert weiter und wird beim Ausschalten wiederhergestellt. Gilt auch für von Paneldeck gestartete Claude-Sitzungen in WSL, ab deren nächstem Start (über die Einstellungsdatei, die Paneldeck Claude mitgibt; in der Distribution wird nichts geändert, deine eigene Statuszeile dort läuft weiter).",
+                "Shows the limits (5 hours, 7 days) at the top of the sidebar and context and model on every Claude session. Registers Paneldeck as the status line in ~/.claude/settings.json; your current status line keeps running unchanged and is restored when you switch this off. Also applies to Claude sessions that Paneldeck starts in WSL, from their next start (through the settings file Paneldeck passes to Claude; nothing is changed inside the distribution, and your own status line there keeps running).",
+            ),
+            &["statusline", "statuszeile", "status line", "limit", "limits", "kontext", "context", "modell", "model", "5h", "7d", "nutzung", "usage", "settings.json"],
+            Def::A { modified: |a| a.statusline_on, reset: Some(App::reset_statusline) },
+        )
+        .risky(),
+        it(
+            ClaudeHooks,
+            "claude_context_tokens",
+            ("Kontext als Token anzeigen", "Show context as tokens"),
+            ("Statt Prozent steht an der Sitzungszeile die Zahl der Token (123.456 / 1.000.000). Ein Klick auf den Wert in der Seitenleiste schaltet ebenfalls um.", "Instead of a percentage the session row shows the token count (123,456 / 1,000,000). Clicking the value in the sidebar toggles it too."),
+            &["kontext", "context", "token", "tokens", "prozent", "percent", "statuszeile", "statusline"],
+            f!(claude_context_tokens),
+        ),
         // ---- Modelle
         it(
             ModelsServers,
@@ -595,6 +739,56 @@ fn build() -> Vec<Item> {
             ("Das Modell fasst ältere Nachrichten zusammen; Schwelle und Sicherheitsfenster", "The model summarises older messages; threshold and safety window"),
             &["compact", "kompaktieren", "zusammenfassung", "summary", "kontext", "context", "/compact"],
             f!(chat_compact),
+        ),
+        it(
+            ModelsPrompts,
+            "system_prompts",
+            ("Systemprompts der Chats", "System prompts for chats"),
+            ("Eigene Systemprompts für lokale Chats: Bibliothek, Standard je Modell, Import und Export, Platzhalter", "Your own system prompts for local chats: library, default per model, import and export, placeholders"),
+            &["systemprompt", "system prompt", "prompt", "persona", "rolle", "role", "platzhalter", "placeholder", "import", "export", "bibliothek", "library", "name", "user"],
+            fm!(chat_user_name),
+        ),
+        it(
+            ModelsAgent,
+            "chat_agent",
+            ("Agentenmodus der Chats", "Agent mode in chats"),
+            ("Subagenten gleichzeitig, Modell je Art, CLAUDE.md zusätzlich lesen, Vorlage des Agenten-Prompts (agent-prompt.md)", "Subagents at the same time, model per type, also read CLAUDE.md, template of the agent prompt (agent-prompt.md)"),
+            &["agent", "agentenmodus", "agent mode", "subagent", "subagenten", "agents.md", "claude.md", "parallel", "gleichzeitig", "agent-prompt.md", "prompt", "vorlage", "template", "platzhalter", "placeholder"],
+            f!(chat_agent),
+        ),
+        it(
+            ModelsMemory,
+            "chat_memory",
+            ("Gedächtnis über Chats hinweg", "Memory across chats"),
+            ("Notizen je Ordner für spätere lokale Chats (chat-memory im Datenordner): ansehen, bearbeiten, löschen; Modelle dürfen Notizen hinzufügen. Standardmäßig aus.", "Notes per folder for later local chats (chat-memory in the data folder): view, edit, delete; models may add notes. Off by default."),
+            &["memory", "gedächtnis", "notizen", "notes", "save_memory", "erinnern", "remember", "claude.md", "chat-memory"],
+            fm!(chat_memory),
+        )
+        .risky(),
+        it(
+            ModelsHooks,
+            "chat_hooks",
+            ("Hooks vor und nach Werkzeugaufrufen", "Hooks before and after tool calls"),
+            ("Eigene Befehle vor oder nach Werkzeugaufrufen lokaler Chats (JSON über stdin, Zeitgrenze); blockieren kann ein Hook, freigeben nie. Standardmäßig aus.", "Your own commands before or after tool calls of local chats (JSON on stdin, time limit); a hook can block, never approve. Off by default."),
+            &["hooks", "hook", "pretooluse", "posttooluse", "vorher", "before", "nachher", "after", "formatieren", "format", "befehl", "command"],
+            fm!(chat_hooks),
+        )
+        .risky(),
+        it(
+            ModelsKnowledge,
+            "knowledge",
+            ("Wissensdatenbank", "Knowledge base"),
+            ("Bücher und Dokumente durchsuchbar für Chats und Agenten (offline); Einbettungsmodell, Abschnitte je Frage. Standardmäßig aus.", "Books and documents searchable for chats and agents (offline); embedding model, chunks per question. Off by default."),
+            &["rag", "wissensdatenbank", "knowledge", "bücher", "books", "pdf", "epub", "embedding", "einbettung", "bge-m3", "vektor", "vector"],
+            f!(knowledge),
+        ),
+        it(
+            ModelsImages,
+            "image_gen",
+            ("Bilderzeugung", "Image generation"),
+            ("stable-diffusion.cpp auf diesem Rechner (offline): Programm und Build, Entladen im Leerlauf, Speicherprüfung, Modellordner, Galerie in der Vollsicherung", "stable-diffusion.cpp on this computer (offline): program and build, idle unload, memory check, model folders, gallery in the full backup"),
+            &["bilder", "images", "bilderzeugung", "image generation", "stable diffusion", "sd.cpp", "sd-server", "sd-cli", "flux", "sdxl", "lora", "vae", "leerlauf", "idle", "modellordner", "model folder", "comfyui", "a1111", "galerie", "gallery", "sicherung", "backup"],
+            f!(image_gen),
         ),
         // ---- Agenten › Zugriff
         it(
@@ -634,7 +828,7 @@ fn build() -> Vec<Item> {
         it(AgentsEditor, "agent_open", ("Agenten dürfen Dateien öffnen", "Agents may open files"), ("Neuer Tab; nur lokale Pfade, nie Netzwerk-/UNC-Pfade oder Geräte", "New tab; local paths only, never network/UNC paths or devices"), &["editor_open", "editor", "öffnen", "open"], f!(editor.agent_open)).risky(),
         it(AgentsEditor, "agent_edit", ("Agenten dürfen offene Dateien bearbeiten", "Agents may edit open files"), ("Ungespeichert, als „vom Agenten“ markiert, rückgängig machbar", "Unsaved, marked “by agent”, can be undone"), &["editor_edit", "editor", "bearbeiten", "edit"], f!(editor.agent_edit)).risky(),
         it(AgentsEditor, "agent_save", ("Agenten dürfen speichern", "Agents may save"), ("Nur offene Dateien, die es schon gibt; unbenannte Tabs speichert nur du", "Only open files that already exist; only you save untitled tabs"), &["editor_save", "editor", "speichern", "save"], f!(editor.agent_save)).risky(),
-        it(AgentsEditor, "agent_format", ("Agenten dürfen formatieren", "Agents may format"), ("format_file: offene JSON/XML-Dateien; Prüfen geht ab „Nur lesen“ ohne Schalter", "format_file: open JSON/XML files; validating works from “Read only” without a switch"), &["format_file", "editor", "formatieren", "format"], f!(editor.agent_format)).risky(),
+        it(AgentsEditor, "agent_format", ("Agenten dürfen formatieren", "Agents may format"), ("format_file (offene Dokumente, im Smart-Modus über den Sprachserver) und fix_all (Korrekturen des Sprachservers); Prüfen und get_diagnostics gehen ab „Nur lesen“ ohne Schalter", "format_file (open documents, in smart mode through the language server) and fix_all (the language server's fixes); validating and get_diagnostics work from “Read only” without a switch"), &["format_file", "fix_all", "get_diagnostics", "editor", "formatieren", "format", "korrekturen", "fixes"], f!(editor.agent_format)).risky(),
         it(AgentsEditor, "agent_selections", ("Agenten sehen die Auswahlen", "Agents see the selections"), ("editor_read nennt deine Cursor und Auswahlen (ab „Nur lesen“)", "editor_read reports your cursors and selections (from “Read only”)"), &["editor_read", "editor", "cursor", "auswahl", "selection"], f!(editor.agent_selections)).risky(),
         // ---- Agenten › Einrichten & Systemprompt
         it(
@@ -652,7 +846,29 @@ fn build() -> Vec<Item> {
         it(DataBackup, "backup_interval", ("Intervall", "Interval"), ("Stunden zwischen automatischen Sicherungen (0 = keine automatische Sicherung)", "Hours between automatic backups (0 = no automatic backup)"), &["sicherung", "backup", "automatisch", "automatic", "stunden", "hours"], f!(backup_interval_hours)),
         it(DataBackup, "backup_keep", ("Behaltene Kopien", "Copies to keep"), ("Zusätzlich zur Datenbank selbst; manuelle Sicherungen zählen nicht mit", "Besides the database itself; manual backups do not count"), &["sicherung", "backup", "kopien", "copies"], f!(backup_keep)),
         it(DataBackup, "backup_dir", ("Ordner", "Folder"), ("Wo die Sicherungen liegen; „Jetzt sichern“", "Where the backups are; “Back up now”"), &["sicherung", "backup", "ordner", "folder", "jetzt sichern", "back up now", "--backup-dir"], f!(backup_dir)),
-        it(DataRestore, "backups_list", ("Vorhandene Sicherungen", "Existing backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(DataRestore, "backups_list", ("Datenbank-Sicherungen", "Database backups"), ("Wiederherstellen beendet Paneldeck und spielt die Sicherung beim nächsten Start ein", "Restoring quits Paneldeck and applies the backup at the next start"), &["wiederherstellen", "restore", "sicherung", "backup"], Def::None),
+        it(
+            DataBackup,
+            "full_backup",
+            ("Komplett-Sicherung", "Full backup"),
+            (
+                "Kopie des ganzen Datenordners (Einstellungen, Sitzungen, Chats, Datenbank …) außerhalb des Programmordners, je Datenordner ein Unterordner",
+                "Copy of the whole data folder (settings, sessions, chats, database …) outside the program folder, one subfolder per data folder",
+            ),
+            &["sicherung", "backup", "komplett", "full", "datenordner", "data folder", "paneldeck-backups", "täglich", "daily", "jetzt sichern", "back up now"],
+            f!(data_backup),
+        ),
+        it(
+            DataRestore,
+            "full_backups_list",
+            ("Komplett-Sicherungen", "Full backups"),
+            (
+                "Wiederherstellen sichert zuerst den aktuellen Stand, startet neu und spielt die Sicherung ein, bevor etwas geladen wird",
+                "Restoring backs up the current state first, restarts and applies the backup before anything is loaded",
+            ),
+            &["wiederherstellen", "restore", "komplett", "full", "sicherung", "backup", "datenordner", "data folder", "vor update", "before update"],
+            Def::None,
+        ),
         it(DataMaintenance, "db_care", ("Datenbankpflege", "Database care"), ("Prüfen, verdichten, reparieren, retten – auf der Wartungsseite", "Check, compact, repair, rescue – on the maintenance page"), &["prüfen", "check", "verdichten", "compact", "reparieren", "repair", "retten", "rescue", "wartung", "maintenance", "datenbank", "database"], Def::None),
         it(
             DataMaintenance,
@@ -679,6 +895,7 @@ fn build() -> Vec<Item> {
         it(AboutTutorial, "tutorial", ("Tutorial", "Tutorial"), ("Geführte Schritte in der echten Oberfläche", "Guided steps in the real interface"), &["tour", "hilfe", "help", "kapitel", "chapters", "was ist neu", "what's new"], Def::None),
         it(AboutTutorial, "tutorial_whats_new", ("„Was ist neu“ von selbst starten", "Start “What's new” by itself"), ("Nach einem Update die Tour „Was ist neu“ starten (aus: nur ein Hinweis in der Seitenleiste)", "Start the “What's new” tour after an update (off: just a hint in the sidebar)"), &["tour", "update", "was ist neu", "what's new"], f!(tutorial_whats_new)),
         it(AboutLicenses, "licenses", ("Lizenzen", "Licenses"), ("Lizenzen der verwendeten Bibliotheken (THIRD_PARTY.md)", "Licenses of the libraries used (THIRD_PARTY.md)"), &["lizenz", "license", "third party", "drittanbieter", "open source", "mit"], Def::None),
+        it(AboutLicenses, "licenses_langpack", ("Sprachpaket", "Language pack"), ("Lizenzen der Werkzeuge im Sprachpaket (langpack\\LICENSES.txt)", "Licenses of the tools in the language pack (langpack\\LICENSES.txt)"), &["langpack", "sprachpaket", "gpl", "epl", "lizenz", "license"], Def::None),
     ]);
     // Tastenkürzel: eine Zeile je Kürzel (Name in beiden Sprachen, Standardbelegung als Stichwort).
     for (id, _) in crate::keys::DEFAULTS {
@@ -1133,7 +1350,7 @@ mod tests {
     #[test]
     fn risky_entries_ask_first() {
         // Auch selbst eingegebene Listen (ein Klick würde sie sonst ohne Rückfrage löschen).
-        for k in ["remember_sessions", "mcp_level", "autostart", "hooks_global", "osc52_copy", "agent_open", "claude_defaults_access", "language_map", "language_modes", "search_exclude", "prices"] {
+        for k in ["remember_sessions", "mcp_level", "autostart", "hooks_global", "claude_statusline", "osc52_copy", "agent_open", "claude_defaults_access", "language_map", "language_modes", "search_exclude", "prices"] {
             assert!(item(k).is_some_and(|i| i.risky), "{k} fragt nach");
         }
         assert!(item("opacity").is_some_and(|i| !i.risky && i.resettable()));

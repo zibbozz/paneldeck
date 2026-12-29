@@ -101,7 +101,9 @@ fn draw_rows(ui: &mut Ui, cx: &BodyCx, rows: &[TicketRow], total: i64, columns: 
                 ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.bg_fill.gamma_multiply(0.7));
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            paint_row(ui, rect, &cols, &widths, row, lang);
+            let cut = paint_row(ui, rect, &cols, &widths, row, lang);
+            // Gekürzter Titel: voller Text beim Überfahren (#423)
+            let resp = crate::afford::FullTip::full_tip(resp, cut, &format!("{}  {}", row.key, row.title), "");
             if cx.interactive && resp.clicked() {
                 events.push(Event::OpenTicket(row.id));
             }
@@ -123,7 +125,9 @@ pub fn date_text(ts: &str, lang: Lang) -> String {
     ts.get(..10).and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).map(|d| logic::short_date(d, lang)).unwrap_or_default()
 }
 
-fn paint_row(ui: &Ui, rect: Rect, cols: &[&ColInfo], widths: &[f32], row: &TicketRow, lang: Lang) {
+/// Zeichnet eine Zeile; `true`, wenn der Titel in seiner Spalte abgeschnitten ist.
+fn paint_row(ui: &Ui, rect: Rect, cols: &[&ColInfo], widths: &[f32], row: &TicketRow, lang: Lang) -> bool {
+    let mut cut = false;
     let base = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let dim = style::dim(ui);
     let done = row.status_category == Some(StatusCategory::Done);
@@ -143,6 +147,7 @@ fn paint_row(ui: &Ui, rect: Rect, cols: &[&ColInfo], widths: &[f32], row: &Ticke
                 p.text(Pos2::new(cell.left() + 22.0, cy), Align2::LEFT_CENTER, &row.type_name, FontId::proportional(12.5), text_col);
             }
             "summary" => {
+                cut = crate::afford::is_clipped(crate::afford::text_width(ui, &row.title, FontId::proportional(13.0)), *w);
                 p.text(left, Align2::LEFT_CENTER, &row.title, FontId::proportional(13.0), text_col);
             }
             "status" => {
@@ -189,6 +194,7 @@ fn paint_row(ui: &Ui, rect: Rect, cols: &[&ColInfo], widths: &[f32], row: &Ticke
         }
         x += w + CELL_GAP;
     }
+    cut
 }
 
 // ------------------------------------------------------------------ Zahlen und Diagramm
@@ -313,7 +319,8 @@ fn draw_projects(ui: &mut Ui, cx: &BodyCx, list: &[ProjectRow], events: &mut Vec
             painter.text(Pos2::new(rect.left() + 22.0, rect.center().y), Align2::LEFT_CENTER, &p.key, FontId::monospace(12.0), color_of(&p.color));
             painter.text(Pos2::new(rect.left() + 70.0, rect.center().y), Align2::LEFT_CENTER, &p.name, FontId::proportional(13.0), ui.visuals().text_color());
             painter.text(Pos2::new(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, p.tickets.to_string(), FontId::proportional(12.5), style::dim(ui));
-            if cx.interactive && resp.on_hover_text(lang.t("Zum Projekt wechseln", "Go to the project")).clicked() {
+            let cut = crate::afford::is_clipped(70.0 + crate::afford::text_width(ui, &p.name, FontId::proportional(13.0)), rect.width() - 46.0);
+            if cx.interactive && crate::afford::FullTip::full_tip(resp, cut, &format!("{}  {}", p.key, p.name), lang.t("Zum Projekt wechseln", "Go to the project")).clicked() {
                 events.push(Event::JumpProject(p.id));
             }
         }

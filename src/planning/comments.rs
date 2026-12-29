@@ -22,12 +22,25 @@ pub struct Comment {
     /// Wer ihn geschrieben hat (#386): Agenten dürfen nur Kommentare mit Herkunft „Agent“ ändern oder löschen.
     pub origin: Origin,
     pub origin_detail: Option<String>,
+    /// Import (#554): Autor im Fremdsystem (Freitext, nicht vertrauenswürdig) und Originaldatum (`JJJJ-MM-TTTHH:MM:SS`).
+    pub original_author: Option<String>,
+    pub original_date: Option<String>,
 }
 
-const COLS: &str = "id, ticket_id, body, created_at, updated_at, origin, origin_detail";
+const COLS: &str = "id, ticket_id, body, created_at, updated_at, origin, origin_detail, original_author, original_date";
 
 fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Comment> {
-    Ok(Comment { id: r.get(0)?, ticket_id: r.get(1)?, body: r.get(2)?, created_at: r.get(3)?, updated_at: r.get(4)?, origin: Origin::parse(&r.get::<_, String>(5)?), origin_detail: r.get(6)? })
+    Ok(Comment {
+        id: r.get(0)?,
+        ticket_id: r.get(1)?,
+        body: r.get(2)?,
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+        origin: Origin::parse(&r.get::<_, String>(5)?),
+        origin_detail: r.get(6)?,
+        original_author: r.get(7)?,
+        original_date: r.get(8)?,
+    })
 }
 
 pub fn get_comment(conn: &Connection, id: i64) -> TRes<Comment> {
@@ -60,13 +73,13 @@ fn excerpt(s: &str) -> String {
 pub(crate) fn raw_insert(conn: &Connection, c: &Comment, source: &Source, batch: i64) -> TRes<i64> {
     if c.id > 0 {
         conn.execute(
-            "INSERT INTO comments (id, ticket_id, body, created_at, updated_at, origin, origin_detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![c.id, c.ticket_id, c.body, c.created_at, c.updated_at, c.origin.as_str(), c.origin_detail],
+            "INSERT INTO comments (id, ticket_id, body, created_at, updated_at, origin, origin_detail, original_author, original_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![c.id, c.ticket_id, c.body, c.created_at, c.updated_at, c.origin.as_str(), c.origin_detail, c.original_author, c.original_date],
         )?;
     } else {
         conn.execute(
-            "INSERT INTO comments (ticket_id, body, created_at, updated_at, origin, origin_detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![c.ticket_id, c.body, c.created_at, c.updated_at, c.origin.as_str(), c.origin_detail],
+            "INSERT INTO comments (ticket_id, body, created_at, updated_at, origin, origin_detail, original_author, original_date) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![c.ticket_id, c.body, c.created_at, c.updated_at, c.origin.as_str(), c.origin_detail, c.original_author, c.original_date],
         )?;
     }
     let id = if c.id > 0 { c.id } else { conn.last_insert_rowid() };
@@ -98,12 +111,27 @@ pub(crate) fn raw_set_body(conn: &Connection, id: i64, body: &str, source: &Sour
 
 /// Legt einen Kommentar an (Text nicht leer, höchstens [`MAX_COMMENT_CHARS`] Zeichen).
 pub fn add_comment(conn: &Connection, ticket_id: i64, body: &str, source: &Source) -> TRes<(i64, TicketOp)> {
+    add_comment_original(conn, ticket_id, body, None, None, source)
+}
+
+/// Wie [`add_comment`], mit Originalautor und -datum aus einem Import (#554; vom Aufrufer geprüft, nur Anzeige).
+pub fn add_comment_original(conn: &Connection, ticket_id: i64, body: &str, original_author: Option<&str>, original_date: Option<&str>, source: &Source) -> TRes<(i64, TicketOp)> {
     atomic(conn, || {
         get_ticket(conn, ticket_id)?;
         let body = clean_body(body)?;
         let now = super::common::now();
         let batch = history::next_batch(conn)?;
-        let c = Comment { id: 0, ticket_id, body, created_at: now.clone(), updated_at: now, origin: Origin::of(source), origin_detail: super::access::origin_detail(source) };
+        let c = Comment {
+            id: 0,
+            ticket_id,
+            body,
+            created_at: now.clone(),
+            updated_at: now,
+            origin: Origin::of(source),
+            origin_detail: super::access::origin_detail(source),
+            original_author: original_author.map(str::to_string),
+            original_date: original_date.map(str::to_string),
+        };
         let id = raw_insert(conn, &c, source, batch)?;
         Ok((id, TicketOp::Comment { comment: get_comment(conn, id)?, present: true, source: source.clone() }))
     })

@@ -35,18 +35,10 @@ Alle Schalter stehen unter *Einstellungen → Allgemein → Desktop-Integration*
 - **Bei der Anmeldung starten** (standardmäßig aus): ein LaunchAgent `~/Library/LaunchAgents/io.github.zibbozz.paneldeck.plist` (Instanzen mit `--profile`/`--data-dir` bekommen eine eigene Datei), der Paneldeck bei der nächsten Anmeldung minimiert startet. macOS meldet „Hintergrundobjekt hinzugefügt“ und führt ihn unter *Systemeinstellungen → Allgemein → Anmeldeobjekte*. Ausschalten entfernt die Datei wieder (eine Datei ohne die Paneldeck-Markierung wird nie angefasst). Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort (App Translocation) läuft, lässt er sich nicht einschalten – die App zuerst nach *Programme* ziehen.
 - **Benachrichtigungen** (standardmäßig an) laufen über `osascript`. Weil die App nicht signiert ist, erscheinen sie unter dem Namen **„Skript-Editor“**; erlauben (oder abschalten) unter *Systemeinstellungen → Mitteilungen → Skript-Editor*.
 - **Dateidialoge** (Export, Import, Ordner wählen) sind die von macOS.
-- **Finder: „In Paneldeck öffnen“** richtet Paneldeck in 2.5.0 nicht selbst ein. Als Schnellaktion lässt es sich in zwei Minuten anlegen:
-  1. *Automator* öffnen → *Neues Dokument* → **Schnellaktion**.
-  2. Oben: *Arbeitsablauf empfängt aktuelle* **Ordner** in **Finder**.
-  3. Die Aktion **Shell-Skript ausführen** hinzufügen, *Eingabe übergeben:* **als Argumente**, und eintragen:
-     ```sh
-     for f in "$@"; do /Applications/Paneldeck.app/Contents/MacOS/paneldeck --open "$f"; done
-     ```
-     (für „Mit Claude starten“ stattdessen `--claude --open`).
-  4. Als „In Paneldeck öffnen“ sichern. Es erscheint per Rechtsklick auf einen Ordner unter *Schnellaktionen* (bzw. *Dienste*). Ein laufendes Paneldeck öffnet den Ordner als neue Sitzung.
+- **Finder: Kontextmenü** *(seit 3.11.0, experimentell, bis es auf einem Mac getestet ist)*: Die Schalter unter *Einstellungen → Allgemein → Kontextmenü* ([Einträge](windows-integration.md#explorer-kontextmenü)) schreiben je Eintrag eine **Schnellaktion** nach `~/Library/Services` (Name „Paneldeck – …“; Rechtsklick → *Schnellaktionen* bzw. *Dienste*). Unterschiede: Der Finder zeigt keine Gruppe – jeder Eintrag steht einzeln mit dem Präfix „Paneldeck –“; die Dateiarten legt jede Schnellaktion fest (Ordner, PDFs, Bilder oder alle Dateien), die Anzahl prüft Paneldeck nach dem Klick. Eine Schnellaktion ohne Paneldeck-Markierung wird nie überschrieben oder entfernt. Solange Paneldeck aus dem Disk-Image oder einem verschobenen Ort läuft, lässt sich nichts einschalten – die App zuerst nach *Programme* ziehen. Eine vor 3.11.0 von Hand angelegte Schnellaktion (Automator, „Shell-Skript ausführen“ mit `--open`) übernimmt der erste Start, wenn sie dieses Paneldeck startet.
 
 ## Tastatur
-Paneldeck nutzt die Mac-Tasten (ab 3.5.0): Jedes App-Kürzel nimmt **Cmd**, wo Windows und Linux Strg nehmen, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit den Mac-Symbolen (`⇧⌘T`).
+Paneldeck nutzt die Mac-Tasten (ab 4.1.0): Jedes App-Kürzel nimmt **Cmd**, wo Windows und Linux Strg nehmen, und Menüs, Tooltips und *Einstellungen → Tastenkürzel* zeigen sie mit den Mac-Symbolen (`⇧⌘T`).
 - **Ctrl bleibt Ctrl**, wo es auf dem Mac dieselbe Taste ist: Ctrl+Tab / Ctrl+Umschalt+Tab (nächste/vorige Sitzung bzw. Reiter), Ctrl+Leertaste (Vervollständigen) und im Terminal alles für das Programm (Ctrl+C bricht ab, Ctrl+R, Ctrl+A …).
 - **Terminal:** Cmd kommt nie beim Programm an. ⌘C kopiert die Auswahl (ohne Auswahl passiert nichts), ⌘V fügt ein, ⌘-Klick öffnet Links und Pfade. **Option tippt Zeichen** (Option+L = `@`, Option+7 = `|` auf deutschen Tastaturen) – es ist kein Meta.
 - **Editor:** ⌘S, ⌘Z/⇧⌘Z, ⌘F, ⌘A … wie in jeder Mac-App; ⌘←/→ Zeilenanfang/-ende, ⌘↑/↓ Anfang/Ende der Datei, ⌥←/→ und ⌥⌫ wortweise, Ctrl+A/E Zeilenanfang/-ende. **Ersetzen ist ⌥⌘F** (⌘H blendet die App aus).
@@ -76,7 +68,7 @@ Die Ketten-Regeln schützen vor gelenkten Agenten (Prompt Injection), nicht vor 
 - **Experimentell**, nicht signiert, nicht notarisiert.
 - Fenster: Paneldeck zeichnet seine eigene Titelleiste mit den Fensterknöpfen rechts (wie unter Windows), nicht die macOS-„Ampel“.
 - Tastatur: Option lässt sich noch nicht auf Meta umstellen; ⌘V fügt nur Text ein (keine Bilder aus der Zwischenablage ins Terminal).
-- Finder-Integration nur von Hand (siehe oben).
+- Finder-Schnellaktionen sind auf einem echten Mac noch ungetestet (siehe oben).
 - Ein Klick auf einen Pfad im Terminal startet nie ein Programm: Apps (`.app`), `.command`/`.tool`/`.terminal`, AppleScripts, Installer (`.pkg`), `.webloc`/`.inetloc`/`.fileloc`, `.prefPane`, Shell-Skripte und jede Datei mit Ausführungsrecht werden nur im Finder gezeigt.
 - Benachrichtigungen erscheinen als „Skript-Editor“.
 - Ab macOS 27 verbirgt das System die Umgebung von Apples eigenen Programmen (`/bin/sleep`, `/bin/zsh`, `/usr/bin/…`) vor anderen Prozessen. Ein Prozess eines solchen Programms, der sich von einer Sitzung **löst** (sein Elternprozess wird `launchd`), ist über Paneldecks Sitzungsmarke nicht mehr zu erkennen und fehlt deshalb bei „noch laufend“ und *Alle beenden*. Programme, die noch an der Sitzung hängen, findet Paneldeck wie bisher über den Prozessbaum; die Agenten-Schnittstelle bleibt so streng wie bisher (die Marke kann nur einschränken).

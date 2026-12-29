@@ -245,7 +245,7 @@ fn the_terminal_hub_request_switches_expert_mode_on_and_opens_the_ticket() {
         h.with(|ui, cx| ui.set_expert(cx.db, false));
         h.frames(2);
         assert!(!h.ui.expert);
-        h.ui.request_open_ticket(t);
+        h.ui.request_open_ticket(t, true);
         h.frames(4);
         assert!(h.ui.expert, "Expertenmodus eingeschaltet");
         assert_eq!((h.ui.selected, h.ui.tab, h.ui.tickets.open), (h.p2, Tab::Tickets, Some(t)));
@@ -254,7 +254,7 @@ fn the_terminal_hub_request_switches_expert_mode_on_and_opens_the_ticket() {
         // Panel-Modus: gleiches Ergebnis
         h.ui.tickets.close();
         h.ui.tickets.mode = ViewMode::Panel;
-        h.ui.request_open_ticket(t);
+        h.ui.request_open_ticket(t, true);
         h.frames(3);
         assert_eq!(h.ui.tickets.open, Some(t));
     });
@@ -266,14 +266,14 @@ fn a_terminal_hub_request_before_the_first_visit_of_the_tab_opens_the_ticket() {
     for lang in [Lang::En, Lang::De] {
         let mut h = H::cold(lang);
         let t = h.mk(h.p1, "Gleich beim ersten Klick");
-        h.ui.request_open_ticket(t);
+        h.ui.request_open_ticket(t, true);
         h.frames(4);
         assert_eq!((h.ui.selected, h.ui.tab, h.ui.tickets.open), (h.p1, Tab::Tickets, Some(t)), "Ticket geöffnet, nicht nur die Liste");
         assert_eq!(h.ui.tickets.detail.as_ref().map(|d| d.ticket.id), Some(t));
         // auch in ein anderes Projekt als das gespeicherte
         let mut h = H::cold(lang);
         let t = h.mk(h.p2, "Anderes Projekt");
-        h.ui.request_open_ticket(t);
+        h.ui.request_open_ticket(t, true);
         h.frames(4);
         assert_eq!((h.ui.selected, h.ui.tab, h.ui.tickets.open), (h.p2, Tab::Tickets, Some(t)));
     }
@@ -283,7 +283,7 @@ fn a_terminal_hub_request_before_the_first_visit_of_the_tab_opens_the_ticket() {
 fn back_from_a_ticket_opened_in_the_terminal_hub_returns_to_the_terminal_hub() {
     both(|h| {
         let (a, b) = (h.mk(h.p1, "A"), h.mk(h.p1, "B"));
-        h.ui.request_open_ticket(a);
+        h.ui.request_open_ticket(a, true);
         h.frames(3);
         assert!(h.ui.tickets.from_terminal);
         assert_eq!(h.ui.back_target_label(h.lang), Some("Terminal Hub"));
@@ -300,13 +300,13 @@ fn back_from_a_ticket_opened_in_the_terminal_hub_returns_to_the_terminal_hub() {
         assert!(!h.ui.tickets.from_terminal);
         // Kreuz (Panel) verhält sich gleich
         h.ui.tickets.mode = ViewMode::Panel;
-        h.ui.request_open_ticket(a);
+        h.ui.request_open_ticket(a, true);
         h.frames(3);
         h.with(|ui, cx| ui.ticket_act(cx, Act::Close));
         assert!(h.ui.take_leave_to_terminals());
         // von Hand weggeschaltet: der Rückweg gilt nicht mehr, „Zurück“ führt zur Liste
         h.ui.tickets.mode = ViewMode::Page;
-        h.ui.request_open_ticket(a);
+        h.ui.request_open_ticket(a, true);
         h.frames(3);
         h.ui.forget_terminal_return();
         h.key(Key::Escape);

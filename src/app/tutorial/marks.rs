@@ -67,16 +67,30 @@ spots! {
     ClaudeDefaults = "settings.claude.defaults",
     ClaudeBudget = "settings.claude.budget",
     McpLevel = "settings.agents.level",
+    // Knopf „Verwalten“ der Stufe (#527, 3.12.0)
+    McpManage = "settings.agents.level.manage",
     AgentAccess = "settings.agents.access",
     McpRegister = "settings.agents.register",
+    // Werkzeug-Profil der Registrier-Zeile (#460, 3.7.0)
+    McpToolsProfile = "settings.agents.tools_profile",
     McpSysprompt = "settings.agents.system_prompt",
     // Umgebungsvariablen der Sitzungen (#384, 3.2.0)
     McpSessionEnv = "settings.agents.session_env",
     McpLog = "settings.agents.log",
+    // Hinweis auf den Knopf „Rückgängig“ für Schema-Änderungen von Agenten im Aufrufprotokoll (#545, 3.12.0)
+    McpUndo = "settings.agents.log.undo",
     ModelsServers = "settings.models.servers",
     ModelsCommands = "settings.models.commands",
+    // Vorlage des Agenten-Prompts im Agentenmodus (#328, 3.8.0)
+    ModelsAgentPrompt = "settings.models.agent_prompt",
+    // Gedächtnis über Chats hinweg und Hooks der Chats (#510/#511, 3.11.0)
+    ModelsMemory = "settings.models.memory",
+    ModelsHooks = "settings.models.hooks",
     DataBackups = "settings.data.backups",
     DataCleanup = "settings.data.cleanup",
+    // Komplett-Sicherung und ihre Wiederherstellung (#468/#471, 3.5.2)
+    DataFullBackup = "settings.data.full_backup",
+    DataFullRestore = "settings.data.full_restore",
     AboutInfo = "settings.about.info",
     AboutUpdates = "settings.about.updates",
     AboutTutorial = "settings.about.tutorial",
@@ -94,6 +108,7 @@ spots! {
     // Editor-Reiter (#54, 3.0.0)
     TitlebarEditor = "titlebar.editor",
     EditorTree = "editor.tree",
+    EditorOutline = "editor.outline",
     EditorTabBar = "editor.tabs",
     EditorSplit = "editor.split_right",
     EditorText = "editor.text",
@@ -115,6 +130,41 @@ spots! {
     EditorMenuBar = "editor.menu_bar",
     // Aktionen beim Speichern (#383, 3.2.0)
     EditorSaveActions = "settings.editor.save_actions",
+    // Sprachpaket, Formatierer/Linter, Regel-Browser (#368, 3.5.0)
+    EditorLangpack = "settings.editor.langpack",
+    // Server des Projekts in vertrauenswürdigen Ordnern (#397, 3.5.0)
+    EditorProjectServers = "settings.editor.project_servers",
+    // Schalter „Emmet mit Tab“ (#444, 3.5.1)
+    EditorEmmet = "settings.editor.emmet",
+    // PDF im Editor (#523, 3.11.0): Zeile „PDF: Autor von Anmerkungen“
+    EditorPdf = "settings.editor.pdf_author",
+    // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
+    NewSessionStartup = "dialog.new_session.startup",
+    // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“
+    NewSessionAdmin = "dialog.new_session.admin",
+    // Fortsetzen nach Neustart (#535, 3.12.1): Auswahl im Dialog „Neue Sitzung“, Reiter „Claude“
+    NewSessionResume = "dialog.new_session.resume",
+    // Reiter „Local AI“ (#482, 3.9.0)
+    TitlebarLocalAi = "titlebar.local_ai",
+    LocalAiViews = "local_ai.views",
+    LocalAiMeter = "local_ai.meter",
+    LocalAiNewChat = "local_ai.new_chat",
+    LocalAiLoaded = "local_ai.loaded",
+    LocalAiModels = "local_ai.models",
+    LocalAiPrompts = "local_ai.prompts",
+    LocalAiKnowledge = "local_ai.knowledge",
+    // Bilderzeugung (#483, 3.10.0)
+    LocalAiImages = "local_ai.images",
+    LocalAiGenerate = "local_ai.images.generate",
+    LocalAiImageQueue = "local_ai.images.queue",
+    LocalAiGallery = "local_ai.gallery",
+    LocalAiImageStyles = "local_ai.prompts.image_styles",
+    // Bildgenerierung, Welle 2 (#484, 3.11.0)
+    LocalAiControlNet = "local_ai.images.controlnet",
+    LocalAiImageChain = "local_ai.images.chain",
+    ImageGenAgents = "settings.models.images.agents",
+    // Startbefehle je Terminal-Vorlage (#534, 3.11.0): Feld im Vorlagen-Editor
+    TemplateStartup = "dialog.template.startup",
 }
 
 /// Wo ein Ziel in diesem Bild lag: ganzes Rechteck und der sichtbare (nicht weggeschnittene) Teil.

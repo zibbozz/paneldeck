@@ -49,6 +49,10 @@ param(
   [switch]$List
 )
 $ErrorActionPreference = 'Stop'
+# Alle PANELDECK_*-Variablen eines umgebenden Paneldeck-Terminals entfernen: mit PANELDECK_PORT/TOKEN/SESSION
+# verbände sich die Brücke sonst mit dem echten Hub des Nutzers statt mit der Test-Instanz (Screenshot und
+# rename_session träfen dann seine echten Sitzungen). PANELDECK_TEST_ROOT bleibt (Arbeitsordner der Tests).
+Get-ChildItem Env: | Where-Object { $_.Name -like 'PANELDECK_*' -and $_.Name -ne 'PANELDECK_TEST_ROOT' } | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" -ErrorAction SilentlyContinue }
 
 # ---- Ansichten: Bild (ohne .png) -> PANELDECK_SHOT, Fenstergröße, zusätzliche Wartezeit (s), Sitzung per MCP benennen
 # Bilder der README und der Anleitungen; neue Ansichten in src\app\shot_start.rs (bzw. planning_ui\shot_view.rs) ergänzen.
@@ -107,6 +111,10 @@ $AllViews = @(
   @{ Name = 'chat-ask-form';       Spec = 'chat-ask-form';       W = 1100; H = 860; Wait = 2 }
   # Chats (#358)
   @{ Name = 'chat-plan';           Spec = 'chat-plan';           W = 1300; H = 900;  Wait = 2 }
+  # Reiter Local AI (#482)
+  @{ Name = 'local-ai-chats';      Spec = 'local-ai-chats';      W = 1400; H = 900;  Wait = 2 }
+  @{ Name = 'local-ai-models';     Spec = 'local-ai-models';     W = 1400; H = 900;  Wait = 3 }
+  @{ Name = 'local-ai-prompts';    Spec = 'local-ai-prompts';    W = 1400; H = 900;  Wait = 2 }
   # Tutorial
   @{ Name = 'tutorial-card';       Spec = 'tutorial-card';       Wait = 1 }
   @{ Name = 'tutorial-tour';       Spec = 'tutorial-tour:basics/basics.sidebar'; Wait = 2 }

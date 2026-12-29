@@ -8,6 +8,9 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 
 > Unabhängiges Open-Source-Projekt – nicht mit Anthropic verbunden und nicht von Anthropic unterstützt oder geprüft. „Claude“ und „Claude Code“ sind Marken von Anthropic, PBC. Details unter [Rechtliches](#rechtliches).
 
+> [!IMPORTANT]
+> **Fehler oder Idee melden?** [Issue anlegen](https://github.com/zibbozz/paneldeck/issues/new) – ein Label musst du nicht setzen, ich sichte neue Issues und vergebe die Labels selbst.
+
 <p align="center"><img src="docs/images/de/app.png" alt="Paneldeck mit geteilten Terminals, Freigabe-Anfrage und Seitenleiste" width="100%"><br><sub>Mehrere Sitzungen in Projekten und Ordnern, geteilte Bereiche, „Wartet auf dich“-Posteingang – alles in einem Fenster.</sub></p>
 
 ## Funktionen
@@ -20,7 +23,7 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 - **Aufräumen:** sehen, was Paneldeck speichert, und löschen, was du nicht mehr brauchst – Sicherungen, Verläufe, Protokolle, Inhalte, Einstellungen – bis zum kompletten Zurücksetzen ([Aufräumen](docs/de/data-and-backups.md#aufräumen)).
 - **Editor:** ein Reiter mit einfachem Texteditor – Ordnerbaum, Tabs, freie Teilungen, mehrere Cursor, Minimap, Suchen/Ersetzen (auch regulär) und Suche in Dateien (beachtet `.gitignore`); behält Kodierung und Zeilenenden, speichert atomar, rettet ungespeicherte Änderungen über einen Neustart und bleibt auch bei Dateien mit mehreren hundert MB flüssig. Agenten können ihn lesen und – nur mit deinen Schaltern – Dateien öffnen, bearbeiten und speichern.
 - **Zeit:** Wecker (Wochentage oder einmalig, Schlummern, eigene Klänge), mehrere Timer mit Vorlagen, ein Kalender (Monat/Woche/Tag, wiederkehrende Termine per Cron, Fälligkeiten und Sprints deiner Projekte, iCal-Import/-Export), Stoppuhren mit Runden, Weltuhren und Geburtstage mit Alter und Countdown in einem eigenen Reiter – Timer und Stoppuhren überstehen einen Neustart, verpasste Wecker werden gemeldet, und Zeit lässt sich an Tickets buchen ([Zeit](docs/de/time.md)).
-- **Chats mit lokalen Modellen:** mit Ollama, LM Studio, llama.cpp oder vLLM auf diesem Rechner oder im eigenen Netz sprechen, direkt neben deinen Terminals – das Modell kann Paneldecks Werkzeuge nutzen, in Grenzen, die du je Modell festlegst.
+- **Local AI:** ein eigener Reiter für lokale Modelle – Chats mit Ollama, LM Studio, llama.cpp oder vLLM auf diesem Rechner oder im eigenen Netz, Modelle mit Speicheranzeige und Startwerten, eine Bibliothek für Systemprompts und die Wissensdatenbank. Das Modell kann Paneldecks Werkzeuge nutzen, in Grenzen, die du je Modell festlegst ([Local AI](docs/de/local-ai.md)).
 - **Agenten-Schnittstelle (MCP):** KI-Agenten können Sitzungen sehen, Terminals lesen, Befehle ausführen und mit deiner Todo-Liste und deinen Tickets arbeiten – standardmäßig aus, mit einstellbarem Systemprompt.
 - **Kommandozeile und Profile:** getrennte Datenordner und Profile, die nebeneinander laufen, jedes mit eigenem Autostart- und MCP-Eintrag.
 - **Selbst-Update** aus den GitHub-Releases auf Wunsch, geprüft gegen `SHA256SUMS.txt`.
@@ -31,7 +34,9 @@ Paneldeck arbeitet **offline**: Es meldet sich nur bei GitHub, wenn du selbst na
 <p align="center"><img src="docs/images/de/kosten.png" alt="Kosten-Übersicht" width="85%"><br><sub>Kosten-Übersicht: heute, 7 Tage, Gesamt, Tagesbudget und teuerste Sitzungen.</sub></p>
 
 ## Download
-Paneldeck gibt es nur über **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – je Release ein Installer (`Paneldeck-Setup-<Version>.exe`), ein portables ZIP (`paneldeck-<Version>-windows-x64.zip`) und ab 2.1.0 `SHA256SUMS.txt` mit den Prüfsummen beider Dateien, alles aus diesem Repository gebaut.
+Paneldeck gibt es nur über **GitHub Releases**: https://github.com/zibbozz/paneldeck/releases – je Release ein Installer (`Paneldeck-Setup-<Version>.exe`, mit llama.cpp als optionaler Komponente, standardmäßig nicht angehakt), ein portables ZIP (`paneldeck-<Version>-windows-x64.zip`, mit llama.cpp) und ab 2.1.0 `SHA256SUMS.txt` mit den Prüfsummen; ab 3.5.0 außerdem der **Full-Installer** (`Paneldeck-Setup-<Version>-full.exe`: llama.cpp und das Sprachpaket für den Editor, beide standardmäßig angehakt) und das **Full-ZIP** (`paneldeck-<Version>-windows-x64-full.zip`: alles), alles aus diesem Repository gebaut. Paneldecks eigener Sprachserver `paneldeck-ls.exe` gehört zu allen vier Windows-Dateien (neben `paneldeck.exe`).
+
+**Portable Kopien bis 3.4.0:** Das portable ZIP von 3.5.0 ist größer als die 64 MiB, die diese Versionen im Selbst-Update annehmen; sie kündigen 3.5.0 deshalb nur an. **Einmal von Hand** aktualisieren: ZIP laden, Paneldeck beenden und den Ordner `paneldeck-3.5.0/` über den portablen Ordner auspacken (Einstellungen und Daten bleiben) – danach geht das Selbst-Update wieder. Installierte Kopien aktualisieren sich wie gewohnt. Details: [Updates](docs/de/updates.md).
 
 **Linux** (ab 2.5.0, x86_64; Ubuntu 22.04 / Debian 12 / Fedora 39 oder neuer): eine AppImage (aktualisiert sich selbst), ein `.deb`, ein `.rpm` und ein Tarball, gebaut von GitHub Actions; ihre Prüfsummen stehen in derselben `SHA256SUMS.txt`. Installation, Datenordner und Desktop-Integration: [Linux](docs/de/linux.md).
 
@@ -46,7 +51,7 @@ Installer und `paneldeck.exe` sind **nicht code-signiert**. Ein Zertifikat koste
 1. **Installer** `Paneldeck-Setup-<Version>.exe` ausführen – oder das **portable ZIP** entpacken und `paneldeck.exe` starten.
 2. Paneldeck startet mit einem leeren Terminal Hub: **Strg+Umschalt+T** öffnet eine neue Sitzung, **Strg+Umschalt+P** die Befehls-Palette, **Strg+Umschalt+D/E** teilt einen Bereich.
 3. Für Claude: Button mit dem Funken-Symbol, Ordner wählen, fertig.
-4. **Strg+2** (oder der Reiter *Todo-Liste* in der Fensterleiste) öffnet die Todo-Liste, **Strg+1** führt zurück zum Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster.
+4. **Alt+Umschalt+3** (oder der Reiter *Todo-Liste* in der Fensterleiste) öffnet die Todo-Liste, **Strg+1** führt zurück zum Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster.
 5. Beim ersten Start bietet Paneldeck eine **kurze Tour** (etwa 3 Minuten) direkt im Fenster an; sie und ihre Kapitel stehen jederzeit in der Befehls-Palette (*Tutorial*) und unter *Einstellungen → Info → Tutorial* – siehe [Tutorial](docs/de/tutorial.md).
 
 Alle Kürzel lassen sich unter *Einstellungen → Tastenkürzel* ändern.
@@ -62,8 +67,12 @@ Die Anleitungen liegen in [`docs/de/`](docs/de/) (Englisch: [`docs/en/`](docs/en
 - [Abfragesprache](docs/de/query-language.md) – Tickets suchen, Beispiele, Referenz
 - [Prozessliste](docs/de/processes.md) – Entwicklungsserver und Watcher mit ihrer Ausgabe in einem eigenen Bereich
 - [Editor](docs/de/editor.md) – der Editor-Reiter: Dateien und Ordner, Teilungen, Suchen/Ersetzen, Suche in Dateien, Kodierungen, Hot Exit, große Dateien, Agenten
+- [PDF-Werkzeuge](docs/de/pdf-tools.md) – PDFs umwandeln, komprimieren, schützen, vergleichen und Text erkennen, auch im Stapel
+- [PDF: Schwärzen und Signieren](docs/de/pdf-redact-sign.md) – Schwärzen, das den Inhalt wirklich entfernt, digitale Signaturen (PAdES, offline) und ihre Prüfung
 - [Zeit](docs/de/time.md) – der Reiter „Zeit“: Wecker, Timer, Kalender (Wiederholungen, iCal), Stoppuhren, Weltuhren, Geburtstage, Benachrichtigungen und Klänge, Zeiterfassung
+- [Der Reiter Local AI](docs/de/local-ai.md) – Chats, Modelle, Prompts und Wissen in einem Reiter, Speicheranzeige, Tasten, Fenster
 - [Chats mit lokalen Modellen](docs/de/chat.md) – Ollama und OpenAI-kompatible Server, Modelle, Werkzeuge und Freigaben, Sicherheit
+- [Wissensdatenbank](docs/de/knowledge-base.md) – Bücher und Dokumente für Chats und Agenten: Import, Suche, Chat, MCP
 - [Themes und der Theme-Editor](docs/de/themes.md) – Themes bearbeiten und erzeugen, Design-Prüfung, Dateiformat und Farbnamen
 - [Agenten-Schnittstelle (MCP)](docs/de/agent-interface.md) – Stufen, Werkzeuge, Sicherheit, Systemprompt
 - [Kommandozeile](docs/de/command-line.md) – alle Optionen, Suche des Datenordners, Profile, Exit-Codes
@@ -87,7 +96,7 @@ Dieses Programm überträgt keine Informationen an andere Systeme im Netzwerk, a
 - Links in Terminals und Tickets öffnen sich nur auf Klick im Browser.
 
 ## Issues und Mitarbeit
-Paneldeck ist noch ein junges Projekt. Issues und Beiträge werden für alle geöffnet, sobald das Projekt einen Stand erreicht hat, mit dem ich zufrieden bin und bei dem ich mich wohlfühle, die Öffentlichkeit mitarbeiten zu lassen. Bis dahin bitte ich um Geduld – danke für das Verständnis.
+Alle können Issues für Fehlerberichte und Ideen anlegen. Ein Label musst du nicht setzen – das können auf GitHub nur die Betreuer des Projekts; ich sichte neue Issues und vergebe die Labels selbst. Eine Meldung ist keine Zusage: Was umgesetzt wird, entscheide ich. Pull Requests von anderen werden noch nicht angenommen; das Projekt wird weiter geöffnet, sobald es einen Stand erreicht hat, mit dem ich zufrieden bin.
 
 ## Rechtliches
 - **Lizenz:** MIT (`LICENSE`). Die Software wird ohne jede Gewährleistung bereitgestellt; die Nutzung erfolgt auf eigene Gefahr – das gilt besonders für die Agenten-Schnittstelle, die KI-Agenten in deine Terminals schreiben lässt.

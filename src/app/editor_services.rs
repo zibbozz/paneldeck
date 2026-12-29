@@ -13,6 +13,7 @@ use crate::editor_svc::settings::EditorSettings;
 use crate::editor_svc::tools::{self, DocInfo, EditorHost, TextEdit};
 use crate::editor_svc::watch::{DiskEvent, DiskWatch};
 use crate::editor_svc::find;
+use crate::links::ClickFrom;
 use serde_json::Value;
 use std::path::Path;
 
@@ -23,9 +24,8 @@ pub(super) struct EditorServices {
     /// Suche in Dateien (Modell des Ergebnis-Panels).
     pub find: find::Results,
     /// Dateien, die im Editor geöffnet werden sollen (`--edit` beim Start und von einer zweiten Instanz).
-    pub open_queue: Vec<PathBuf>,
-    /// Explorer-Eintrag „In Paneldeck-Editor öffnen“ (Stand der Registry, unter *Einstellungen → Allgemein → Windows-Integration*).
-    pub edit_context: crate::integration::Status,
+    /// Dazu: Das Fenster, das die Datei zeigt, nach vorn holen (Aufruf aus einem anderen Programm, nicht beim Start)?
+    pub open_queue: Vec<(PathBuf, bool)>,
     /// Text des Feldes „Ausschlussmuster“, solange der Tab offen ist (gespeichert wird bereinigt).
     pub(super) excludes_buf: Option<String>,
     /// Zeilen der eigenen Sprach-Zuordnungen (Muster, Sprache), solange sie bearbeitet werden (#312).
@@ -37,7 +37,7 @@ pub(super) struct EditorServices {
 
 impl Default for EditorServices {
     fn default() -> Self {
-        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), edit_context: crate::integration::Status::Off, excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
+        EditorServices { watch: DiskWatch::new(), find: find::Results::default(), open_queue: Vec::new(), excludes_buf: None, map_buf: None, search_open: false, search: Default::default() }
     }
 }
 
@@ -51,7 +51,7 @@ impl EditorServices {
     pub fn from_cli() -> EditorServices {
         let mut s = EditorServices::default();
         if let Some(f) = &crate::cli::get().edit {
-            s.open_queue.push(PathBuf::from(f));
+            s.open_queue.push((PathBuf::from(f), false));
         }
         s
     }
@@ -96,24 +96,32 @@ impl App {
         if self.wins.cur != 0 {
             return;
         }
-        for path in std::mem::take(&mut self.editor_svc.open_queue) {
+        for (path, front) in std::mem::take(&mut self.editor_svc.open_queue) {
+            // Kein angeklicktes Fenster: vom Hauptfenster aus (#574).
+            let from = ClickFrom { window: 0, front };
             // Linux-Pfad beim Programmstart (`--edit /home/u/x`): in der WSL-Standard-Distribution (#392).
             let path = match self.cli_path(&path.to_string_lossy(), None) {
                 Ok(p) => PathBuf::from(p),
                 Err(e) => {
+                    if front {
+                        self.from_tray(ctx);
+                    }
                     self.notify_text(format!("{} {}: {}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), path.display(), e.message(self.settings.language)));
                     continue;
                 }
             };
             // WSL-Dateien laden im Hintergrund (#392), lokale wie bisher.
-            let r = if crate::wsl::is_wsl_unc(&path.to_string_lossy()) { self.editor_open_user(&path, None).map(|_| ()) } else { self.editor_bridge_open(ctx, &path) };
+            let r = if crate::wsl::is_wsl_unc(&path.to_string_lossy()) { self.editor_open_user(ctx, &path, None, from).map(|_| ()) } else { self.editor_bridge_open(ctx, &path, from) };
             if let Err(e) = r {
+                if front {
+                    self.from_tray(ctx);
+                }
                 self.notify_text(format!("{} {}: {e}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:"), path.display()));
             }
         }
         // Strg+Klick auf einen Pfad im Terminal (#392): Textdatei im Editor an der Zeile.
-        for (path, line) in crate::links::take_editor_requests() {
-            if let Err(e) = self.editor_open_user(Path::new(&path), line) {
+        for crate::links::EditorRequest { path, line, from } in crate::links::take_editor_requests() {
+            if let Err(e) = self.editor_open_user(ctx, Path::new(&path), line, from) {
                 self.notify_text(format!("{} {path}: {e}", state::t("Datei ließ sich nicht im Editor öffnen:", "Could not open the file in the editor:")));
             }
         }
@@ -171,15 +179,15 @@ impl App {
 
     /// `paneldeck --edit <datei>` aus einer zweiten Instanz (`hooks::IpcCmd::Edit`).
     pub(super) fn editor_open_from_ipc(&mut self, path: String) {
-        self.editor_svc.open_queue.push(PathBuf::from(path));
+        self.editor_svc.open_queue.push((PathBuf::from(path), true));
     }
 
     /// MCP-Werkzeuge `editor_*` (Stufe prüft der Hub bzw. die Werkzeug-Regeln des Chats; die Schalter prüft `tools`).
     /// `hidden` = Ordner der für den Agenten gesperrten Projekte (#386, Review 3.2.0): solche Dokumente sieht er nicht,
-    /// solche Dateien öffnet er nicht.
-    pub(super) fn mcp_editor(&mut self, ctx: &egui::Context, tool: &str, args: &Value, hidden: Vec<String>) -> Result<Value, (String, String)> {
+    /// solche Dateien öffnet er nicht. `window` = Paneldeck-Fenster, in dem gezeigt wird ([`App::agent_window`], #574).
+    pub(super) fn mcp_editor(&mut self, ctx: &egui::Context, tool: &str, args: &Value, hidden: Vec<String>, window: u64) -> Result<Value, (String, String)> {
         let settings = self.settings.editor.clone();
-        let mut host = BridgeHost { app: self, hidden };
+        let mut host = BridgeHost { app: self, hidden, window };
         let r = tools::call(tool, &mut host, &settings, args);
         if r.is_ok() && matches!(tool, "editor_open" | "editor_edit" | "editor_save") {
             ctx.request_repaint();
@@ -187,16 +195,75 @@ impl App {
         r
     }
 
+    /// MCP `pdf_read` (#523): Struktur jetzt, den Text (PDFium, mit Frist) im Hilfsthread – die Oberfläche wartet nie darauf.
+    pub(super) fn mcp_pdf_read(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
+        let (plan, job) = {
+            let mut host = BridgeHost { app: self, hidden, window: 0 };
+            crate::editor_svc::pdf_tools::read_plan(&mut host, args)?
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let c = ctx.clone();
+        std::thread::spawn(move || {
+            let pages = plan.pages.clone();
+            let texts = job.map(|j| j(pages));
+            let _ = tx.send(Ok(crate::editor_svc::pdf_tools::read_finish(plan, texts)));
+            c.request_repaint();
+        });
+        Ok(rx)
+    }
+
     /// MCP `format_file` (#381) starten: Regeln prüfen (`tools::plan_format`; die Stufe nach `op` prüft der Hub bzw. die
     /// Werkzeug-Regeln des Chats), dann den Lauf im Hilfsthread. Liefert Lauf, Dokument und Befehl.
-    pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<(crate::editor_svc::format_job::Job, u64, crate::editor::format::Op), (String, String)> {
+    pub(super) fn mcp_format_start(&mut self, ctx: &egui::Context, args: &Value, hidden: &[String]) -> Result<FormatStart, (String, String)> {
         let settings = self.settings.editor.clone();
-        // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0).
-        let docs: Vec<DocInfo> = self.editor_list().into_iter().map(doc_info).filter(|d| !doc_hidden(d, hidden)).collect();
-        let (d, op) = tools::plan_format(&docs, &settings, args)?;
+        // Dokumente in Ordnern gesperrter Projekte gibt es für den Agenten nicht (Review 3.2.0: `BridgeHost::docs`),
+        // Dateien im Datenordner ändert er nicht (Review 3.5.0: `BridgeHost::protected`).
+        let (d, op) = {
+            let host = BridgeHost { app: self, hidden: hidden.to_vec(), window: 0 };
+            tools::plan_format(&host, &settings, args)?
+        };
+        // #397: `format` über den Sprachserver – dieselbe Wahl wie im Editor (Smart-Modus, Server formatiert; JSON/XML
+        // bleiben eingebaut, außer die Sprache steht auf „Server“). Ohne Vorschau, die Antwort kommt später.
+        if op == crate::editor::format::Op::Format {
+            let prefs = self.editor_prefs();
+            if self.ed.format_engine(d.id, &prefs, false) == crate::lsp::formatting::Engine::Server {
+                return Ok(FormatStart::Server(self.ed.agent_format_start(d.id)?, d.id));
+            }
+        }
         let confirmed = args.get("remove_comments").and_then(Value::as_bool) == Some(true);
         let job = self.editor_start_agent_format(ctx, d.id, op, confirmed).map_err(|e| ("internal".to_string(), e))?;
-        Ok((job, d.id, op))
+        Ok(FormatStart::Builtin(job, d.id, op))
+    }
+
+    /// MCP `fix_all` (#397) starten: Regeln prüfen (`tools::plan_fix_all`; die Stufe prüft der Hub bzw. die Werkzeug-Regeln
+    /// des Chats), dann die Anfragen an den Server. Liefert Lauf und Dokument.
+    pub(super) fn mcp_fix_all_start(&mut self, args: &Value, hidden: Vec<String>) -> Result<(u64, u64), (String, String)> {
+        let settings = self.settings.editor.clone();
+        let d = {
+            let host = BridgeHost { app: self, hidden, window: 0 };
+            tools::plan_fix_all(&host, &settings, args)?
+        };
+        Ok((self.ed.agent_fix_all_start(d.id)?, d.id))
+    }
+
+    /// Fertigen Lauf von `format_file` (Server) bzw. `fix_all` anwenden und die Antwort bauen (#397). Der Aufrufer hat
+    /// Stufe und Zugriff erneut geprüft; der Schalter wird hier noch einmal geprüft (er kann inzwischen aus sein).
+    pub(super) fn mcp_smart_finish(&mut self, ctx: &egui::Context, tool: &str, job: u64, doc: u64) -> Result<Value, (String, String)> {
+        if let Err(e) = tools::require_format(&self.settings.editor) {
+            self.ed.agent_cancel(job);
+            return Err(e);
+        }
+        let language = self.ed.agent_language(doc);
+        let r = self.ed.agent_apply(job)?;
+        if r.changed {
+            ctx.request_repaint();
+        }
+        let after = self.editor_list().into_iter().map(doc_info).find(|d| d.id == doc).unwrap_or_default();
+        Ok(if tool == "fix_all" {
+            tools::fix_all_reply(&after, r.source.unwrap_or(tools::FixSource::None), &r.applied, &r.skipped, r.changed)
+        } else {
+            tools::server_format_reply(&after, r.changed, language.as_deref())
+        })
     }
 
     /// Ergebnis von `format_file` anwenden (Herkunft Agent; ein inzwischen geändertes Dokument bleibt unverändert) und
@@ -246,6 +313,33 @@ impl App {
         srow(ui, cx, "large_file_mb", |ui| {
             ui.add(egui::DragValue::new(&mut self.settings.editor.large_file_mb).range(crate::editor_svc::settings::LARGE_FILE_MB_RANGE.0..=crate::editor_svc::settings::LARGE_FILE_MB_RANGE.1).speed(1.0).suffix(" MB"));
         });
+        srow(ui, cx, "image_view", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.image_view);
+        });
+        srow(ui, cx, "image_memory_mb", |ui| {
+            let auto = crate::imageview::default_memory_limit() >> 20;
+            ui.add(egui::DragValue::new(&mut self.settings.editor.views.image_memory_mb).range(0..=crate::editor_svc::views::IMAGE_MEMORY_MB_RANGE.1).speed(16.0).suffix(" MB"));
+            if self.settings.editor.views.image_memory_mb == 0 {
+                ui.label(RichText::new(format!("= {auto} MB")).color(style::dim(ui)));
+            }
+        });
+        srow(ui, cx, "md_mode", |ui| {
+            use crate::editor_svc::views::MdMode;
+            let lang = self.settings.language;
+            let m = &mut self.settings.editor.views.md_mode;
+            for (v, de, en) in [(MdMode::Text, "Text", "Text"), (MdMode::View, "Ansicht", "View"), (MdMode::Split, "Geteilt", "Split")] {
+                ui.selectable_value(m, v, lang.t(de, en));
+            }
+        });
+        srow(ui, cx, "md_emoji", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_emoji);
+        });
+        srow(ui, cx, "md_math", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_math);
+        });
+        srow(ui, cx, "md_mermaid", |ui| {
+            style::toggle(ui, &mut self.settings.editor.views.md_mermaid);
+        });
         srow(ui, cx, "autosave", |ui| {
             style::toggle(ui, &mut self.settings.editor.autosave);
         });
@@ -260,6 +354,12 @@ impl App {
         srow(ui, cx, "menu_bar", |ui| {
             style::toggle(ui, &mut self.settings.editor.menu_bar);
         });
+        // PDF im Editor (#523): Autor neuer Anmerkungen (Standard leer).
+        let pdf_top = ui.cursor().min.y;
+        srow(ui, cx, "pdf_author", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.settings.editor.pdf.author).desired_width(200.0).char_limit(200));
+        });
+        super::tutorial::spot_since(ui, Spot::EditorPdf, pdf_top);
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -279,7 +379,7 @@ impl App {
         });
         // Tutorial (#143): Ziel „Editor-Einstellungen“ liegt im Baum; hier nur der Inhalt der Seite.
         let _ = top;
-        link(ui, cx, lang.t("Explorer: „In Paneldeck-Editor öffnen“:", "Explorer: “Open in Paneldeck editor”:"), Page::GeneralIntegration);
+        link(ui, cx, lang.t("Kontextmenü „In Paneldeck öffnen“:", "Context menu “Open in Paneldeck”:"), Page::GeneralContextMenu);
         link(ui, cx, lang.t("Was Agenten im Editor dürfen:", "What agents may do in the editor:"), Page::AgentsEditor);
     }
 
@@ -338,8 +438,54 @@ impl App {
         srow(ui, cx, "smart_auto_complete", |ui| {
             style::toggle(ui, &mut s.auto_complete);
         });
+        // Vorkommen, Tags, Formatieren beim Tippen, Farben (#434, #436, #437)
+        srow(ui, cx, "smart_highlight", |ui| {
+            style::toggle(ui, &mut s.document_highlight);
+        });
+        srow(ui, cx, "smart_linked_editing", |ui| {
+            style::toggle(ui, &mut s.linked_editing);
+        });
+        srow(ui, cx, "smart_on_type_formatting", |ui| {
+            style::toggle(ui, &mut s.on_type_formatting);
+        });
+        srow(ui, cx, "smart_color_preview", |ui| {
+            style::toggle(ui, &mut s.color_preview);
+        });
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
+        });
+        // Hover und Signaturhilfe (#397)
+        srow(ui, cx, "smart_hover", |ui| {
+            style::toggle(ui, &mut s.hover);
+            ui.add_enabled(s.hover, egui::DragValue::new(&mut s.hover_delay_ms).range(lsp::HOVER_DELAY_RANGE.0..=lsp::HOVER_DELAY_RANGE.1).suffix(" ms"));
+            // #427: Größe des Popups – gezogen wird am Popup selbst, hier nur zurücksetzen.
+            let custom = (s.hover_width, s.hover_height) != (lsp::HOVER_WIDTH_DEFAULT, lsp::HOVER_HEIGHT_DEFAULT);
+            if ui.add_enabled(custom, egui::Button::new(cx.lang.t("Standardgröße", "Default size")).small()).on_hover_text(cx.lang.t("Größe des Hover-Popups zurücksetzen (gezogen wird am Rand des Popups)", "Reset the size of the hover popup (drag its edge to resize)")).clicked() {
+                s.hover_width = lsp::HOVER_WIDTH_DEFAULT;
+                s.hover_height = lsp::HOVER_HEIGHT_DEFAULT;
+            }
+        });
+        srow(ui, cx, "smart_signature", |ui| {
+            style::toggle(ui, &mut s.signature_auto);
+        });
+        srow(ui, cx, "smart_go_to_usages", |ui| {
+            style::toggle(ui, &mut s.go_to_usages);
+        });
+        // Quick-Fixes und Formatieren über den Server (#397)
+        srow(ui, cx, "smart_outline_follow", |ui| {
+            style::toggle(ui, &mut s.outline_follow);
+        });
+        srow(ui, cx, "smart_quick_fix", |ui| {
+            style::toggle(ui, &mut s.quick_fix_bulb);
+            ui.add_enabled(s.quick_fix_bulb, egui::DragValue::new(&mut s.code_action_delay_ms).range(lsp::CODE_ACTION_DELAY_RANGE.0..=lsp::CODE_ACTION_DELAY_RANGE.1).suffix(" ms"));
+        });
+        let emmet_top = ui.cursor().min.y;
+        srow(ui, cx, "smart_emmet", |ui| {
+            style::toggle(ui, &mut s.emmet);
+        });
+        super::tutorial::spot_since(ui, Spot::EditorEmmet, emmet_top);
+        srow(ui, cx, "smart_format_wait", |ui| {
+            ui.add(egui::DragValue::new(&mut s.format_save_wait_ms).range(lsp::FORMAT_SAVE_WAIT_RANGE.0..=lsp::FORMAT_SAVE_WAIT_RANGE.1).suffix(" ms"));
         });
         let num = |ui: &mut Ui, v: &mut u32, (lo, hi): (u32, u32), suffix: &str| {
             ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(suffix.to_string()));
@@ -408,6 +554,35 @@ impl App {
                 s.disabled.retain(|_, v| !v.is_empty());
             });
         });
+        // Formatierer je Sprache (#397): automatisch = Sprachserver, JSON/XML eingebaut.
+        block(ui, cx, "smart_formatters", false, |ui| {
+            use crate::lsp::formatting::Formatter;
+            let name = |f: Formatter| match f {
+                Formatter::Auto => lang.t("Automatisch", "Automatic"),
+                Formatter::Server => lang.t("Sprachserver", "Language server"),
+                Formatter::Builtin => lang.t("Eingebaut (nur JSON/XML)", "Built-in (JSON/XML only)"),
+            };
+            egui::CollapsingHeader::new(lang.t("Formatierer je Sprache", "Formatter per language")).id_salt("editor_smart_formatters").show(ui, |ui| {
+                ui.label(RichText::new(lang.t("Automatisch: im Smart-Modus formatiert der Sprachserver, wenn er es kann; JSON und XML bleiben beim eingebauten Formatierer. „Sprachserver“ nimmt ihn auch für JSON/XML. Gilt für Alt+Umschalt+F und die Aktion „Formatieren“ beim Speichern.", "Automatic: in smart mode the language server formats when it can; JSON and XML stay with the built-in formatter. “Language server” uses it for JSON/XML too. Applies to Alt+Shift+F and the “Format” action on save.")).small().color(style::dim(ui)));
+                egui::Grid::new("editor_smart_fmt_grid").num_columns(2).spacing([12.0, 4.0]).striped(true).show(ui, |ui| {
+                    for l in crate::editor::syntax::languages::LANGUAGES.iter().filter(|l| !servers::known(l.id).is_empty() || servers::OWN_PATH_ONLY.contains(&l.id)) {
+                        ui.label(l.name);
+                        let mut cur = s.formatter_for(l.id);
+                        egui::ComboBox::from_id_salt(("editor_smart_fmt", l.id)).selected_text(name(cur)).show_ui(ui, |ui| {
+                            for f in Formatter::ALL {
+                                ui.selectable_value(&mut cur, f, name(f));
+                            }
+                        });
+                        if cur == Formatter::Auto {
+                            s.formatter.remove(l.id);
+                        } else {
+                            s.formatter.insert(l.id.to_string(), cur);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        });
         let dir = self.dir.clone();
         let folders: Vec<std::path::PathBuf> = self.ed.smart.trust(&dir).folders().to_vec();
         block(ui, cx, "smart_trust", false, |ui| {
@@ -431,6 +606,37 @@ impl App {
                 }
             });
         });
+        // Server des Projekts (#397): Antworten je Ordner, Entziehen nimmt sie sofort zurück.
+        let answers: Vec<(std::path::PathBuf, bool)> = self.ed.smart.trust(&dir).project_answers().to_vec();
+        let top = ui.cursor().min.y;
+        block(ui, cx, "smart_project", false, |ui| {
+            egui::CollapsingHeader::new(format!("{} ({})", lang.t("Server des Projekts", "Project servers"), answers.len())).id_salt("editor_smart_project").show(ui, |ui| {
+                ui.label(RichText::new(lang.t(
+                    "Bringt ein vertrauenswürdiger Ordner eigene Sprachserver mit (node_modules/.bin, .venv, vendor/bin), fragt eine Leiste über dem Text einmal je Ordner, ob die Projektversion verwendet wird. Reihenfolge: eigener Pfad > Projekt (wenn erlaubt) > Sprachpaket > PATH. Vor dem „Verwenden“ wird nichts aus dem Projekt gestartet.",
+                    "When a trusted folder brings its own language servers (node_modules/.bin, .venv, vendor/bin), a bar above the text asks once per folder whether to use the project version. Order: own path > project (if allowed) > language pack > PATH. Nothing from the project is started before “Use”.",
+                )).small().color(style::dim(ui)));
+                if answers.is_empty() {
+                    ui.label(RichText::new(lang.t("Noch keine Antwort.", "No answer yet.")).small().color(style::dim(ui)));
+                }
+                let mut forget = None;
+                for (f, allow) in &answers {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(f.display().to_string()).small());
+                        let what = if *allow { lang.t("Projektversion verwenden", "use the project version") } else { lang.t("nicht für diesen Ordner", "not for this folder") };
+                        ui.label(RichText::new(format!("· {what}")).small().color(style::dim(ui)));
+                        if ui.small_button(lang.t("Entziehen", "Revoke")).on_hover_text(lang.t("Server des Projekts enden sofort; die Leiste fragt wieder", "Project servers stop at once; the bar asks again")).clicked() {
+                            forget = Some(f.clone());
+                        }
+                    });
+                }
+                if let Some(f) = forget
+                    && let Err(e) = self.ed.smart_project_forget(&f, &dir)
+                {
+                    self.ed.set_hint(e);
+                }
+            });
+        });
+        super::tutorial::spot_since(ui, super::tutorial::Spot::EditorProjectServers, top);
     }
 
     /// *Einstellungen → Editor → Sprachen & Syntax* (#312): Standard-Modus, Modus je Sprache, eigene Zuordnungen.
@@ -546,6 +752,7 @@ impl App {
             });
         });
         link(ui, cx, lang.t("Sprachserver:", "Language servers:"), Page::EditorSmart);
+        link(ui, cx, lang.t("Sprachpaket:", "Language pack:"), Page::EditorPack);
     }
 
     /// *Einstellungen → Editor → Vergleich* (#385): Marken am Rand (Standard aus) und ihre Grundlage, Vorgaben neuer
@@ -606,10 +813,10 @@ impl App {
         let lang = cx.lang;
         let top = ui.cursor().min.y;
         note(ui, cx, lang.t(
-            "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
-            "Reading works from level “Read only” (editor_list, editor_read, format_file with validate). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
+            "Lesen geht ab der Stufe „Nur lesen“ (editor_list, editor_read, format_file mit validate, get_diagnostics). Die Schalter gelten nur bei der Stufe „Steuern“ – für externe Agenten unter Agenten › Zugriff, für Chats die Stufe des Modells. Änderungen eines Agenten bleiben ungespeichert, sind als „vom Agenten“ markiert und lassen sich rückgängig machen.",
+            "Reading works from level “Read only” (editor_list, editor_read, format_file with validate, get_diagnostics). The switches only apply at level “Control” – for external agents under Agents › Access, for chats the level of the model. Changes by an agent stay unsaved, are marked “by agent” and can be undone.",
         ));
-        if self.settings.mcp_level != crate::mcp::McpLevel::Control && cx.plain() {
+        if self.settings.mcp_level < crate::mcp::McpLevel::Control && cx.plain() {
             ui.horizontal_wrapped(|ui| {
                 ui.add_space(super::settings_items::GUTTER);
                 ui.label(RichText::new(lang.t("Externe Agenten haben gerade nicht die Stufe „Steuern“ – die Schalter wirken für sie erst dann.", "External agents are not at level “Control” right now – the switches only take effect for them at that level.")).small().color(crate::style::ui().warning));
@@ -636,46 +843,16 @@ impl App {
         link(ui, cx, lang.t("Stufe der Agenten-Schnittstelle:", "Level of the agent interface:"), Page::AgentsAccess);
     }
 
-    /// Zeile „In Paneldeck-Editor öffnen“ unter *Einstellungen → Allgemein → Windows-Integration* (nur Windows). Fehler
-    /// gehen an den Aufrufer.
-    pub(super) fn edit_context_row(&mut self, ui: &mut Ui, cx: &RowCx, exe: &Path) -> Option<String> {
-        if !cfg!(windows) {
-            return None;
-        }
-        let lang = cx.lang;
-        let mut err = None;
-        srow(ui, cx, "edit_context", |ui| {
-            let mut v = self.editor_svc.edit_context.is_mine();
-            if style::toggle(ui, &mut v).changed() {
-                // Der Menütext landet in der Registry: in der gespeicherten Sprache, nicht in der von `--lang`.
-                let shown = state::lang();
-                state::set_lang(state::persisted_lang(self.settings.language));
-                let r = crate::integration::set_edit_context(v, exe);
-                state::set_lang(shown);
-                match r {
-                    Ok(()) => self.editor_svc.edit_context = if v { crate::integration::Status::Mine } else { crate::integration::Status::Off },
-                    Err(e) => err = Some(e),
-                }
-            }
-            if let Some(cmd) = self.editor_svc.edit_context.other() {
-                let text = match lang {
-                    Lang::De => format!("Der Eintrag zeigt auf ein anderes Paneldeck:\n{cmd}\n\nEinschalten übernimmt ihn für diese Instanz."),
-                    Lang::En => format!("The entry points to another Paneldeck:\n{cmd}\n\nTurning it on takes it over for this instance."),
-                };
-                ui.label(RichText::new(lang.t("→ anderes Paneldeck", "→ another Paneldeck")).small().color(crate::style::ui().warning)).on_hover_text(text);
-            }
-        });
-        err
-    }
-
     // ───────────────────────── Brücke zum Editor (Oberfläche des Editor-Reiters) ─────────────────────────
     //
     // Diese Funktionen verbinden die Dienste mit den Dokumenten des Editors (`app::editor_ui`, Schnittstelle dort).
 
     /// Datei in einem neuen Editor-Tab öffnen (offene Datei: nach vorn holen). Für `--edit` und das Explorer-Menü –
     /// eine Aktion des Nutzers, nie „von einem Agenten“.
-    fn editor_bridge_open(&mut self, _ctx: &egui::Context, path: &Path) -> Result<(), String> {
-        self.editor_open(path, true, false).map(|_| ())
+    fn editor_bridge_open(&mut self, ctx: &egui::Context, path: &Path, from: ClickFrom) -> Result<(), String> {
+        self.editor_open(path, None, false)?;
+        self.show_editor_user(ctx, from);
+        Ok(())
     }
 
     /// Pfade aller offenen Dokumente mit Datei (für das Beobachten der Platte). Vorher den Vergleichsstand der Dateien
@@ -710,6 +887,15 @@ impl App {
             diff_ignore_ws: e.diff_ignore_whitespace,
             multi: super::editor_ui::MultiPrefs { on: e.multi_cursor, alt_click: e.multi_cursor_alt_click, middle: e.multi_cursor_middle },
             smart_auto: e.smart.auto_complete,
+            smart_hover: e.smart.hover.then(|| std::time::Duration::from_millis(e.smart.hover_delay_ms as u64)),
+            smart_hover_size: (e.smart.hover_width, e.smart.hover_height),
+            smart_signature: e.smart.signature_auto,
+            smart_usages: e.smart.go_to_usages,
+            smart_bulb: e.smart.quick_fix_bulb.then(|| std::time::Duration::from_millis(e.smart.code_action_delay_ms as u64)),
+            smart_format: super::editor_ui::SmartFormatPrefs { save_wait: std::time::Duration::from_millis(e.smart.format_save_wait_ms as u64), formatter: e.smart.formatter.clone() },
+            smart_emmet: e.smart.emmet,
+            pdf: e.pdf.clone(),
+            views: e.views.clone(),
         }
     }
 
@@ -804,7 +990,7 @@ impl App {
     /// Vergleichen im Hilfsthread. Das Ergebnis kommt über den Kanal (der Hub wartet in `McpState::pending`).
     pub(super) fn mcp_editor_diff(&mut self, ctx: &egui::Context, args: &Value, hidden: Vec<String>) -> Result<std::sync::mpsc::Receiver<Result<Value, (String, String)>>, (String, String)> {
         let plan = {
-            let mut host = BridgeHost { app: self, hidden };
+            let mut host = BridgeHost { app: self, hidden, window: 0 };
             tools::diff_plan(&mut host, args)?
         };
         let path = plan.doc.path.clone();
@@ -825,11 +1011,20 @@ impl App {
     }
 }
 
+/// Wie MCP `format_file` läuft (#397): eingebaut im Hilfsthread oder über den Sprachserver (Lauf in `smart_agent`).
+pub(super) enum FormatStart {
+    Builtin(crate::editor_svc::format_job::Job, u64, crate::editor::format::Op),
+    /// Lauf, Dokument.
+    Server(u64, u64),
+}
+
 /// Die App als `EditorHost` für die MCP-Werkzeuge (nur im Hauptdurchlauf).
 struct BridgeHost<'a> {
     app: &'a mut App,
     /// Ordner der für den Agenten gesperrten Projekte (#386, Review 3.2.0).
     hidden: Vec<String>,
+    /// Paneldeck-Fenster für `show` (nur `mcp_editor`; die übrigen Werkzeuge zeigen nichts).
+    window: u64,
 }
 
 /// Liegt das Dokument im Ordner eines gesperrten Projekts (`hidden`)? Unbenannte Tabs nie.
@@ -860,6 +1055,7 @@ fn doc_info(d: super::editor_ui::DocInfo) -> DocInfo {
             DiskState::InSync
         },
         active: d.active,
+        pdf: d.pdf,
     }
 }
 
@@ -873,11 +1069,22 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn open_file(&mut self, path: &Path, show: bool) -> Result<u64, String> {
-        self.app.editor_open(path, show, true)
+        self.app.editor_open(path, show.then_some(self.window), true)
+    }
+
+    fn open_image(&mut self, path: &Path, show: bool) -> Option<Result<tools::ImageOpened, String>> {
+        self.app.editor_open_image_agent(path, show.then_some(self.window))
+    }
+
+    fn images(&self) -> Vec<tools::ImageOpened> {
+        self.app.editor_images().into_iter().filter(|i| !super::mcp::access_gate::path_hidden(&i.path, &self.hidden)).collect()
     }
 
     fn open_untitled(&mut self, text: &str, show: bool) -> Result<u64, String> {
-        Ok(self.app.editor_new(text, show, true))
+        let id = self.app.editor_new(text, show.then_some(self.window), true);
+        // #451: die Antwort (`bytes`, `lines`, `encoding`, `eol`) beschreibt den Stand nach dem Einfügen des Textes.
+        self.app.editor_ensure_loaded(id);
+        Ok(id)
     }
 
     fn apply_agent_edits(&mut self, doc: u64, edits: &[TextEdit]) -> Result<(), String> {
@@ -885,11 +1092,20 @@ impl EditorHost for BridgeHost<'_> {
     }
 
     fn show(&mut self, doc: u64) {
-        self.app.editor_focus(doc);
+        self.app.editor_focus(doc, self.window);
+    }
+
+    fn ensure_loaded(&mut self, doc: u64) {
+        // #465: wiederhergestellte Tabs laden erst bei Bedarf (WSL-Dateien bleiben asynchron, siehe `editor_ensure_loaded`).
+        self.app.editor_ensure_loaded(doc);
     }
 
     fn selections(&mut self, doc: u64) -> Option<Vec<((usize, usize), (usize, usize))>> {
         self.app.editor_selections(doc)
+    }
+
+    fn diagnostics(&mut self, doc: u64) -> crate::editor_svc::tools::SmartDiags {
+        self.app.ed.agent_diagnostics(doc)
     }
 
     fn base_text(&mut self, doc: u64, base: &str) -> Result<Option<String>, String> {
@@ -922,12 +1138,24 @@ impl EditorHost for BridgeHost<'_> {
     fn hidden(&self, path: &Path) -> bool {
         super::mcp::access_gate::path_hidden(path, &self.hidden)
     }
+
+    fn pdf_state(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::PdfState> {
+        self.app.editor_pdf_state(doc)
+    }
+
+    fn pdf_apply(&mut self, doc: u64, label: &str, edit: crate::editor_svc::pdf_tools::PdfEdit) -> Result<Value, crate::pdf::PdfError> {
+        self.app.editor_pdf_apply(doc, label, edit)
+    }
+
+    fn pdf_text_job(&mut self, doc: u64) -> Option<crate::editor_svc::pdf_tools::TextJob> {
+        self.app.editor_pdf_text_job(doc)
+    }
 }
 
 /// Einzeiliges Feld, das beim Tippen einen eigenen Puffer behält (egui-Speicher, solange es den Fokus hat) und den
 /// Text bei jeder Änderung zurückgibt. Ohne Fokus zeigt es `shown` (den gespeicherten Wert) – so überlebt auch eine
 /// Zwischeneingabe, die der Aufrufer (noch) nicht übernimmt.
-fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> Option<String> {
+pub(super) fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> Option<String> {
     let id = ui.make_persistent_id(key);
     let buf_id = id.with("buf");
     let focused = ui.memory(|m| m.has_focus(id));
@@ -943,7 +1171,7 @@ fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint: &str) -> O
 }
 
 /// Argumente aus einer Zeile (Leerzeichen trennen, `"…"` hält zusammen) – für den eigenen Server (#367).
-fn split_args(s: &str) -> Vec<String> {
+pub(super) fn split_args(s: &str) -> Vec<String> {
     let mut v = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

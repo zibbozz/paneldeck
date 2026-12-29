@@ -111,6 +111,29 @@ impl CalUi {
         self.generation += 1;
     }
 
+    /// Ansicht und Tag, die der Kalender zeigt (Befehls-Schicht #527, `calendar.options.get`/`calendar.view.show`); lädt
+    /// die gespeicherte Ansicht, falls der Kalender noch nie offen war.
+    pub(crate) fn shown(&mut self, conn: &Connection, today: NaiveDate) -> (ViewKind, NaiveDate) {
+        self.options(conn);
+        (self.view, self.anchor.filter(|d| cal::year_ok(*d)).unwrap_or(today))
+    }
+
+    /// Ein Agent hat Ansicht/Tag gewechselt bzw. die Optionen geändert (#527): übernehmen und neu laden.
+    pub(crate) fn agent_changed(&mut self, show: Option<(Option<ViewKind>, Option<NaiveDate>)>, options: bool) {
+        if options {
+            self.opts = None;
+        }
+        if let Some((kind, date)) = show {
+            if let Some(k) = kind {
+                self.view = k;
+            }
+            if date.is_some() {
+                self.anchor = date;
+            }
+        }
+        self.invalidate();
+    }
+
     fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }

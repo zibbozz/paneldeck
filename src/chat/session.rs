@@ -40,11 +40,18 @@ pub struct PendingCall {
     rx: Option<Receiver<ToolResult>>,
     /// Prüfung mit Plattenzugriff (sensible Dateien, Vorschau; `agent::file_check`) – im Hintergrund, je Aufruf einmal.
     files: FileState,
+    /// Hooks „vorher“ des Nutzers (#511) – im Hintergrund, je Aufruf einmal, vor der Freigabe-Frage.
+    hook: HookState,
 }
 
 impl PendingCall {
     fn new(call: ToolCall, state: CallState) -> Self {
-        PendingCall { call, state, rx: None, files: FileState::None }
+        PendingCall { call, state, rx: None, files: FileState::None, hook: HookState::None }
+    }
+
+    /// Ergebnis-Kanal eines laufenden Aufrufs (#328: gleichzeitig gestartete Subagenten).
+    pub(crate) fn set_rx(&mut self, rx: Receiver<ToolResult>) {
+        self.rx = Some(rx);
     }
 }
 
@@ -55,6 +62,15 @@ enum FileState {
     None,
     Pending(Receiver<super::agent::FileCheck>),
     Done(super::agent::FileCheck),
+}
+
+/// Stand der Hooks „vorher“ eines Aufrufs (#511).
+#[derive(Default)]
+enum HookState {
+    #[default]
+    None,
+    Pending(Receiver<super::hooks::PreOutcome>),
+    Done(super::hooks::PreOutcome),
 }
 
 /// Entscheidung des Nutzers zu einem schreibenden Aufruf.
@@ -87,7 +103,7 @@ pub struct ChatState {
     /// Laufende Antwort.
     pub turn: Option<TurnHandle>,
     /// Index der Nachricht, in die die laufende Antwort schreibt.
-    turn_msg: usize,
+    pub(crate) turn_msg: usize,
     /// Ans Ende scrollen, solange der Nutzer nicht hochgescrollt hat.
     pub follow: bool,
     /// Eingabefeld beim nächsten Zeichnen fokussieren.
@@ -115,18 +131,18 @@ pub struct ChatState {
     /// Offene Werkzeugaufrufe der laufenden Runde, in Reihenfolge (erledigte fallen weg).
     pub calls: Vec<PendingCall>,
     /// Nach den offenen Aufrufen folgt die nächste Anfrage an das Modell.
-    next_request: bool,
+    pub(crate) next_request: bool,
     /// In dieser Nutzer-Runde verlangte Werkzeugaufrufe (ausgeführte und abgewiesene; zählen gegen `max_steps`).
     pub steps: u32,
     /// Wie oft `max_steps` freigegeben ist (1 + „Weiter“).
-    grants: u32,
+    pub(crate) grants: u32,
     /// Die Runde hielt an (Höchstzahl der Aufrufe oder Kontext voll; Knopf „Weiter“).
     pub paused: bool,
     /// Grund des Anhaltens, wenn es nicht die Höchstzahl war (z. B. „Werkzeug-Ergebnisse passen nicht mehr in den
     /// Kontext“); in der Sprache der Oberfläche.
     pub pause_note: Option<String>,
     /// Hat der aktuelle Schritt (Antwort mit Aufrufen) mindestens ein Werkzeug ausgeführt?
-    step_executed: bool,
+    pub(crate) step_executed: bool,
     /// Schritte dieser Runde in Folge, in denen kein einziger Aufruf ausgeführt wurde (nur abgewiesene).
     idle_steps: u32,
     /// Platz für den Verlauf laut Backend (geschätzte Tokens; Kontext ohne Antwort-Reserve, Systemprompt und
@@ -139,6 +155,8 @@ pub struct ChatState {
     /// So viel mehr Tokens zählt der Server als geschätzt (`prompt_tokens / Schätzung`, 1,0–4,0); geht als
     /// `TurnContext::token_scale` in die nächste Anfrage. Nicht gespeichert.
     pub token_scale: f32,
+    /// Zählt der Server zwischengespeicherte Tokens in `usage` mit (#540)? Nur dann darf `token_scale` unter 1 fallen.
+    count_exact: bool,
     /// Angehalten, weil kein Platz mehr im Kontext war: „Weiter“ startet gleich die nächste Anfrage (mit neu
     /// berechnetem Platz), statt wartende Aufrufe auszuführen.
     context_pause: bool,
@@ -197,6 +215,11 @@ pub struct ChatState {
     /// Prüfungen mit Plattenzugriff (`agent::file_check`) sofort statt im Hintergrund ausführen – nur in Tests (dort
     /// standardmäßig an, damit sie ohne Warten ablaufen; ein Test schaltet es ab und prüft das Warten).
     pub(crate) file_checks_inline: bool,
+    /// Agentenmodus zur Laufzeit (#328): Schleifen-Fenster, Zeitmessung, Subagenten.
+    pub agent: super::agent_run::AgentRt,
+    /// Nur Subagenten (#328): Vorsatz der Kennungen ihrer Werkzeugaufrufe (`s2_…`), damit Freigaben im Chat des
+    /// Hauptagenten eindeutig sind.
+    pub call_prefix: Option<String>,
 }
 
 /// Wartende Nachricht von Paneldeck.
@@ -306,6 +329,7 @@ impl ChatState {
             budget_scale: 1.0,
             prompt_estimate: None,
             token_scale: 1.0,
+            count_exact: true,
             context_pause: false,
             approval_target: None,
             approval_preview: None,
@@ -328,10 +352,14 @@ impl ChatState {
             events: Vec::new(),
             events_resume: false,
             file_checks_inline: cfg!(test),
+            agent: Default::default(),
+            call_prefix: None,
         };
         if fixed > 0 {
             c.touch();
         }
+        // Agentenmodus (#328): ein offener Lauf ist nach dem Laden „unterbrochen“ (läuft nie von selbst weiter).
+        c.agent_restore();
         c
     }
 
@@ -391,9 +419,9 @@ impl ChatState {
         self.streaming() || self.paused || !self.calls.is_empty() || self.next_request || self.text_check || !self.events.is_empty() || self.events_resume
     }
 
-    /// Ein schreibender Aufruf wartet auf die Entscheidung des Nutzers.
+    /// Ein schreibender Aufruf wartet auf die Entscheidung des Nutzers (auch einer der Subagenten, #328).
     pub fn awaiting_approval(&self) -> bool {
-        self.calls.iter().any(|c| c.state == CallState::Approval)
+        self.calls.iter().any(|c| c.state == CallState::Approval) || self.sub_awaiting_approval()
     }
 
     /// Die einmalige Frage „Darf dieses Modell Paneldeck nutzen?“ wartet auf eine Antwort (die Nachricht im
@@ -486,7 +514,48 @@ impl ChatState {
     /// Ein Werkzeug läuft gerade im Hub.
     pub fn tool_running(&self) -> bool {
         // Auch eine Prüfung im Hintergrund (Review 3.2.0): die App zeichnet dann regelmäßig neu und holt sie ab.
-        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)))
+        self.calls.iter().any(|c| c.state == CallState::Running || matches!(c.files, FileState::Pending(_)) || matches!(c.hook, HookState::Pending(_)))
+    }
+
+    /// Hooks „vorher“ des ersten Aufrufs (#511): starten (im Hintergrund, in Tests sofort) bzw. abholen. `None` = läuft
+    /// noch; `Some(None)` = weiter; `Some(Some(Meldung))` = blockiert. Endet der Faden ohne Ergebnis, gilt der Aufruf als
+    /// blockiert (restriktiv).
+    fn first_pre_hook(&mut self, policy: &ToolPolicy) -> Option<Option<String>> {
+        use super::hooks::{HookEvent, PreOutcome};
+        let inline = self.file_checks_inline;
+        let p = self.calls.first_mut()?;
+        if matches!(p.hook, HookState::None) {
+            if !policy.agent.hooks.wants(HookEvent::PreToolUse, &p.call.name) {
+                p.hook = HookState::Done(PreOutcome::Pass);
+            } else {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let (env, name, args, roots) = (policy.agent.hooks.clone(), p.call.name.clone(), tools::exec_args(&p.call), policy.agent.hook_roots());
+                let job = move || super::hooks::run_pre(&env, &name, &args, &roots);
+                if inline {
+                    let _ = tx.send(job());
+                } else if std::thread::Builder::new().name("chat-pre-hook".into()).spawn(move || {
+                    let _ = tx.send(job());
+                }).is_err() {
+                    p.hook = HookState::Done(PreOutcome::Block("The user's hooks could not run, so the call was not run.".into()));
+                    return Some(Some("The user's hooks could not run, so the call was not run.".into()));
+                }
+                p.hook = HookState::Pending(rx);
+            }
+        }
+        let got = match &p.hook {
+            HookState::Done(o) => o.clone(),
+            HookState::Pending(rx) => match rx.try_recv() {
+                Ok(o) => o,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => PreOutcome::Block("The user's hook ended without a result, so the call was not run.".into()),
+            },
+            HookState::None => return None,
+        };
+        p.hook = HookState::Done(got.clone());
+        Some(match got {
+            PreOutcome::Pass => None,
+            PreOutcome::Block(m) => Some(m),
+        })
     }
 
     /// Vorschau der Freigabe-Zeile des wartenden Aufrufs aus der Prüfung im Hintergrund (`agent::file_check`).
@@ -507,10 +576,10 @@ impl ChatState {
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             let (call, env) = (p.call.clone(), policy.agent.clone());
             if inline {
-                let _ = tx.send(super::agent::file_check(&call, &env));
+                let _ = tx.send(tools::file_check(&call, &env));
             } else {
                 let spawned = std::thread::Builder::new().name("chat-file-check".into()).spawn(move || {
-                    let _ = tx.send(super::agent::file_check(&call, &env));
+                    let _ = tx.send(tools::file_check(&call, &env));
                 });
                 if spawned.is_err() {
                     p.files = FileState::Done(super::agent::FileCheck { sensitive: true, preview: None });
@@ -555,6 +624,8 @@ impl ChatState {
         // Die To-do-Liste gehört zum Gespräch (#338), ebenso der Plan (#358).
         self.file.todos.clear();
         self.file.plan = None;
+        // Die sensible Datei ist mit dem Verlauf weg (#510): wieder Notizen erlaubt.
+        self.file.memory_blocked = false;
         self.planning.round = None;
         // Eine angehaltene Runde endet ganz: ihre wartenden Aufrufe dürfen danach nie (ohne Sperre, ohne Klick) laufen.
         self.calls.clear();
@@ -637,6 +708,8 @@ impl ChatState {
         // Eine angehaltene Runde endet: ihre offenen Aufrufe laufen nicht mehr.
         self.cancel_tools();
         self.reset_steps();
+        // Agentenmodus (#328): jede Nachricht ist eine neue Aufgabe (neuer Lauf, Grenzen bleiben).
+        self.agent_run_begin();
         let at = logic::last_user(&self.file.messages).filter(|_| self.editing).unwrap_or(self.file.messages.len());
         if !(self.editing && logic::apply_edit(&mut self.file.messages, &text)) {
             self.file.messages.push(ChatMsg::new(Role::User, text));
@@ -693,6 +766,7 @@ impl ChatState {
         if retry_step {
             self.file.messages.pop();
             self.changed(n - 1);
+            self.agent_retry();
             self.start_turn(backend, meta, cx, repaint);
             return true;
         }
@@ -704,6 +778,7 @@ impl ChatState {
         self.next_request = false;
         self.paused = false;
         self.reset_steps();
+        self.agent_run_begin();
         self.plan_regenerate();
         self.changed(self.file.messages.len());
         self.start_turn(backend, meta, cx, repaint);
@@ -744,6 +819,7 @@ impl ChatState {
         self.fail_count = 0;
         self.loop_stop = false;
         self.planning.research = 0;
+        self.agent.guard.reset();
     }
 
     fn start_turn(&mut self, backend: &dyn ChatBackend, meta: &ChatMeta, cx: &TurnContext, repaint: Repaint) {
@@ -752,6 +828,12 @@ impl ChatState {
         let mut cx = cx.clone();
         cx.plan = self.plan_phase();
         let cx = &cx;
+        // Agentenmodus (#328): Bedingungen (64K, Werkzeuge) vor jeder Anfrage. Gelten sie nicht, hält der Lauf mit dem
+        // Grund an; der Chat bleibt im Agentenmodus, „Weiter“ versucht es erneut.
+        if let Some(reason) = cx.agent_mode.as_ref().and_then(|a| a.block.clone()).filter(|_| self.agent_on()) {
+            self.agent_blocked(reason);
+            return;
+        }
         // Automatisch kompaktieren (#359, nur mit Schalter): dann folgt die Anfrage nach der Zusammenfassung.
         if self.compact_before_turn(backend, meta, cx, &repaint) {
             return;
@@ -816,6 +898,8 @@ impl ChatState {
         if self.planning.round.is_some() {
             self.plan_round_ended(false);
         }
+        // Agentenmodus (#328): Stopp im Hauptagenten hält alle Subagenten an, der Lauf endet.
+        self.agent_stopped();
     }
 
     /// Alle offenen Aufrufe beenden (Ergebnis „abgebrochen“) und die Runde schließen.
@@ -886,7 +970,7 @@ impl ChatState {
 
     /// Größe der laufenden Runde in geschätzten Tokens (wie das Backend schätzt).
     fn round_tokens(&self) -> usize {
-        self.file.messages[logic::last_user(&self.file.messages).unwrap_or(0)..].iter().filter(|m| logic::sendable(m)).map(|m| logic::msg_tokens(m) + super::images::image_tokens(&m.images, &self.file.images)).sum()
+        self.file.messages[logic::last_user(&self.file.messages).unwrap_or(0)..].iter().filter(|m| logic::sendable(m) && !m.compacted).map(|m| logic::msg_tokens(m) + super::images::image_tokens(&m.images, &self.file.images)).sum()
     }
 
     /// Wie groß ein neues Werkzeug-Ergebnis höchstens sein darf (Bytes): [`tools::MAX_RESULT_BYTES`], bei bekanntem
@@ -905,7 +989,7 @@ impl ChatState {
         match self.history_budget {
             None => limit,
             Some(b) => {
-                let b = (b as f64 * self.budget_scale as f64 / self.token_scale.max(1.0) as f64) as usize;
+                let b = (b as f64 * super::context::budget_scale(self.budget_scale) as f64 / super::context::budget_scale(self.token_scale) as f64) as usize;
                 (b.saturating_sub(self.round_tokens()) * 3 / 2).min(limit)
             }
         }
@@ -923,6 +1007,10 @@ impl ChatState {
         let newest_image = (from..to).rev().find(|i| self.file.messages[*i].role == Role::Tool && !self.file.messages[*i].images.is_empty());
         for i in from..to {
             let m = &mut self.file.messages[i];
+            // Kompaktierte Originale (#541) bleiben, wie sie sind (sie gehen nicht mehr an das Modell).
+            if m.compacted {
+                continue;
+            }
             if m.role == Role::Tool && m.content.len() > short.len() {
                 m.content = short.clone();
                 any = true;
@@ -1016,6 +1104,20 @@ impl ChatState {
     /// normalisierte Argumente) jetzt [`LOOP_LIMIT`]-mal in Folge fehlschlug. Ein gelungener oder anderer Aufruf
     /// beginnt die Zählung neu.
     fn note_outcome(&mut self, call: &ToolCall, failed: bool) -> bool {
+        // Agentenmodus (#328): derselbe Aufruf 3-mal in den letzten 10 Schritten – gelungen oder nicht – hält an.
+        if self.agent_on() && self.agent.guard.note(&call.name, &tools::exec_args(call)) {
+            let tool = crate::mcp::short(&call.name, 60);
+            let note = if state::lang() == state::Lang::De {
+                format!("Das Modell hat denselben Aufruf ({tool}) {}-mal in den letzten {} Schritten gesendet – angehalten (Schleife?).", super::agent_mode::LOOP_REPEATS, super::agent_mode::LOOP_WINDOW)
+            } else {
+                format!("The model sent the same call ({tool}) {} times in the last {} steps – stopped (loop?).", super::agent_mode::LOOP_REPEATS, super::agent_mode::LOOP_WINDOW)
+            };
+            self.loop_stop = true;
+            self.agent_pause(note);
+            self.fail_streak = None;
+            self.fail_count = 0;
+            return false;
+        }
         if !failed {
             self.fail_streak = None;
             self.fail_count = 0;
@@ -1090,10 +1192,16 @@ impl ChatState {
             return ToolStep::Idle;
         }
         if std::mem::take(&mut self.text_check) && !self.adopt_text_calls(policy) {
-            // Nur Text: die Runde ist zu Ende (Plan-Runde: steht darin ein Plan?).
+            // Nur Text: die Runde ist zu Ende (Plan-Runde: steht darin ein Plan?; Agentenmodus: Erinnerung oder Ende).
             self.plan_round_ended(true);
+            self.agent_round_ended();
         }
-        let max = policy.cfg.max_steps.max(1);
+        // Agentenmodus (#328): eigene Höchstzahl je Aufgabe (`agent_max_steps`); Grenzen je Aufgabe vor jedem Schritt.
+        let agent = self.agent_on();
+        if agent && (!self.calls.is_empty() || self.next_request) && self.agent_limit_check() {
+            return ToolStep::Idle;
+        }
+        let max = if agent { policy.cfg.agent_steps() } else { policy.cfg.max_steps.max(1) };
         // Plan-Runde (#358): nur lesende Werkzeuge, Recherche-Budget der Stufe statt der Höchstzahl des Modells.
         let plan_round = self.planning.round;
         let limit = plan_round.map_or(max, PlanLevel::step_limit);
@@ -1140,7 +1248,7 @@ impl ChatState {
             // Berührt der Aufruf eine sensible Datei? Kanonisieren, WSL über 9P und Ordner durchlaufen laufen im Hintergrund
             // (Review 3.2.0: nie in der UI-Schleife); bis das Ergebnis da ist, wartet der Aufruf. Ein ohnehin abgewiesener
             // Aufruf braucht die Prüfung nicht (die Antwort ist der letzte Schritt von `check`).
-            let sensitive = if super::agent::needs_file_check(&p.call) {
+            let sensitive = if super::agent::needs_file_check(&p.call) || tools::needs_pdf_check(&p.call) {
                 if policy.check_with(&p.call, Some(false)).is_ok() {
                     match self.first_file_check(policy) {
                         Some(s) => Some(s),
@@ -1177,6 +1285,24 @@ impl ChatState {
                 self.pause_context();
                 return ToolStep::Idle;
             }
+            // Hooks „vorher“ des Nutzers (#511): nach allen Prüfungen, vor der Freigabe-Frage. Ein Hook kann nur blockieren –
+            // freigegeben wird weiter nach den Regeln unten (nie durch einen Hook).
+            if !approved {
+                match self.first_pre_hook(policy) {
+                    None => return ToolStep::Idle,
+                    Some(None) => {}
+                    Some(Some(msg)) => {
+                        self.steps += 1;
+                        let call = self.calls[0].call.clone();
+                        self.finish_first(ToolStatus::Denied, tools::error_json("hook_blocked", &msg));
+                        if self.note_outcome(&call, true) {
+                            self.stop_loop(&call.name);
+                            return ToolStep::Idle;
+                        }
+                        continue;
+                    }
+                }
+            }
             if !approved {
                 self.steps += 1;
                 if plan_round.is_some() && !plan::budget_free(&self.calls[0].call.name) {
@@ -1200,10 +1326,20 @@ impl ChatState {
                 }
                 continue;
             }
+            // Eine sensible Datei (#510): dieser Chat schreibt danach nichts mehr ins Gedächtnis.
+            if sensitive == Some(true) && !self.file.memory_blocked {
+                self.file.memory_blocked = true;
+            }
             self.calls[0].state = CallState::Running;
             self.touch();
             let c = &self.calls[0].call;
-            return ToolStep::Execute(ToolCall { id: c.id.clone(), name: c.name.clone(), arguments: tools::exec_args(c) });
+            let mut arguments = tools::exec_args(c);
+            // Review 3.11.0, N8: Die Ausführung prüft den Pfad, den sie wirklich benutzt, noch einmal, wenn hier nicht
+            // wegen einer sensiblen Datei gefragt wurde (`agent::UNASKED_KEY`).
+            if let Some(s) = sensitive.filter(|_| super::agent::needs_file_check(c)) {
+                super::agent::mark_unasked(&mut arguments, s);
+            }
+            return ToolStep::Execute(ToolCall { id: c.id.clone(), name: c.name.clone(), arguments });
         }
     }
 
@@ -1237,7 +1373,8 @@ impl ChatState {
     /// ein anderer Aufruf wartet – z. B. ein veralteter Klick nach Stopp. „Immer“ gilt nur für Aufrufe mit
     /// Ziel-Sitzung ([`AllowRule::eligible`]); sonst wirkt es wie „Erlauben“.
     pub fn decide(&mut self, call_id: &str, d: Decision) -> bool {
-        let Some(i) = self.calls.iter().position(|c| c.state == CallState::Approval && c.call.id == call_id) else { return false };
+        // Freigaben der Subagenten (#328) erscheinen im Chat des Hauptagenten.
+        let Some(i) = self.calls.iter().position(|c| c.state == CallState::Approval && c.call.id == call_id) else { return self.decide_sub(call_id, d) };
         match d {
             Decision::Allow => self.calls[i].state = CallState::Approved,
             Decision::Always => {
@@ -1303,7 +1440,13 @@ impl ChatState {
         self.loop_stop = false;
         self.idle_steps = 0;
         self.step_executed = true; // „Weiter“ zählt nicht als leerer Schritt
-        self.grants += 1;
+        if self.agent.limit_pause {
+            // An einer Grenze der Aufgabe (#328) angehalten: nicht die Höchstzahl, sondern die Grenze wird erneuert.
+            self.agent_resumed();
+        } else {
+            self.grants += 1;
+            self.agent_resumed();
+        }
         self.touch();
         true
     }
@@ -1364,12 +1507,25 @@ impl ChatState {
                     self.model_loading = l;
                 }
                 TurnEvent::VisionRejected => self.img.rejected = true,
+                TurnEvent::Stats(s) => {
+                    self.agent_count_tokens(s.tokens());
+                    if let Some(m) = self.file.messages.get_mut(i) {
+                        m.stats = Some(s);
+                    }
+                }
                 TurnEvent::ToolCall(mut c) => {
                     // Kennungen müssen im ganzen Chat eindeutig sein (Ollama vergibt je Antwort `call_0`, `call_1` …).
                     if c.id.is_empty() || self.file.messages.iter().any(|m| m.tool_calls.iter().any(|x| x.id == c.id)) {
                         let k = self.file.messages.get(i).map_or(0, |m| m.tool_calls.len());
                         c.id = unique_call_id(&self.file.messages, &[], i, k);
                     }
+                    // Subagenten (#328): eigener Vorsatz, damit Kennungen neben denen des Hauptagenten eindeutig sind.
+                    if let Some(p) = &self.call_prefix {
+                        if !c.id.starts_with(p.as_str()) {
+                            c.id = format!("{p}{}", c.id);
+                        }
+                    }
+
                     if let Some(m) = self.file.messages.get_mut(i) {
                         m.tool_calls.push(c);
                     }
@@ -1377,11 +1533,15 @@ impl ChatState {
                 TurnEvent::ContextStart(c) => self.file.context_start = logic::clamp_context_start(Some(c), i),
                 TurnEvent::Usage { prompt_tokens, completion_tokens } => {
                     self.usage = Some((prompt_tokens, completion_tokens));
-                    // Abgleich: so viel mehr zählt der Server als geschätzt (nie weniger als die Schätzung annehmen).
+                    // Abgleich (#540): so viel mehr (oder weniger) zählt der Server als geschätzt. Unter 1 nur mit einer Zählung
+                    // einschließlich Zwischenspeicher, nie unter `MIN_SCALE`; unglaubwürdige Zahlen ändern nichts.
                     if let (Some(real), Some(est)) = (prompt_tokens, self.prompt_estimate.filter(|e| *e > 0)) {
-                        self.token_scale = (real as f32 / est as f32).clamp(1.0, 4.0);
+                        if let Some(s) = super::context::calibrate(real, est, self.count_exact) {
+                            self.token_scale = s;
+                        }
                     }
                 }
+                TurnEvent::CountIncludesCache(b) => self.count_exact = b,
                 TurnEvent::Budget { history, prompt } => {
                     self.history_budget = Some(history);
                     self.budget_scale = self.token_scale;
@@ -1402,6 +1562,11 @@ impl ChatState {
                 TurnEvent::Note(n) => {
                     if let Some(m) = self.file.messages.get_mut(i) {
                         m.note = Some(n);
+                    }
+                }
+                TurnEvent::Knowledge(sources) => {
+                    if let Some(m) = self.file.messages.get_mut(i) {
+                        m.knowledge_sources = sources;
                     }
                 }
                 TurnEvent::Done => {
@@ -1428,15 +1593,19 @@ impl ChatState {
                             ended = false;
                         }
                     }
-                    // Die Runde ist zu Ende (Plan-Runde, #358: steht in der Antwort ein Plan?).
+                    // Die Runde ist zu Ende (Plan-Runde, #358: steht in der Antwort ein Plan?; Agentenmodus #328: Erinnerung an
+                    // offene To-dos oder Ende des Laufs).
                     if ended {
                         self.plan_round_ended(true);
+                        self.agent_round_ended();
                     }
                 }
                 TurnEvent::Error(e) => {
+                    self.agent_error(&e);
                     if let Some(m) = self.file.messages.get_mut(i) {
                         m.error = Some(e);
                     }
+
                     self.turn = None;
                     p.finished = true;
                     self.plan_round_ended(false);
@@ -1765,7 +1934,7 @@ mod tests {
     /// beides zurück.
     #[test]
     fn context_parts_and_server_count_feed_the_fill_level() {
-        let parts = ContextParts { system: 3000, tools: 1000, history: 300, max: 8192, reserve: 2048, dropped: false, scale: 1.0 };
+        let parts = ContextParts { system: 3000, tools: 1000, history: 300, max: 8192, reserve: 2048, dropped: false, scale: 1.0, notes: 0 };
         let b = Script::new(vec![vec![TurnEvent::Context(parts), TurnEvent::Delta("a".into()), TurnEvent::Usage { prompt_tokens: Some(4000), completion_tokens: Some(342) }, TurnEvent::Done]]);
         let mut c = ChatState::new(ChatFile::default(), None);
         c.context_key = Some(7);
@@ -2206,15 +2375,52 @@ mod tests {
         // Der Platz wurde noch mit Faktor 1 gerechnet: jetzt gilt nur noch 1000 / 2,5
         let expect = ((1_000.0f64 / 2.5) as usize).saturating_sub(c.round_tokens()) * 3 / 2;
         assert_eq!(c.result_cap(), expect.min(tools::MAX_RESULT_BYTES));
-        // Weniger als geschätzt: nie unter 1; mehr als 4: höchstens 4
-        for (real, want) in [(50u32, 1.0f32), (10_000, 4.0)] {
+        // Weniger als geschätzt (Zählung einschließlich Zwischenspeicher): bis 0,6 herunter; mehr als 4: höchstens 4;
+        // unglaubwürdig wenig (unter der Hälfte): der Faktor bleibt.
+        for (real, want) in [(70u32, 0.7f32), (50, 0.6), (10_000, 4.0), (40, 1.0)] {
             let b = Script::new(vec![vec![TurnEvent::Budget { history: 1_000, prompt: 100 }, TurnEvent::Usage { prompt_tokens: Some(real), completion_tokens: None }, TurnEvent::Done]]);
             let mut c = ChatState::new(ChatFile::default(), None);
             c.draft = "q".into();
             c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
             c.poll();
-            assert_eq!(c.token_scale, want);
+            assert!((c.token_scale - want).abs() < 1e-6, "{real}: {}", c.token_scale);
         }
+        // Ollama zählt nur neu verarbeitete Tokens: dort nie unter 1.
+        let b = Script::new(vec![vec![TurnEvent::Budget { history: 1_000, prompt: 100 }, TurnEvent::CountIncludesCache(false), TurnEvent::Usage { prompt_tokens: Some(70), completion_tokens: None }, TurnEvent::Done]]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.draft = "q".into();
+        c.send(&b, &ChatMeta::default(), &TurnContext::default(), Arc::new(|| {}));
+        c.poll();
+        assert_eq!(c.token_scale, 1.0);
+    }
+
+    /// #540: Mit einem Abgleich unter 1 bleibt die Zahl nach dem Kompaktieren in derselben Größenordnung wie die des
+    /// Servers (kein Sprung zwischen Zählung und Schätzung), und der Platz für Ergebnisse bleibt vorsichtig.
+    #[test]
+    fn a_calibrated_estimate_matches_the_servers_count_and_the_room_stays_cautious() {
+        use super::super::context::{budget_scale, calibrate, display_scale, fill, ContextParts};
+        // Der Server zählt 700 für eine Anfrage, die Paneldeck mit 1000 schätzt.
+        let s = calibrate(700, 1000, true).unwrap();
+        assert!((s - 0.7).abs() < 1e-6);
+        let parts = |scale: f32| {
+            let real = |n: usize| (n as f64 * scale as f64).ceil() as usize;
+            ContextParts { system: real(300), tools: real(100), history: real(600), max: 8192, reserve: 2048, dropped: false, scale, notes: 0 }
+        };
+        let server = fill(Some(&parts(s)), Some((Some(700), None)), false).unwrap();
+        let after = fill(Some(&parts(s)), None, false).unwrap();
+        assert!(server.used.abs_diff(after.used) <= 3, "{} vs {}", server.used, after.used);
+        let old = fill(Some(&parts(1.0)), None, false).unwrap();
+        assert!(old.used > after.used, "ohne Abgleich unter 1 hätte die Schätzung zu hoch gelegen");
+        // Vorsicht beim Bemessen: nur die Hälfte des Abstands, nie unter 0,8; Anzeige bis 0,6.
+        assert!((budget_scale(0.6) - 0.8).abs() < 1e-6 && (budget_scale(0.7) - 0.85).abs() < 1e-6);
+        assert_eq!((display_scale(0.1), budget_scale(0.1), budget_scale(2.0), budget_scale(f32::NAN)), (0.6, 0.8, 2.0, 1.0));
+        // Der Platz für Ergebnisse wächst mit dem Abgleich, aber höchstens um den Sicherheitsabstand.
+        let mut c = ChatState::new(ChatFile::default(), None);
+        c.history_budget = Some(10_000);
+        let base = c.result_cap_with(usize::MAX);
+        c.token_scale = 0.6;
+        let bigger = c.result_cap_with(usize::MAX);
+        assert!(bigger > base && bigger as f64 <= base as f64 / 0.8 + 3.0, "{base} → {bigger}");
     }
 
     #[test]
@@ -2749,5 +2955,108 @@ mod tests {
         assert!(saved.messages.last().unwrap().event.as_ref().is_some_and(|e| e.id == "bg6"), "in der Datei");
         let mut m = saved.messages.clone();
         assert_eq!(logic::close_orphans(&mut m, tools::interrupted), 0, "Datei stimmig");
+    }
+
+    fn hook_policy(level: crate::mcp::McpLevel, matcher: &str, command: &str) -> ToolPolicy {
+        use crate::chat::hooks::{ChatHook, HookEnv, HookEvent};
+        let mut p = policy(level, 10);
+        p.agent.hooks = HookEnv { hooks: vec![ChatHook { event: HookEvent::PreToolUse, matcher: matcher.into(), command: command.into(), ..ChatHook::default() }], chat: 7 };
+        p
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 2 blockiert den Aufruf, bevor er läuft und ohne Freigabe-Frage; der Grund
+    /// (stderr) geht als `hook_blocked` an das Modell.
+    #[test]
+    fn a_pre_hook_with_exit_2_blocks_the_call() {
+        let cmd = if cfg!(windows) { "echo nope 1>&2 & exit 2" } else { "echo nope >&2; exit 2" };
+        let p = hook_policy(crate::mcp::McpLevel::Control, "list_sessions", cmd);
+        let b = Script::new(vec![vec![tc("a", "list_sessions", serde_json::json!({})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        let ran = drive(&mut c, &b, &p, &ok_exec);
+        assert!(ran.is_empty(), "nicht ausgeführt: {ran:?}");
+        let m = c.messages().iter().find(|m| m.role == Role::Tool).expect("Ergebnis");
+        assert_eq!(m.status, Some(ToolStatus::Denied));
+        assert!(m.content.contains("hook_blocked") && m.content.contains("nope"), "{}", m.content);
+        consistent(&c);
+    }
+
+    /// #511: Ein Hook „vorher“ mit Exit-Code 0 gibt nichts frei – die Freigabe-Frage kommt wie sonst. Ein Hook, der für
+    /// das Werkzeug nicht gilt, läuft gar nicht (sonst blockierte hier `exit 1`).
+    #[test]
+    fn a_passing_pre_hook_never_replaces_the_approval() {
+        let b = Script::new(vec![vec![tc("w", "send_text", serde_json::json!({"session": 2, "text": "x"})), TurnEvent::Done]]);
+        for (matcher, cmd) in [("send_text", "exit 0"), ("read_file", "exit 1")] {
+            let p = hook_policy(crate::mcp::McpLevel::Control, matcher, cmd);
+            let mut c = ChatState::new(ChatFile::default(), None);
+            start(&mut c, &b, "go");
+            drive(&mut c, &b, &p, &ok_exec);
+            assert!(c.awaiting_approval(), "{matcher}: Freigabe-Frage bleibt");
+        }
+        // Jeder andere Exit-Code blockiert (fail closed).
+        let p = hook_policy(crate::mcp::McpLevel::Control, "send_text", "exit 1");
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "go");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(!c.awaiting_approval());
+        assert!(c.messages().iter().any(|m| m.role == Role::Tool && m.content.contains("hook_blocked")));
+    }
+
+    /// Review 3.11.0, N8: Ein Datei-Aufruf, für den nicht wegen einer sensiblen Datei gefragt wurde, geht mit
+    /// `agent::UNASKED_KEY` zur Ausführung (die prüft den wirklich benutzten Pfad noch einmal); nach der Freigabe einer
+    /// sensiblen Datei ohne. Ein vom Modell mitgeschickter Wert zählt nicht.
+    #[test]
+    fn file_calls_tell_the_execution_whether_they_were_asked_for() {
+        let (d, env) = crate::chat::agent::paths::tests::tmp_root("session-unasked");
+        std::fs::write(d.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let p = policy(crate::mcp::McpLevel::Read, 10).with_agent(env);
+        let seen = std::sync::Mutex::new(Vec::new());
+        let exec = |c: &ToolCall| -> ToolResult {
+            seen.lock().unwrap().push(c.arguments.get(crate::chat::agent::UNASKED_KEY).cloned());
+            ok_exec(c)
+        };
+        let args = |path: &str, forged: bool| {
+            let mut a = serde_json::json!({"path": path});
+            a[crate::chat::agent::UNASKED_KEY] = serde_json::json!(forged);
+            a
+        };
+        let b = Script::new(vec![vec![tc("r", "read_file", args("a.txt", false)), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        assert_eq!(drive(&mut c, &b, &p, &exec), ["read_file"]);
+        let b = Script::new(vec![vec![tc("s", "read_file", args(".env", true)), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        drive(&mut c, &b, &p, &exec);
+        assert!(c.decide("s", Decision::Allow));
+        assert_eq!(drive(&mut c, &b, &p, &exec), ["read_file"]);
+        assert_eq!(*seen.lock().unwrap(), [Some(serde_json::json!(true)), None]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #510: Liest der Chat (nach Freigabe) eine sensible Datei, schreibt er danach nichts mehr ins Gedächtnis;
+    /// eine gewöhnliche Datei sperrt nicht. Leeren des Verlaufs hebt die Sperre auf.
+    #[test]
+    fn reading_a_sensitive_file_blocks_memory_for_the_chat() {
+        let (d, env) = crate::chat::agent::paths::tests::tmp_root("session-mem-block");
+        std::fs::write(d.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        let p = policy(crate::mcp::McpLevel::Read, 10).with_agent(env);
+        let b = Script::new(vec![vec![tc("r", "read_file", serde_json::json!({"path": "a.txt"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(!c.file.memory_blocked, "gewöhnliche Datei");
+        let b = Script::new(vec![vec![tc("s", "read_file", serde_json::json!({"path": ".env"})), TurnEvent::Done], text("ok")]);
+        let mut c = ChatState::new(ChatFile::default(), None);
+        start(&mut c, &b, "read");
+        drive(&mut c, &b, &p, &ok_exec);
+        assert!(c.awaiting_approval() && !c.file.memory_blocked, "erst nach der Freigabe");
+        assert!(c.decide("s", Decision::Allow));
+        assert_eq!(drive(&mut c, &b, &p, &ok_exec), ["read_file"]);
+        assert!(c.file.memory_blocked, "sensible Datei gelesen");
+        assert!(c.clear_history());
+        assert!(!c.file.memory_blocked);
     }
 }

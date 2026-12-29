@@ -135,6 +135,34 @@ pub fn free_ram() -> Option<u64> {
     }
 }
 
+/// Gesamter Arbeitsspeicher dieses Rechners (macOS: unbekannt).
+pub fn total_ram() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        // SAFETY: genullte Struktur mit gesetzter Länge, wie die API es verlangt.
+        unsafe {
+            let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+            m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+            if GlobalMemoryStatusEx(&mut m) != 0 {
+                return Some(m.ullTotalPhys);
+            }
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let t = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let line = t.lines().find(|l| l.starts_with("MemTotal:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        None
+    }
+}
+
 /// Lesbare Größe (`4,9 GB` / `4.9 GB`, dezimal wie im Explorer der Dateigrößen üblich: 1 GB = 10⁹ Bytes).
 pub fn gb(bytes: u64, lang: crate::state::Lang) -> String {
     let g = bytes as f64 / 1e9;

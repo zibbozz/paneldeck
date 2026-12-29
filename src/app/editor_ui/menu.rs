@@ -1,4 +1,4 @@
-//! Menüleiste je Teilung (#381, 3.2.0): *Datei · Bearbeiten · Auswahl (#394, 3.3.0) · Ansicht · Format* (wie
+//! Menüleiste je Teilung (#381, 3.2.0): *Datei · Bearbeiten · Auswahl (#394, 3.3.0) · Ansicht · Format · Werkzeuge (#524)* (wie
 //! Notepad++/Sublime Text) über der
 //! Reiterleiste jeder Teilung. Die Einträge rufen die vorhandenen Befehle des Editors auf; Kürzel stehen rechtsbündig,
 //! nicht passende Einträge sind ausgegraut und sagen beim Überfahren warum. In schmalen Teilungen klappen die vier Menüs
@@ -114,6 +114,9 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         None => tab.as_ref().map(|t| t.0),
     };
     let running = doc_id.is_some_and(|d| ed.fmt.job_for(d).is_some());
+    // #397: im Smart-Modus formatiert der Sprachserver (Formatieren; mit Auswahl nur sie).
+    let server_fmt = in_diff.is_none() && ed.format_engine_for_group(g, prefs).is_some_and(|(_, e)| e == crate::lsp::formatting::Engine::Server);
+    let server_save = in_diff.is_none() && doc_id.is_some_and(|d| ed.format_engine(d, prefs, false) == crate::lsp::formatting::Engine::Server);
     let syn = doc_id.and_then(|id| ed.docs.get_mut(&id)).filter(|d| d.doc.is_some()).map(|d| d.syntax_status(prefs, lang));
     let comment = doc_id.and_then(|id| ed.docs.get_mut(&id)).filter(|d| d.doc.is_some()).and_then(|d| d.line_comment(prefs));
     let d = doc_id.and_then(|id| ed.docs.get(&id));
@@ -175,6 +178,7 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     }));
 
     // ---- Bearbeiten
+    let need_smart = (!doc_id.is_some_and(|d| matches!(ed.smart.state_of(d), super::smart::State::Running(_)))).then(|| lang.t("Nur im Smart-Modus (Statusleiste)", "Only in smart mode (status bar)").to_string());
     let op = |id: &'static str, label: &str, k: &str, o: EdOp| Entry::Item(item(id, label.to_string(), fixed(k, lang), f(Cmd::EditOp(g, o))).off(need_text()));
     let can_undo = loaded.is_some_and(|d| d.can_undo());
     let can_redo = loaded.is_some_and(|d| d.can_redo());
@@ -204,6 +208,16 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         op("delete_line", lang.t("Zeile löschen", "Delete line"), "Mod+Shift+K", EdOp::DeleteLine),
         op("line_up", lang.t("Zeile nach oben", "Move line up"), "Alt+Up", EdOp::MoveLines(false)),
         op("line_down", lang.t("Zeile nach unten", "Move line down"), "Alt+Down", EdOp::MoveLines(true)),
+        Entry::Sep,
+        // Smart-Modus (#397): Umbenennen und Quick-Fixes.
+        Entry::Item(item("rename_symbol", lang.t("Symbol umbenennen …", "Rename symbol …"), key(prefs, lang, "ed_rename"), f(Cmd::Rename(g))).off(need_text().or_else(|| need_smart.clone()))),
+        Entry::Item(item("quick_fix", lang.t("Quick-Fix …", "Quick fix …"), key(prefs, lang, "ed_quick_fix"), f(Cmd::QuickFix(g, None))).off(need_text().or_else(|| need_smart.clone()))),
+        // Gliederung (#397): Sprungliste mit Suche; der Reiter *Gliederung* steht im linken Bereich.
+        Entry::Item(item("outline_jump", lang.t("Gehe zu Symbol …", "Go to symbol …"), key(prefs, lang, "ed_outline"), f(Cmd::OutlineJump(g))).off(need_text().or_else(|| need_smart.clone()))),
+        // Symbol im ganzen Projekt (#433) und Auswahl erweitern/verkleinern (#435): grau, wenn der Server es nicht kann.
+        Entry::Item(item("symbol_search", lang.t("Symbol im Projekt suchen …", "Go to symbol in project …"), key(prefs, lang, "ed_symbol_search"), f(Cmd::SymbolSearch(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.symbols_why_not(g, lang)))),
+        Entry::Item(item("extend_selection", lang.t("Auswahl erweitern", "Extend selection"), key(prefs, lang, "ed_extend_selection"), f(Cmd::ExtendSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
+        Entry::Item(item("shrink_selection", lang.t("Auswahl verkleinern", "Shrink selection"), key(prefs, lang, "ed_shrink_selection"), f(Cmd::ShrinkSelection(g))).off(need_text().or_else(|| need_smart.clone()).or_else(|| ed.select_why_not(g, lang)))),
     ];
 
     // ---- Auswahl (#394, wie Sublime Text): die Befehle der mehreren Cursor wirken nur mit dem Schalter.
@@ -253,6 +267,12 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         .or_else(|| kind.is_none().then(|| lang.t("Weder JSON noch XML (erkannt an Endung, Dateiname oder Inhalt)", "Not JSON or XML (detected by extension, file name or content)").to_string()))
         .or_else(|| running.then(|| lang.t("Das Formatieren läuft – warten oder abbrechen", "Formatting is running – wait or cancel").to_string()));
     let fop = |id: &'static str, o: FmtOp, k: &str| {
+        if o == FmtOp::Format && server_fmt {
+            let label = if selection { lang.t("Auswahl formatieren (Sprachserver)", "Format selection (language server)") } else { lang.t("Formatieren (Sprachserver)", "Format (language server)") };
+            let mut it = item(id, label, key(prefs, lang, k), f(Cmd::Format(g, o)));
+            it.tip = Some(lang.t("Der Sprachserver formatiert; die Änderungen erscheinen erst in einer Vorschau.", "The language server formats; the changes appear in a preview first.").to_string());
+            return Entry::Item(it);
+        }
         let mut it = item(id, super::format::op_label(o, kind, selection && o != FmtOp::Validate, lang), key(prefs, lang, k), f(Cmd::Format(g, o))).off(why_fmt.clone());
         if it.enabled && kind == Some(Kind::Xml) && o == FmtOp::SortKeys {
             it = it.off(Some(lang.t("Nur für JSON", "Only for JSON").to_string()));
@@ -265,11 +285,21 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
     let mut format = vec![fop("format", FmtOp::Format, "ed_format"), fop("minify", FmtOp::Minify, "ed_minify"), fop("validate", FmtOp::Validate, "ed_validate"), fop("sort_keys", FmtOp::SortKeys, "ed_sort_keys"), Entry::Sep];
     // Formatieren nie von allein: nur auf Knopfdruck oder über eine Regel mit der Aktion *Formatieren* (#383). Der Eintrag
     // öffnet den Regel-Dialog für diese Datei (Muster und Aktion vorbelegt).
-    let mut fos = item("format_on_save", lang.t("Beim Speichern formatieren …", "Format on save …"), String::new(), f(Cmd::OnSaveMenu(super::super::save_actions_dialog::OnSaveMenu::FormatRule(doc_id)))).off(need_text().or_else(|| kind.is_none().then(|| lang.t("Weder JSON noch XML", "Not JSON or XML").to_string())));
+    let mut fos = item("format_on_save", lang.t("Beim Speichern formatieren …", "Format on save …"), String::new(), f(Cmd::OnSaveMenu(super::super::save_actions_dialog::OnSaveMenu::FormatRule(doc_id)))).off(need_text().or_else(|| (kind.is_none() && !server_save).then(|| lang.t("Weder JSON noch XML", "Not JSON or XML").to_string())));
     if fos.enabled {
         fos.tip = Some(lang.t("Legt eine Regel „Aktionen beim Speichern“ mit der Aktion Formatieren für diese Datei an. Ohne Regel wird nie von allein formatiert.", "Creates an “Actions on save” rule with the Format action for this file. Without a rule nothing is ever formatted automatically.").to_string());
     }
     format.push(Entry::Item(fos));
+
+    // ---- Werkzeuge (#524): *PDF-Werkzeuge …* und jedes PDF-Werkzeug einzeln (öffnet das Fenster mit dem Werkzeug).
+    let mut tools = Vec::new();
+    let mut pdf = item("pdf_tools", lang.t("PDF-Werkzeuge …", "PDF tools …"), String::new(), f(Cmd::OpenPdfTools(None)));
+    pdf.tip = Some(lang.t("Umwandeln, Zusammenfügen, Komprimieren, Schützen, Vergleichen, OCR, Schwärzen, digital signieren – auch für viele Dateien", "Convert, merge, compress, protect, compare, OCR, redact, digitally sign – also for many files").to_string());
+    tools.push(Entry::Item(pdf));
+    tools.push(Entry::Sep);
+    for (t, id) in super::super::pdf_tools_ui::ToolKind::ALL.into_iter().zip(PDF_TOOL_IDS) {
+        tools.push(Entry::Item(item(id, format!("PDF: {} …", t.label(lang)), String::new(), f(Cmd::OpenPdfTools(Some(t))))));
+    }
 
     vec![
         Menu { id: "file", title: lang.t("Datei", "File"), entries: file },
@@ -277,8 +307,29 @@ pub(super) fn menus(ed: &mut EditorUi, g: u64, prefs: &super::EditorPrefs, lang:
         Menu { id: "selection", title: lang.t("Auswahl", "Selection"), entries: selection_menu },
         Menu { id: "view", title: lang.t("Ansicht", "View"), entries: view },
         Menu { id: "format", title: lang.t("Format", "Format"), entries: format },
+        Menu { id: "tools", title: lang.t("Werkzeuge", "Tools"), entries: tools },
     ]
 }
+
+/// Kennungen der Einträge *PDF: …* im Menü *Werkzeuge*, in der Reihenfolge von `ToolKind::ALL` (Tests, Tutorial).
+const PDF_TOOL_IDS: [&str; 16] = [
+    "pdf_images_to_pdf",
+    "pdf_text_to_pdf",
+    "pdf_to_text",
+    "pdf_to_markdown",
+    "pdf_to_images",
+    "pdf_extract_images",
+    "pdf_merge",
+    "pdf_compress",
+    "pdf_protect",
+    "pdf_unlock",
+    "pdf_compare",
+    "pdf_ocr",
+    "pdf_chain",
+    "pdf_redact",
+    "pdf_sign",
+    "pdf_verify",
+];
 
 /// *Kommentar umschalten* (#394) mit dem Zeilenkommentar der Sprache; ohne einen ausgegraut.
 fn toggle_comment(g: u64, prefix: Option<&'static str>, need_text: Option<String>, prefs: &super::EditorPrefs, lang: Lang) -> Item {

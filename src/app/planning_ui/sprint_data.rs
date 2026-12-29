@@ -300,13 +300,16 @@ pub fn report_sprints(conn: &Connection, project_id: i64) -> SRes<Vec<Sprint>> {
 pub struct ReleaseRow {
     pub release: Release,
     pub progress: ReleaseProgress,
+    /// Zeitpunkt „erschienen/erreicht“ aus einem Import eines Agenten (#554 A).
+    pub imported: bool,
 }
 
 pub fn load_releases(conn: &Connection, kind: ReleaseKind, project_id: i64, basis: Basis) -> SRes<Vec<ReleaseRow>> {
     let mut out = Vec::new();
     for r in list_releases(conn, kind, project_id)? {
         let progress = release_progress(conn, kind, r.id, basis)?;
-        out.push(ReleaseRow { release: r, progress });
+        let imported = r.done && crate::planning::sprints::releases::release_done_imported(conn, kind, r.id);
+        out.push(ReleaseRow { release: r, progress, imported });
     }
     Ok(out)
 }

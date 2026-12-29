@@ -1,7 +1,7 @@
 [← README](../../README.de.md) · [English](../en/todo-and-tickets.md) · **Deutsch**
 
 # Todo-Liste und Tickets
-Die Fensterleiste oben hat zwei Reiter: **Terminal Hub** (siehe [Terminals und Sitzungen](terminals.md)) und **Todo-Liste**. Umgeschaltet wird per Klick, `Strg+1` / `Strg+2` oder `Alt+Umschalt+1` / `Alt+Umschalt+2`. Paneldeck startet immer im Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster (siehe [Mehrere Fenster](windows.md)). Die Fensterknöpfe (Minimieren, Maximieren, Schließen) sitzen rechts in der Fensterleiste; unter Windows 11 zeigt der Maximieren-Knopf auch das Snap-Layouts-Menü.
+Die Fensterleiste oben hat zwei Reiter: **Terminal Hub** (siehe [Terminals und Sitzungen](terminals.md)) und **Todo-Liste**. Umgeschaltet wird per Klick, `Strg+1` für den Terminal Hub oder `Alt+Umschalt+3` für die Todo-Liste (`Alt+Umschalt+1` ist ebenfalls der Terminal Hub; die Kürzel folgen der Reihenfolge der Reiter). Paneldeck startet immer im Terminal Hub. **Strg+Klick** auf einen Reiter öffnet ihn in einem neuen Fenster (siehe [Mehrere Fenster](windows.md)). Die Fensterknöpfe (Minimieren, Maximieren, Schließen) sitzen rechts in der Fensterleiste; unter Windows 11 zeigt der Maximieren-Knopf auch das Snap-Layouts-Menü.
 
 ## Einfacher Modus (Standard)
 Ist der Schalter **Expertenmodus** im Kopf des Reiters *Todo-Liste* aus, ist der Reiter eine schlichte Todo-Liste:
@@ -24,7 +24,7 @@ Schalte **Expertenmodus** ein (der Zustand wird gemerkt), und der Reiter wird zu
 - **Verknüpfungstypen** (*blockiert / ist blockiert durch*, *ist in Beziehung mit*, *hat Duplikat / ist Duplikat von* und eigene) können auf ein Ticket, ein Terminal, eine URL oder einen Git-Branch zeigen. Der Typ **Terminal** ist eingebaut und nicht löschbar. Die **Arten der Arbeit** (Standard: Entwicklung, Test, Planung, Schärfung) sind je Projekt einstellbar.
 - **Standardnamen übersetzen sich** beim Sprachwechsel, bis du sie umbenennst. Wer etwas löscht, das noch benutzt wird, muss einen Ersatz wählen (oder es bewusst verwerfen, mit Zähler).
 - **Vorlagen:** Typen, Felder, Status und Workflows eines Projekts als JSON-Datei exportieren und in ein anderes Projekt importieren; der Import legt nur an, was fehlt, und meldet Konflikte, ohne etwas zu verändern.
-- **Tickets** haben Felder je Typ, Eltern und Kinder (mit Fortschritt), Flagge und Stern, Kommentare, Verknüpfungen, **Zeiterfassung** (`1h 30m`, `2d`; eine Zahl allein sind Stunden) und einen Änderungsverlauf, der festhält, ob das Fenster, das Schnellmenü, ein Agent (mit Sitzungsname) oder ein Import etwas geändert hat. Tickets lassen sich klonen und in einen anderen Typ oder ein anderes Projekt verschieben.
+- **Tickets** haben Felder je Typ, Eltern und Kinder (mit Fortschritt), Flagge und Stern, Kommentare, Verknüpfungen, **Zeiterfassung** (`1h 30m`, `2d`; eine Zahl allein sind Stunden) und einen Änderungsverlauf, der festhält, ob das Fenster, das Schnellmenü, ein Agent (mit Sitzungsname) oder ein Import etwas geändert hat. Tickets lassen sich klonen und in einen anderen Typ oder ein anderes Projekt verschieben. Der Klon-Dialog kopiert auf Wunsch auch die Kind-Tickets, die Verknüpfungen (Tickets, URLs, Branches) und die Kommentare *(Verknüpfungen und Kommentare seit 3.12.0, Standard aus)*.
 - **Kanban-Boards:** mehrere Boards je Projekt mit eigenen Spalten (auch mehrere Status je Spalte), Typ-Filter und Karteninhalt. Eine Karte in eine andere Spalte zu ziehen ist ein Statuswechsel mit allen Workflow-Regeln; innerhalb einer Spalte lässt sie sich umsortieren; Schnellfilter nach Text, Typ, Favoriten und markierten Tickets. Ein Board bezieht seine Tickets aus *Alle Tickets* oder aus einem gespeicherten Filter (auch projektübergreifend), und *Nur aktiver Sprint* zeigt nur die Tickets des aktiven Sprints. `Strg+Z` / `Strg+Y` machen Verschieben, Umsortieren, Stern und Flagge auf dem Board rückgängig bzw. wiederholen sie. Karten zeigen auch die Felder *Version*, *Meilenstein* und *Terminal* (beendete Sitzungen grau).
 
 ## Eingebaute Felder und Fälligkeit
@@ -143,7 +143,7 @@ Im Terminal Hub (bei eingeschaltetem Expertenmodus und mindestens einem Projekt)
 ## Tastenkürzel
 | Kürzel | Aktion |
 |---|---|
-| `Strg+1` / `Strg+2`, `Alt+Umschalt+1` / `Alt+Umschalt+2` | Terminal Hub / Todo-Liste |
+| `Strg+1` / `Alt+Umschalt+1`, `Alt+Umschalt+3` | Terminal Hub, Todo-Liste |
 | `Strg+N` | neues To-do (Eingabezeile fokussieren) |
 | `Enter`, `Strg+Enter` | Karte aus der Eingabezeile anlegen, Karten-Formular speichern |
 | `Strg+Z`, `Strg+Y` (auch `Strg+Umschalt+Z`) | Rückgängig / Wiederholen in der Todo-Liste |

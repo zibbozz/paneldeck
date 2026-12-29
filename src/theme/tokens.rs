@@ -283,7 +283,8 @@ pub fn default_expr(name: &str, dark: bool) -> Expr {
         "text" => d(M("fg", "white", 0.18), M("fg", "black", 0.15)),
         "text_dim" => A("text", 60),
         "text_strong" => d(rgb(0xffffff), rgb(0x000000)),
-        "link" => R("accent"),
+        // Helle Themes (#482 Entscheidung 27, 3.9.0): Links und Hauptknöpfe aus dem Akzent 30 % dunkler (Kontrast ≥ 4,5:1).
+        "link" => d(R("accent"), M("accent", "black", 0.30)),
         "widget_bg" => d(M("sidebar_bg", "white", 0.10), M("sidebar_bg", "black", 0.08)),
         "hover_bg" => d(M("sidebar_bg", "white", 0.07), M("sidebar_bg", "black", 0.06)),
         "border" => d(M("bg", "white", 0.12), M("bg", "black", 0.14)),
@@ -308,7 +309,7 @@ pub fn default_expr(name: &str, dark: bool) -> Expr {
         "danger_button" => rgb(0xc24141),
         "chat_user_bg" => A("accent", 28),
         "chat_approval_bg" => A("warning", 18),
-        "chat_send" => A("accent", 70),
+        "chat_send" => d(A("accent", 70), M("accent", "black", 0.30)),
         "diff_add" => rgb(0x98c379),
         "diff_remove" => R("error"),
         "diff_change" => R("warning"),

@@ -40,12 +40,20 @@ Each release is checked with Microsoft Defender before it is published (`tools/d
 
 ## Chats with local models
 - Server not reachable, model not found, context too small, a model that does not use tools: see [Chats – Troubleshooting](chat.md#troubleshooting).
+- The memory preview says “Exact calculation not possible (…)” and shows only the estimate (≈): the reason is in the brackets – `llama-fit-params` missing or too old (it must sit next to `llama-server`; use *Install llama.cpp* or your own build of a recent llama.cpp), timeout (15 s), unreadable model file, or a crash of `llama-fit-params` with your graphics driver. After a crash Paneldeck remembers it per program, device and driver version and does not try again until you click **Try again**; models still start as usual, only the exact preview is missing. *Exact calculation* at the server switches it off.
 
 ## Updates
 - "Checksum mismatch – the download was discarded": the file did not match `SHA256SUMS.txt`; try again later or download by hand.
 - "This version can't be installed automatically": the release has no checksum file `SHA256SUMS.txt` (2.0.0 and older) or no matching file – download it from the release page and update by hand.
 - After an update, `paneldeck.exe.old` next to a portable `paneldeck.exe` is removed as soon as the new version has started (its first frame is drawn). If the new version does not start at all, quit Paneldeck, delete `paneldeck.exe` and rename `paneldeck.exe.old` back to `paneldeck.exe`.
 - "The certificate revocation check could not be done …": a firewall, proxy or virus scanner blocks the server for certificate revocation lists. For safety nothing is downloaded; try again later or check the firewall/proxy – or update by hand.
+
+## Data gone after an update?
+Settings, sessions or chats missing after an update or a new installation? Nothing is lost as long as you do not delete anything – look here:
+1. **`%LOCALAPPDATA%\Paneldeck-Backups`** (Explorer: type it into the address bar). Every update makes a backup there first: `<date>_<time>-pre-<version>` directly in this folder (installer) or in a subfolder per data folder, e.g. `paneldeck-data-1a2b3c4d\…` (Paneldeck itself, also the daily backups). `-pre-uninstall` is the copy before *Delete data* in the uninstaller. `data-folders.txt` there lists every data folder Paneldeck was started with (path, version, last start).
+2. **Restore:** *Settings → Data & backup → Restore* lists the backups of the current data folder; *Restore …* puts one back (see [Restore a full backup](data-and-backups.md#restore-a-full-backup)). The start dialog for a damaged data folder has *Restore last backup …* for the same.
+3. **Data in another folder** (e.g. installed into a new folder, or an old portable copy): start Paneldeck with the new, empty data folder – it offers to copy the data over once (see [Take over data](data-and-backups.md#take-over-data-from-another-place)); the installer offers the same on its page *Paneldeck data found*. By hand: quit Paneldeck and copy the content of the old `paneldeck-data` (or of a backup folder) into the new `paneldeck-data`.
+4. Also look at `%APPDATA%\Paneldeck` and next to the old `paneldeck.exe` – and check whether Paneldeck runs with `--data-dir` or `PANELDECK_DATA` (see [Command line](command-line.md)).
 
 ## Display
 - Missing special characters? Windows system fonts are used as a fallback (Segoe UI Symbol, Microsoft YaHei, Yu Gothic, Malgun Gothic …). For Powerline or Nerd Font symbols, choose such a font under *Settings → Appearance → Fonts & scaling → Terminal font*.
