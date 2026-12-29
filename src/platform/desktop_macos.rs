@@ -5,7 +5,7 @@
 //!   at the next login; nothing is loaded or unloaded now (`launchctl bootout` would stop the running hub). Off by
 //!   default. macOS 13+ shows its own notice "Background item added" and lists it under *System Settings → General →
 //!   Login Items*.
-//! * **Context menu in Finder** (#525, since 3.11.0, experimental until tested on a Mac): one Quick Action per switched-on
+//! * **Context menu in Finder** (#525, since 3.11.0): one Quick Action per switched-on
 //!   entry in `~/Library/Services` (plan: `crate::ctxmenu::macos`); [`apply_bundles`] writes or removes them and never
 //!   touches a bundle without the Paneldeck marker. Before 3.11.0 the docs only described a Quick Action to create by hand.
 //!

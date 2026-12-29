@@ -271,8 +271,8 @@ impl App {
                 )
             } else if cfg!(target_os = "macos") {
                 lang.t(
-                    "Finder-Schnellaktionen in ~/Library/Services (Rechtsklick → Schnellaktionen bzw. Dienste). Experimentell, bis es auf einem Mac getestet ist.",
-                    "Finder Quick Actions in ~/Library/Services (right-click → Quick Actions or Services). Experimental until tested on a Mac.",
+                    "Finder-Schnellaktionen in ~/Library/Services (Rechtsklick → Dienste; unter Schnellaktionen erst nach dem Einschalten mit „Anpassen …“).",
+                    "Finder Quick Actions in ~/Library/Services (right-click → Services; under Quick Actions once switched on there with “Customize …”).",
                 )
             } else {
                 lang.t(

@@ -11,7 +11,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 ### Added
 
-- macOS: Ein Klick auf das **Dock-Symbol holt das Fenster zurück**, wenn es minimiert oder in der Menüleiste versteckt ist, und das App-Menü hat **Einstellungen … ⌘,**; seine Einträge tragen den Namen Paneldeck und folgen der Sprache der Oberfläche (#415).
+- macOS: Ein Klick auf das **Dock-Symbol holt das Fenster zurück**, wenn es minimiert oder in der Menüleiste versteckt ist, und das App-Menü hat **Einstellungen … ⌘,** und **Vollbild ⌃⌘F**; seine Einträge tragen den Namen Paneldeck und folgen der Sprache der Oberfläche (#415).
 
 ### Changed
 

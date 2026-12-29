@@ -8,7 +8,8 @@
 //!   app that asks before quitting); it can be started again once Paneldeck has quit.
 //! * **Dock click** (`applicationShouldHandleReopen:hasVisibleWindows:`): [`AppRequest::Reopen`] brings a hidden or
 //!   minimized window back – winit 0.30 does not report it.
-//! * **App menu:** *Settings … ⌘,* ([`AppRequest::Settings`]), and the items of winit's default menu (About, Services,
+//! * **App menu:** *Settings … ⌘,* ([`AppRequest::Settings`]), *Full Screen ⌃⌘F* ([`AppRequest::FullScreen`]; the
+//!   window has no green button of its own), and the items of winit's default menu (About, Services,
 //!   Hide, Hide Others, Show All, Quit) get Paneldeck's name and the language of the interface ([`set_language`]).
 //!   There is deliberately no Edit menu: its key equivalents (⌘C/⌘V/⌘X) would take the keys from the terminal.
 //!
@@ -21,6 +22,8 @@ pub enum AppRequest {
     Quit,
     Reopen,
     Settings,
+    /// *Full Screen* (⌃⌘F): the focused window in or out of full screen.
+    FullScreen,
 }
 
 #[cfg(target_os = "macos")]
@@ -42,6 +45,7 @@ pub fn menu_title(selector: &str, de: bool) -> Option<&'static str> {
     let (d, e) = match selector {
         "orderFrontStandardAboutPanel:" => ("Über Paneldeck", "About Paneldeck"),
         "paneldeckSettings:" => ("Einstellungen …", "Settings …"),
+        "paneldeckFullScreen:" => ("Vollbild", "Full Screen"),
         "hide:" => ("Paneldeck ausblenden", "Hide Paneldeck"),
         "hideOtherApplications:" => ("Andere ausblenden", "Hide Others"),
         "unhideAllApplications:" => ("Alle einblenden", "Show All"),
@@ -98,6 +102,10 @@ mod mac {
         push(AppRequest::Settings);
     }
 
+    extern "C-unwind" fn full_screen(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+        push(AppRequest::FullScreen);
+    }
+
     fn ns_string(s: &str) -> *mut AnyObject {
         let c = CString::new(s).unwrap_or_default();
         unsafe { msg_send![class!(NSString), stringWithUTF8String: c.as_ptr()] }
@@ -137,8 +145,9 @@ mod mac {
                 format!("{bool_enc}@:@{bool_enc}"),
             );
             add(c"paneldeckSettings:", std::mem::transmute::<_, Imp>(open_settings as extern "C-unwind" fn(_, _, _)), "v@:@".into());
+            add(c"paneldeckFullScreen:", std::mem::transmute::<_, Imp>(full_screen as extern "C-unwind" fn(_, _, _)), "v@:@".into());
 
-            // Settings … ⌘, below About (and a separator), targeted at the delegate.
+            // Settings … ⌘, and Full Screen ⌃⌘F below About (and a separator), targeted at the delegate.
             let app_menu = app_menu(app);
             if !app_menu.is_null() {
                 let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
@@ -148,7 +157,13 @@ mod mac {
                 let n: isize = msg_send![app_menu, numberOfItems];
                 let at = n.min(1);
                 let _: () = msg_send![app_menu, insertItem: item, atIndex: at];
-                let _: () = msg_send![app_menu, insertItem: sep, atIndex: at + 1];
+                let full: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+                let full: *mut AnyObject = msg_send![full, initWithTitle: ns_string("Full Screen"), action: sel!(paneldeckFullScreen:), keyEquivalent: ns_string("f")];
+                // NSEventModifierFlagControl | NSEventModifierFlagCommand
+                let _: () = msg_send![full, setKeyEquivalentModifierMask: (1usize << 18) | (1usize << 20)];
+                let _: () = msg_send![full, setTarget: delegate];
+                let _: () = msg_send![app_menu, insertItem: full, atIndex: at + 1];
+                let _: () = msg_send![app_menu, insertItem: sep, atIndex: at + 2];
             }
         }
         set_language(de);
@@ -209,7 +224,7 @@ mod tests {
     /// Every item of the app menu has a title in both languages (CLAUDE.md rule 8).
     #[test]
     fn app_menu_titles_are_bilingual() {
-        for s in ["orderFrontStandardAboutPanel:", "paneldeckSettings:", "hide:", "hideOtherApplications:", "unhideAllApplications:", "terminate:", "services"] {
+        for s in ["orderFrontStandardAboutPanel:", "paneldeckSettings:", "paneldeckFullScreen:", "hide:", "hideOtherApplications:", "unhideAllApplications:", "terminate:", "services"] {
             let (de, en) = (menu_title(s, true).unwrap(), menu_title(s, false).unwrap());
             assert_ne!(de, en, "{s}");
             assert!(!de.is_empty() && !en.is_empty());

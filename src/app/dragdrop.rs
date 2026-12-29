@@ -432,6 +432,14 @@ impl App {
                     self.open_settings(super::settings_nav::Page::START);
                     self.settings_nav.raise_again = true;
                 }
+                AppRequest::FullScreen => {
+                    // the window with the keyboard (main, further window, settings), else the main window
+                    let (id, on) = ctx.input(|i| {
+                        let v = i.raw.viewports.iter().find(|(_, v)| v.focused == Some(true));
+                        v.map_or((egui::ViewportId::ROOT, false), |(id, v)| (*id, v.fullscreen == Some(true)))
+                    });
+                    ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Fullscreen(!on));
+                }
             }
         }
     }

@@ -3,8 +3,8 @@
 //! „Dienste ▸“ – eine eigene Gruppe „Paneldeck ▸“ gibt es dort nicht, daher der Präfix „Paneldeck: …“. Gefiltert wird nach
 //! Art (`NSSendFileTypes`); die Anzahl prüft der Hub. Den leeren Bereich eines Ordners erreicht eine Schnellaktion nicht.
 //!
-//! **Experimentell**, bis auf einem Mac getestet (Entscheidung „Detail-Runde M“). Gegebenenfalls muss man die Aktionen
-//! einmal unter Systemeinstellungen → Erweiterungen → Finder aktivieren.
+//! Auf einem Mac getestet (macOS 27, #415): Die Einträge stehen sofort unter „Dienste ▸“, unter „Schnellaktionen ▸“ erst,
+//! wenn man sie dort mit „Anpassen …“ einschaltet.
 //!
 //! Reiner Plan ([`BundleOp`]); `platform::desktop_macos::apply_bundles` schreibt bzw. entfernt die Bundles und fasst nie
 //! eines ohne [`MARKER_LINE`] in `Info.plist` an.

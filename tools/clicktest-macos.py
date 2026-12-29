@@ -10,7 +10,7 @@ Needs: macOS, and the app that runs this script (Terminal, iTerm2, …) allowed 
 a fake HOME and a fake `claude` in PATH (never the real ~/.claude); one instance at a time (lock /tmp/paneldeck-ui-lock);
 it is ended afterwards. The clipboard is saved and restored (text only).
 
-Also checked (CLAUDE.md "macOS-Regeln" 3): app menu titles, ⌘, opens the settings, a Dock click restores the minimized
+Also checked (CLAUDE.md "macOS-Regeln" 3): app menu titles, ⌘, opens the settings, ⌃⌘F full screen, a Dock click restores the minimized
 window, ⌘Q asks while a program runs and quits otherwise.
 
 Checked (Cmd instead of Ctrl, CLAUDE.md "macOS-Regeln" 1): ⇧⌘T new session, typing with Option characters (`@`, `|`, `~`
@@ -399,6 +399,15 @@ try:
     key("escape")
     closed = wait_for(lambda: not has_settings(), 3)
     check("⌘, opens the settings (Esc closes them)", not before and opened and closed, (before, opened, closed, windows()))
+    full = lambda: osa('tell application "System Events" to tell %s to get value of attribute "AXFullScreen" of window 1' % proc)[1]
+    keystroke("f", "cmd", "ctrl")
+    entered = wait_for(lambda: full() == "true", 5)
+    time.sleep(1.5)  # animation
+    b.shot("40-full-screen")
+    keystroke("f", "cmd", "ctrl")
+    left = wait_for(lambda: full() == "false", 5)
+    time.sleep(1.5)
+    check("⌃⌘F switches full screen on and off", entered and left, (entered, left, full()))
     main = '(first window whose name ends with "Paneldeck")'  # "<session> – Paneldeck"
     osa('tell application "System Events" to tell %s to set value of attribute "AXMinimized" of %s to true' % (proc, main))
     time.sleep(1.2)

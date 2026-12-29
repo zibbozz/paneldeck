@@ -11,7 +11,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 
 ### Added
 
-- macOS: a click on the **Dock icon brings the window back** when it is minimized or hidden in the menu bar, and the app menu has **Settings … ⌘,**; its items are named after Paneldeck and follow the language of the interface (#415).
+- macOS: a click on the **Dock icon brings the window back** when it is minimized or hidden in the menu bar, and the app menu has **Settings … ⌘,** and **Full Screen ⌃⌘F**; its items are named after Paneldeck and follow the language of the interface (#415).
 
 ### Changed
 
