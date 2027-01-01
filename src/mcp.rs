@@ -1477,13 +1477,15 @@ pub fn run_bridge() -> i32 {
             }
             continue;
         }
-        // Abbruch eines laufenden Aufrufs (#460, Detail 16): Verbindung zum Hub schließen; der Hub verwirft den Aufruf und
-        // gibt den Platz frei, die Antwort entfällt (wie es das Protokoll für abgebrochene Anfragen vorsieht).
+        // Abbruch eines laufenden Aufrufs (#460, Detail 16): dem Hub melden (#570) und die Verbindung schließen; der Hub
+        // verwirft den Aufruf und gibt den Platz frei, die Antwort entfällt (wie es das Protokoll für abgebrochene Anfragen
+        // vorsieht).
         if v.get("method").and_then(|m| m.as_str()) == Some("notifications/cancelled") {
             if let Some(rid) = v["params"].get("requestId") {
                 let ctl = inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&rid.to_string()).cloned();
-                if let Some(c) = ctl {
-                    c.cancel();
+                if let Some(h) = ctl.and_then(|c| c.cancel()) {
+                    handles.retain(|h: &std::thread::JoinHandle<()>| !h.is_finished());
+                    handles.push(h);
                 }
             }
             continue;
