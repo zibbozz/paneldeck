@@ -1620,8 +1620,9 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
     // Sprungliste der Gliederung (#397, Strg+R).
     if ed.smart.outline.jump.is_some() {
         super::smart_outline::jump_popup(ctx, ed, lang, cmds);
-        super::breadcrumbs::dir_popup(ctx, ed, lang, cmds);
     }
+    // Ordnerliste der Brotkrümel (#440).
+    super::breadcrumbs::dir_popup(ctx, ed, lang, cmds);
     // Suchfeld „Symbol im Projekt“ (#433, Strg+T).
     if ed.smart.symbols.search.is_some() {
         super::smart_symbols::popup(ctx, ed, lang, cmds);
