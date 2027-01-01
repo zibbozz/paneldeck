@@ -156,7 +156,10 @@ impl Pos {
     }
 
     pub fn parse(v: &Value) -> Option<Pos> {
-        Some(Pos { line: v.get("line")?.as_u64()? as u32, character: v.get("character")?.as_u64()? as u32 })
+        // `uinteger` des Protokolls geht bis 2^31 - 1; Größeres dort kappen (nicht abschneiden: 2^32 wäre sonst 0), damit
+        // auch `line + 1` der Anzeige nie überläuft.
+        let n = |k: &str| v.get(k)?.as_u64().map(|n| n.min(i32::MAX as u64) as u32);
+        Some(Pos { line: n("line")?, character: n("character")? })
     }
 }
 
@@ -205,15 +208,20 @@ impl Encoding {
         }
     }
 
+    /// Einheiten eines Zeichens in dieser Kodierung.
+    pub fn width(self, c: char) -> u32 {
+        match self {
+            Encoding::Utf16 => c.len_utf16() as u32,
+            Encoding::Utf8 => c.len_utf8() as u32,
+            Encoding::Utf32 => 1,
+        }
+    }
+
     /// Zeichenspalte zu einer Spalte dieser Kodierung (mitten in einem Zeichen = dieses Zeichen; hinter dem Ende = Länge).
     pub fn char_of(self, line: &str, units: u32) -> usize {
         let mut u = 0u32;
         for (i, c) in line.chars().enumerate() {
-            let w = match self {
-                Encoding::Utf16 => c.len_utf16() as u32,
-                Encoding::Utf8 => c.len_utf8() as u32,
-                Encoding::Utf32 => 1,
-            };
+            let w = self.width(c);
             if u + w > units {
                 return i;
             }
@@ -347,7 +355,7 @@ impl ItemKind {
     fn from_num(n: i64) -> ItemKind {
         use ItemKind::*;
         const ALL: [ItemKind; 25] = [Text, Method, Function, Constructor, Field, Variable, Class, Interface, Module, Property, Unit, Value, Enum, Keyword, Snippet, Color, File, Reference, Folder, EnumMember, Constant, Struct, Event, Operator, TypeParameter];
-        ALL.get((n - 1).max(0) as usize).copied().unwrap_or(Text)
+        ALL.get(n.saturating_sub(1).max(0) as usize).copied().unwrap_or(Text)
     }
 
     /// Kurzes Zeichen für das Popup.
@@ -811,7 +819,11 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "workspaceFolders": false,
                 "symbol": {"dynamicRegistration": false, "symbolKind": {"valueSet": (1..=26).collect::<Vec<i32>>()}, "tagSupport": {"valueSet": [1]}},
                 "configuration": true,
-                "didChangeConfiguration": {"dynamicRegistration": false}
+                "didChangeConfiguration": {"dynamicRegistration": false},
+                // Review 3.13.0: der Server darf um neues Fragen bitten (z. B. nach dem Indizieren); gebremst in der Oberfläche.
+                "semanticTokens": {"refreshSupport": true},
+                "inlayHint": {"refreshSupport": true},
+                "codeLens": {"refreshSupport": true}
             },
             "window": {"workDoneProgress": true, "showDocument": {"support": false}},
             "textDocument": {
@@ -960,6 +972,18 @@ pub fn uri_to_path(uri: &str, windows: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 3.13.0: Zahlen außerhalb der Grenzen des Protokolls werden gekappt statt abgeschnitten.
+    #[test]
+    fn huge_positions_and_kinds_stay_within_the_limits() {
+        let p = Pos::parse(&json!({"line": 4294967296u64, "character": u64::MAX})).unwrap();
+        assert_eq!((p.line, p.character), (i32::MAX as u32, i32::MAX as u32));
+        assert_eq!(Pos::parse(&json!({"line": 3, "character": 0})), Some(Pos { line: 3, character: 0 }));
+        assert!(Pos::parse(&json!({"line": -1, "character": 0})).is_none());
+        for n in [i64::MIN, -1, 0, 1, 26, i64::MAX] {
+            let _ = (ItemKind::from_num(n), super::super::features::SymbolKind::from_num(n));
+        }
+    }
 
     #[test]
     fn frames_round_trip_and_limits_hold() {
@@ -1153,6 +1177,9 @@ mod tests {
         let t = &p["capabilities"]["textDocument"];
         for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider", "foldingRange", "codeLens", "callHierarchy", "typeHierarchy", "inlayHint", "semanticTokens"] {
             assert!(t[k].is_object(), "{k}");
+        }
+        for k in ["semanticTokens", "inlayHint", "codeLens"] {
+            assert_eq!(w[k]["refreshSupport"], json!(true), "{k}");
         }
         assert!(w["symbol"]["symbolKind"]["valueSet"].is_array(), "workspace/symbol angeboten (#433)");
         assert_eq!(t["rename"]["prepareSupport"], json!(true));

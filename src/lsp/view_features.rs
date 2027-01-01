@@ -209,12 +209,14 @@ pub fn apply_sem_edits(old: &[u32], edits: &[(usize, usize, Vec<u32>)]) -> Optio
     let mut out = Vec::with_capacity(old.len());
     let mut at = 0usize;
     for (start, del, data) in e {
-        if *start < at || start + del > old.len() {
+        // Zahlen des Servers: die Summe darf nicht überlaufen (sonst läge das Ende vor dem Anfang: Absturz beim Schneiden).
+        let end = start.checked_add(*del).filter(|end| *end <= old.len())?;
+        if *start < at {
             return None;
         }
         out.extend_from_slice(&old[at..*start]);
         out.extend_from_slice(data);
-        at = start + del;
+        at = end;
     }
     out.extend_from_slice(&old[at..]);
     (out.len() <= MAX_SEM_DATA).then_some(out)
@@ -348,6 +350,21 @@ mod tests {
         assert_eq!(nd.len(), 10);
         assert!(apply_sem_edits(&d, &[(14, 5, vec![])]).is_none(), "über das Ende");
         assert!(parse_sem_tokens(&json!({"data": [1, -1]})).is_none());
+    }
+
+    /// Review 3.13.0: unsinnige Zahlen des Servers in einer Änderungsliste beenden Paneldeck nicht.
+    #[test]
+    fn semantic_token_edits_with_overflowing_numbers_are_refused() {
+        let old = [1, 2, 3, 0, 0, 1, 2, 3, 0, 0];
+        for (start, del) in [(u64::MAX, 1), (1, u64::MAX), (u64::MAX, u64::MAX), (10, 1), (11, 0)] {
+            let e = parse_sem_tokens(&json!({"resultId": "2", "edits": [{"start": start, "deleteCount": del, "data": [1]}]})).unwrap();
+            assert!(apply_sem_edits(&old, e.edits.as_ref().unwrap()).is_none(), "{start} + {del}");
+        }
+        assert!(apply_sem_edits(&old, &[(0, 5, vec![]), (3, 1, vec![])]).is_none(), "überlappend");
+        assert_eq!(apply_sem_edits(&old, &[(10, 0, vec![7])]).map(|d| d.len()), Some(11), "genau am Ende");
+        // Riesige Abstände in den Daten selbst bleiben in den Grenzen.
+        let t = decode_sem(&[u32::MAX, u32::MAX, u32::MAX, 0, 0, u32::MAX, 1, 1, 0, 0, 0, u32::MAX, 1, 0, 0]);
+        assert_eq!((t.len(), t[2].line), (3, u32::MAX));
     }
 
     #[test]

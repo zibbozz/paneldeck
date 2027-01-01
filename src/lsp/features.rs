@@ -410,7 +410,7 @@ impl SymbolKind {
     pub fn from_num(n: i64) -> SymbolKind {
         use SymbolKind::*;
         const ALL: [SymbolKind; 26] = [File, Module, Namespace, Package, Class, Method, Property, Field, Constructor, Enum, Interface, Function, Variable, Constant, String, Number, Boolean, Array, Object, Key, Null, EnumMember, Struct, Event, Operator, TypeParameter];
-        ALL.get((n - 1).max(0) as usize).copied().unwrap_or(Variable)
+        ALL.get(n.saturating_sub(1).max(0) as usize).copied().unwrap_or(Variable)
     }
 }
 
