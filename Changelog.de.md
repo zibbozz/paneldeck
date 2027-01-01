@@ -30,6 +30,7 @@ Abweichung: Statt `[Unreleased]` stehen noch nicht veröffentlichte Änderungen 
 
 - Die Suche in den Einstellungen findet die Felder eines llama.cpp-Servers (#520) – *Genaue Berechnung*, *Automatisch neu berechnen*, *Sicherheitsabstand*, *Build*, *CUDA*, *Programm*, *Modellordner*, *Gleichzeitig geladen* und *Entladen nach* – deutsch und englisch, auf der Seite *Modelle → Server & Modelle*.
 - Startet ein Sprachserver neu (Fenster *Language Server* → *Neu starten*, oder nach einem Absturz), bekommt er die offenen Dateien wieder. Bisher blieben Diagnosen und Vervollständigung aus, bis man die Datei neu öffnete.
+- **Abgebrochene MCP-Aufrufe** (#570): Bricht ein Client einen Werkzeugaufruf ab, meldet die Brücke das Paneldeck jetzt ausdrücklich, statt nur die Verbindung zu schließen. Bisher merkte Paneldeck den Abbruch manchmal nicht (gesehen in einer Windows-Sandbox und auf CI-Rechnern): Der Aufruf lief weiter, belegte seinen Platz unter den gleichzeitigen Aufrufen und stand als erfolgreich im Protokoll. Warum die geschlossene Verbindung dort unbemerkt blieb, ist nicht bekannt; diese Erkennung bleibt als Rückfall. Die Korrektur braucht auf beiden Seiten die neue Version, laufende Agenten also nach dem Update neu starten.
 
 ## [3.12.1] - 2026-12-18
 

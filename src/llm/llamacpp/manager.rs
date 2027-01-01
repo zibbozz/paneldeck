@@ -977,12 +977,18 @@ impl Manager {
     }
 
     fn update(&self, key: &Key, run_no: u64, f: impl FnOnce(&mut Entry)) -> bool {
+        self.update_noting(key, run_no, |e, _| f(e))
+    }
+
+    /// Wie [`Manager::update`], mit Hinweisen unter derselben Sperre: Wer die neue Phase sieht, findet auch den Hinweis.
+    fn update_noting(&self, key: &Key, run_no: u64, f: impl FnOnce(&mut Entry, &mut Vec<Notice>)) -> bool {
         let mut g = self.lock();
+        let Inner { entries, notices, .. } = &mut *g;
         let mut moved = false;
-        let ok = match g.entries.iter_mut().find(|e| &e.spec.key == key && e.run_no == run_no) {
+        let ok = match entries.iter_mut().find(|e| &e.spec.key == key && e.run_no == run_no) {
             Some(e) => {
                 let (was_active, was_ready) = (e.phase.active(), e.phase == Phase::Ready);
-                f(e);
+                f(e, notices);
                 // Ein Server belegt Speicher bzw. gibt ihn frei: Ergebnisse mit Grafikkarte sind überholt (#409).
                 moved = was_active != e.phase.active() || was_ready != (e.phase == Phase::Ready);
                 true
@@ -1286,23 +1292,19 @@ impl Manager {
                 };
                 say2(&t, &t);
                 let model = key.model.clone();
-                let mut crashed = false;
-                self.update(&key, run_no, |e| {
+                self.update_noting(&key, run_no, |e, notices| {
                     e.exit_code = c;
                     if e.phase == Phase::Stopping {
                         // Endete von selbst, während es ohnehin beendet wurde: kein Absturz.
                         e.stopped();
                     } else {
-                        crashed = true;
                         e.phase = Phase::Crashed;
                         e.port = None;
                         e.message = Some(crash_hint(c, lang));
                         e.message_agent = e.message.clone();
+                        notices.push(Notice::Crashed { model });
                     }
                 });
-                if crashed {
-                    self.lock().notices.push(Notice::Crashed { model });
-                }
             }
         }
         self.cv.notify_all();
