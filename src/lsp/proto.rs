@@ -156,7 +156,10 @@ impl Pos {
     }
 
     pub fn parse(v: &Value) -> Option<Pos> {
-        Some(Pos { line: v.get("line")?.as_u64()? as u32, character: v.get("character")?.as_u64()? as u32 })
+        // `uinteger` des Protokolls geht bis 2^31 - 1; Größeres dort kappen (nicht abschneiden: 2^32 wäre sonst 0), damit
+        // auch `line + 1` der Anzeige nie überläuft.
+        let n = |k: &str| v.get(k)?.as_u64().map(|n| n.min(i32::MAX as u64) as u32);
+        Some(Pos { line: n("line")?, character: n("character")? })
     }
 }
 
@@ -169,6 +172,10 @@ pub struct Span {
 impl Span {
     pub fn parse(v: &Value) -> Option<Span> {
         Some(Span { start: Pos::parse(v.get("start")?)?, end: Pos::parse(v.get("end")?)? })
+    }
+
+    pub fn json(self) -> Value {
+        serde_json::json!({"start": self.start.json(), "end": self.end.json()})
     }
 
 }
@@ -201,15 +208,20 @@ impl Encoding {
         }
     }
 
+    /// Einheiten eines Zeichens in dieser Kodierung.
+    pub fn width(self, c: char) -> u32 {
+        match self {
+            Encoding::Utf16 => c.len_utf16() as u32,
+            Encoding::Utf8 => c.len_utf8() as u32,
+            Encoding::Utf32 => 1,
+        }
+    }
+
     /// Zeichenspalte zu einer Spalte dieser Kodierung (mitten in einem Zeichen = dieses Zeichen; hinter dem Ende = Länge).
     pub fn char_of(self, line: &str, units: u32) -> usize {
         let mut u = 0u32;
         for (i, c) in line.chars().enumerate() {
-            let w = match self {
-                Encoding::Utf16 => c.len_utf16() as u32,
-                Encoding::Utf8 => c.len_utf8() as u32,
-                Encoding::Utf32 => 1,
-            };
+            let w = self.width(c);
             if u + w > units {
                 return i;
             }
@@ -343,7 +355,7 @@ impl ItemKind {
     fn from_num(n: i64) -> ItemKind {
         use ItemKind::*;
         const ALL: [ItemKind; 25] = [Text, Method, Function, Constructor, Field, Variable, Class, Interface, Module, Property, Unit, Value, Enum, Keyword, Snippet, Color, File, Reference, Folder, EnumMember, Constant, Struct, Event, Operator, TypeParameter];
-        ALL.get((n - 1).max(0) as usize).copied().unwrap_or(Text)
+        ALL.get(n.saturating_sub(1).max(0) as usize).copied().unwrap_or(Text)
     }
 
     /// Kurzes Zeichen für das Popup.
@@ -626,6 +638,22 @@ pub struct Caps {
     pub on_type_triggers: Vec<String>,
     /// `textDocument/documentColor` und `colorPresentation`.
     pub color: bool,
+    /// Ab 3.13.0 (#443): `textDocument/foldingRange`.
+    pub folding_range: bool,
+    /// Ab 3.13.0 (#438): `textDocument/codeLens` und `codeLens/resolve`.
+    pub code_lens: bool,
+    pub code_lens_resolve: bool,
+    /// Ab 3.13.0 (#439): Aufruf- und Typhierarchie.
+    pub call_hierarchy: bool,
+    pub type_hierarchy: bool,
+    /// Ab 3.13.0 (#441): Inlay-Hinweise.
+    pub inlay_hint: bool,
+    /// Ab 3.13.0 (#442): semantische Tokens – Legende (Arten, Modifikatoren) und Anfragearten.
+    pub sem_types: Vec<String>,
+    pub sem_mods: Vec<String>,
+    pub sem_full: bool,
+    pub sem_delta: bool,
+    pub sem_range: bool,
 }
 
 impl Caps {
@@ -653,11 +681,30 @@ impl Caps {
             K::LinkedEditingRange => self.linked_editing,
             K::OnTypeFormatting => self.on_type_formatting,
             K::DocumentColor | K::ColorPresentation => self.color,
+            K::FoldingRange => self.folding_range,
+            K::CodeLens => self.code_lens,
+            K::CodeLensResolve => self.code_lens_resolve,
+            K::CallHierarchyPrepare | K::CallIncoming | K::CallOutgoing => self.call_hierarchy,
+            K::TypeHierarchyPrepare | K::TypeSupertypes | K::TypeSubtypes => self.type_hierarchy,
+            K::InlayHint => self.inlay_hint,
+            K::SemanticFull => self.sem_full,
+            K::SemanticDelta => self.sem_delta,
+            K::SemanticRange => self.sem_range,
         }
     }
 }
 
 /// Fähigkeit angeboten: `true` oder ein Objekt mit Optionen (`false`, `null`, fehlt = nein).
+/// Legende der semantischen Tokens (Namen, höchstens 64 je Liste, je 64 Zeichen).
+fn sem_legend(c: &Value, key: &str) -> Vec<String> {
+    c.get("semanticTokensProvider")
+        .and_then(|p| p.get("legend"))
+        .and_then(|l| l.get(key))
+        .and_then(Value::as_array)
+        .map(|a| a.iter().take(64).map(|x| x.as_str().unwrap_or("").chars().take(64).collect()).collect())
+        .unwrap_or_default()
+}
+
 fn provided(c: &Value, key: &str) -> bool {
     match c.get(key) {
         Some(Value::Bool(b)) => *b,
@@ -674,6 +721,8 @@ fn char_list(v: Option<&Value>) -> Vec<String> {
 pub fn parse_caps(init_result: &Value) -> Caps {
     let c = init_result.get("capabilities").cloned().unwrap_or(Value::Null);
     let sync = c.get("textDocumentSync");
+    let sem_v = c.get("semanticTokensProvider").cloned().unwrap_or(Value::Null);
+    let sem = &sem_v;
     let sync_kind = match sync {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(1),
         Some(o @ Value::Object(_)) => o.get("change").and_then(Value::as_i64).unwrap_or(1),
@@ -726,6 +775,17 @@ pub fn parse_caps(init_result: &Value) -> Caps {
         on_type_formatting: ot.is_some() && !on_type_triggers.is_empty(),
         on_type_triggers,
         color: provided(&c, "colorProvider"),
+        folding_range: provided(&c, "foldingRangeProvider"),
+        code_lens: provided(&c, "codeLensProvider"),
+        code_lens_resolve: c.get("codeLensProvider").and_then(|o| o.get("resolveProvider")).and_then(Value::as_bool) == Some(true),
+        call_hierarchy: provided(&c, "callHierarchyProvider"),
+        type_hierarchy: provided(&c, "typeHierarchyProvider"),
+        inlay_hint: provided(&c, "inlayHintProvider"),
+        sem_types: sem_legend(&c, "tokenTypes"),
+        sem_mods: sem_legend(&c, "tokenModifiers"),
+        sem_full: provided(sem, "full") && !sem_legend(&c, "tokenTypes").is_empty(),
+        sem_delta: sem.get("full").and_then(|f| f.get("delta")).and_then(Value::as_bool) == Some(true) && !sem_legend(&c, "tokenTypes").is_empty(),
+        sem_range: provided(sem, "range") && !sem_legend(&c, "tokenTypes").is_empty(),
     }
 }
 
@@ -735,6 +795,17 @@ pub fn parse_caps(init_result: &Value) -> Caps {
 /// Server darf nichts von sich aus ändern (`applyEdit: false`), Befehle führt Paneldeck nicht aus. Ab 3.5.1 (#434, #436, #437):
 /// Vorkommen hervorheben, Tags gemeinsam umbenennen, Formatieren beim Tippen, Farbvorschau.
 pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
+    // #442: eigener Block (sonst zu tief für `json!`).
+    let semantic = json!({
+                    "dynamicRegistration": false,
+                    "requests": {"range": true, "full": {"delta": true}},
+                    "tokenTypes": ["namespace", "type", "class", "enum", "interface", "struct", "typeParameter", "parameter", "variable", "property", "enumMember", "event", "function", "method", "macro", "keyword", "modifier", "comment", "string", "number", "regexp", "operator", "decorator", "label"],
+                    "tokenModifiers": ["declaration", "definition", "readonly", "static", "deprecated", "abstract", "async", "modification", "documentation", "defaultLibrary", "mutable"],
+                    "formats": ["relative"],
+                    "overlappingTokenSupport": false,
+                    "multilineTokenSupport": false,
+                    "augmentsSyntaxTokens": true
+                });
     json!({
         "processId": pid,
         "clientInfo": {"name": "Paneldeck", "version": env!("CARGO_PKG_VERSION")},
@@ -748,7 +819,11 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "workspaceFolders": false,
                 "symbol": {"dynamicRegistration": false, "symbolKind": {"valueSet": (1..=26).collect::<Vec<i32>>()}, "tagSupport": {"valueSet": [1]}},
                 "configuration": true,
-                "didChangeConfiguration": {"dynamicRegistration": false}
+                "didChangeConfiguration": {"dynamicRegistration": false},
+                // Review 3.13.0: der Server darf um neues Fragen bitten (z. B. nach dem Indizieren); gebremst in der Oberfläche.
+                "semanticTokens": {"refreshSupport": true},
+                "inlayHint": {"refreshSupport": true},
+                "codeLens": {"refreshSupport": true}
             },
             "window": {"workDoneProgress": true, "showDocument": {"support": false}},
             "textDocument": {
@@ -797,6 +872,17 @@ pub fn initialize_params(pid: u32, root_uri: &str, root_name: &str) -> Value {
                 "linkedEditingRange": {"dynamicRegistration": false},
                 "onTypeFormatting": {"dynamicRegistration": false},
                 "colorProvider": {"dynamicRegistration": false},
+                // #443: Faltbereiche nur zeilenweise (die schließende Zeile bleibt sichtbar), mit Art und Platzhaltertext.
+                // #438: Code-Lens nur zum Anzeigen; Befehle des Servers führt Paneldeck nie aus.
+                "codeLens": {"dynamicRegistration": false},
+                // #439: Aufruf- und Typhierarchie.
+                "callHierarchy": {"dynamicRegistration": false},
+                "typeHierarchy": {"dynamicRegistration": false},
+                // #441: Inlay-Hinweise (ohne Auflösen; textEdits übernimmt Paneldeck nie).
+                "inlayHint": {"dynamicRegistration": false},
+                // #442: semantische Tokens (Farben des Servers über der Syntaxfärbung).
+                "semanticTokens": semantic,
+                "foldingRange": {"dynamicRegistration": false, "lineFoldingOnly": true, "rangeLimit": 5000, "foldingRangeKind": {"valueSet": ["comment", "imports", "region"]}, "foldingRange": {"collapsedText": true}},
                 "rename": {"dynamicRegistration": false, "prepareSupport": true, "prepareSupportDefaultBehavior": 1, "honorsChangeAnnotations": false}
             }
         },
@@ -886,6 +972,18 @@ pub fn uri_to_path(uri: &str, windows: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 3.13.0: Zahlen außerhalb der Grenzen des Protokolls werden gekappt statt abgeschnitten.
+    #[test]
+    fn huge_positions_and_kinds_stay_within_the_limits() {
+        let p = Pos::parse(&json!({"line": 4294967296u64, "character": u64::MAX})).unwrap();
+        assert_eq!((p.line, p.character), (i32::MAX as u32, i32::MAX as u32));
+        assert_eq!(Pos::parse(&json!({"line": 3, "character": 0})), Some(Pos { line: 3, character: 0 }));
+        assert!(Pos::parse(&json!({"line": -1, "character": 0})).is_none());
+        for n in [i64::MIN, -1, 0, 1, 26, i64::MAX] {
+            let _ = (ItemKind::from_num(n), super::super::features::SymbolKind::from_num(n));
+        }
+    }
 
     #[test]
     fn frames_round_trip_and_limits_hold() {
@@ -1051,7 +1149,11 @@ mod tests {
             "definitionProvider": {"workDoneProgress": false}, "declarationProvider": false, "typeDefinitionProvider": null, "implementationProvider": {"id": "x"},
             "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix", "refactor"], "resolveProvider": true},
             "documentFormattingProvider": true, "documentRangeFormattingProvider": {}, "documentSymbolProvider": {"label": "x"},
-            "workspaceSymbolProvider": {"resolveProvider": true}, "selectionRangeProvider": true, "documentHighlightProvider": true, "linkedEditingRangeProvider": {}, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";", "\n", "ab", "}"]}, "colorProvider": {}
+            "workspaceSymbolProvider": {"resolveProvider": true}, "selectionRangeProvider": true, "documentHighlightProvider": true, "linkedEditingRangeProvider": {}, "documentOnTypeFormattingProvider": {"firstTriggerCharacter": "}", "moreTriggerCharacter": [";", "\n", "ab", "}"]}, "colorProvider": {},
+            "foldingRangeProvider": true, "codeLensProvider": {"resolveProvider": true},
+            "callHierarchyProvider": true, "typeHierarchyProvider": {},
+            "inlayHintProvider": {"resolveProvider": false},
+            "semanticTokensProvider": {"legend": {"tokenTypes": ["variable", "parameter"], "tokenModifiers": ["mutable"]}, "full": {"delta": true}, "range": true}
         }}));
         assert!(c.hover && c.signature_help && c.definition && !c.declaration && !c.type_definition && c.implementation && c.references);
         assert_eq!((c.signature_triggers.clone(), c.signature_retriggers.clone()), (vec!["(".to_string(), ",".to_string()], vec![")".to_string()]));
@@ -1073,8 +1175,11 @@ mod tests {
         let w = &p["capabilities"]["workspace"];
         assert_eq!((w["applyEdit"].clone(), w["workspaceEdit"]["documentChanges"].clone(), w["workspaceEdit"]["resourceOperations"].clone(), w["workspaceEdit"]["failureHandling"].clone()), (json!(false), json!(true), json!([]), json!("abort")));
         let t = &p["capabilities"]["textDocument"];
-        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider"] {
+        for k in ["hover", "signatureHelp", "definition", "declaration", "typeDefinition", "implementation", "references", "documentSymbol", "codeAction", "formatting", "rangeFormatting", "rename", "selectionRange", "documentHighlight", "linkedEditingRange", "onTypeFormatting", "colorProvider", "foldingRange", "codeLens", "callHierarchy", "typeHierarchy", "inlayHint", "semanticTokens"] {
             assert!(t[k].is_object(), "{k}");
+        }
+        for k in ["semanticTokens", "inlayHint", "codeLens"] {
+            assert_eq!(w[k]["refreshSupport"], json!(true), "{k}");
         }
         assert!(w["symbol"]["symbolKind"]["valueSet"].is_array(), "workspace/symbol angeboten (#433)");
         assert_eq!(t["rename"]["prepareSupport"], json!(true));

@@ -2788,6 +2788,9 @@ c.close()
   Check 'theme_get: Terminal, aufgeloeste Farben, gesetzte Werte, unbekannte ignoriert' ($tg.data.terminal.bg -eq '#202020' -and @($tg.data.terminal.ansi).Count -eq 16 -and $tg.data.colors.accent -eq '#0080ff' -and $tg.data.colors.link -eq '#0080ff' -and $tg.data.overrides.border -eq '@text/20' -and $null -eq $tg.data.overrides.future_token -and ([string]$tg.data.colors.border).Length -eq 9) $tg.text
   $ta = Tool 'theme_get'
   Check 'theme_get ohne Namen: aktives Theme' ($ta.data.name -eq $tl.data.active -and $ta.data.active -eq $true) $ta.text
+  # Farben des Sprachservers (#442, 3.13.0): immer aufgeloest, auch wenn das Theme sie nicht setzt.
+  $semMiss = @('code_parameter', 'code_field', 'code_namespace', 'code_enum_member', 'code_macro', 'code_type_parameter', 'code_mutable', 'code_static' | Where-Object { "$($tg.data.colors.$_)" -notmatch '^#[0-9a-f]{6}' })
+  Check 'theme_get: Farben des Sprachservers aufgeloest (#442)' ($semMiss.Count -eq 0) ($semMiss -join ', ')
   Check 'theme_get: unbekannter Name -> not_found' ((Code (Tool 'theme_get' @{ name = 'Gibts nicht' })) -eq 'not_found')
   # Hintergrund (#387): nur lesbares Feld background, ohne Bilddaten und ohne Pfade.
   Check 'theme_get: ohne Hintergrund ist background null' ($null -eq $tg.data.background -and ($tg.text -match '"background"\s*:\s*null'))

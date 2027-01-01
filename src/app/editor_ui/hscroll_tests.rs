@@ -46,7 +46,7 @@ impl H {
         let mut res = (false, false);
         let _ = self.ctx.run(input, |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-                let cx = TextCx { id: Id::new("hs_text"), font: FontId::monospace(FONT), theme: &th, prefs, wrap, minimap: false, request_focus: true, find: None, lang: crate::state::Lang::En, marks: None, popup_line: None, diags: None, bulb: None, smart_menu: None, ghost: None, link: None, occurrences: None, swatches: None };
+                let cx = TextCx { id: Id::new("hs_text"), font: FontId::monospace(FONT), theme: &th, prefs, wrap, minimap: false, request_focus: true, find: None, lang: crate::state::Lang::En, marks: None, popup_line: None, diags: None, bulb: None, smart_menu: None, ghost: None, link: None, occurrences: None, swatches: None, extras: Default::default() };
                 let o = text::show(ui, rect, d, view, &cx);
                 res = (o.edited, o.typed);
             });
@@ -460,7 +460,8 @@ fn splitting_during_a_background_measurement_settles_both_views_without_endless_
     for _ in 0..2000 {
         delay = editor_frame(&ctx, &mut ed, &mut t);
         let d = &ed.docs[&id];
-        let ready = !d.width.measuring() && d.width.is_current(d.doc.as_ref().unwrap(), d.doc.as_ref().unwrap().tab_width());
+        // Auch die Faltbereiche (#443) großer Texte rechnet ein Hilfsthread.
+        let ready = !d.width.measuring() && d.width.is_current(d.doc.as_ref().unwrap(), d.doc.as_ref().unwrap().tab_width()) && d.folds.wait().is_none();
         if ready && ed.panes.groups.values().all(|grp| grp.tabs[grp.active].view.hscroll.last_bar.is_some()) {
             break;
         }

@@ -138,6 +138,13 @@ spots! {
     EditorEmmet = "settings.editor.emmet",
     // PDF im Editor (#523, 3.11.0): Zeile „PDF: Autor von Anmerkungen“
     EditorPdf = "settings.editor.pdf_author",
+    // Editor-Ansicht (3.13.0): Brotkrümel (#440), Reiter „Hierarchie“ (#439), Schalter für Code-Lens (#438),
+    // Inlay-Hinweise (#441) und Farben des Sprachservers (#442)
+    EditorBreadcrumbs = "editor.breadcrumbs",
+    EditorHierarchy = "editor.hierarchy",
+    EditorCodeLens = "settings.editor.code_lens",
+    EditorInlayHints = "settings.editor.inlay_hints",
+    EditorSemanticColors = "settings.editor.semantic_colors",
     // Eigener Startbefehl je Sitzung (#422, 3.4.1): Feld im Dialog „Neue Sitzung“
     NewSessionStartup = "dialog.new_session.startup",
     // Als Administrator starten (#533, 3.11.0): Kästchen im Dialog „Neue Sitzung“

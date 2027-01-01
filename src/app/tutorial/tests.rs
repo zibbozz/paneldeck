@@ -179,11 +179,11 @@ fn home(s: Spot) -> Home {
         EditorSearchSettings => Home::Settings(Page::EditorSearchFormat),
         EditorSaveActions => Home::Settings(Page::EditorOnSave),
         EditorLangpack => Home::Settings(Page::EditorPack),
-        EditorProjectServers | EditorEmmet => Home::Settings(Page::EditorSmart),
+        EditorProjectServers | EditorEmmet | EditorCodeLens | EditorInlayHints | EditorSemanticColors => Home::Settings(Page::EditorSmart),
         // Die Schalter für Agenten im Editor stehen seit #395 unter Agenten › Editor.
         EditorAgentSwitches => Home::Settings(Page::AgentsEditor),
         EditorTree => Home::Editor(false),
-        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar => Home::Editor(true),
+        EditorOutline | EditorTabBar | EditorSplit | EditorText | EditorFind | EditorStatus | EditorMinimap | EditorSearchFiles | EditorMenuBar | EditorBreadcrumbs | EditorHierarchy => Home::Editor(true),
         TitlebarEditor | TitlebarTime | TitlebarLocalAi => Home::Hub,
         LocalAiViews | LocalAiMeter | LocalAiNewChat | LocalAiLoaded => Home::LocalAi(super::super::local_ai::View::Chats),
         LocalAiModels => Home::LocalAi(super::super::local_ai::View::Models),
@@ -274,6 +274,7 @@ fn preparations_open_the_home_of_each_target() {
         match spot {
             Spot::EditorTree => assert!(has(Prep::EditorTree), "{}: Ordnerbaum einblenden", s.id),
             Spot::EditorOutline => assert!(has(Prep::EditorOutline), "{}: Reiter Gliederung zeigen", s.id),
+            Spot::EditorHierarchy => assert!(has(Prep::EditorHierarchy), "{}: Reiter Hierarchie zeigen", s.id),
             Spot::EditorFind => assert!(has(Prep::EditorFind(true)), "{}: Suchleiste öffnen", s.id),
             Spot::EditorSearchFiles => assert!(has(Prep::EditorSearch(true)), "{}: Suchfenster öffnen", s.id),
             _ => {}
@@ -433,7 +434,7 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert!(editor.contains(&"basics.editor") && editor.contains(&"editor.agents") && editor.contains(&"editor.search"), "{editor:?}");
     // Ab 3.2.0 kommen Schritte dazu (Menüleiste und Formatieren #381, Aktionen beim Speichern #383); die übrigen der
     // Tour sind von 3.0.0.
-    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0"].contains(&s.since))));
+    assert!(steps::tour("editor").is_some_and(|t| t.steps.iter().all(|s| ["3.0.0", "3.2.0", "3.3.0", "3.5.0", "3.5.2", "3.11.0", "3.13.0"].contains(&s.since))));
     // KI-Vervollständigung (#397) kam mit 3.5.0, Ziel ist die Statusleiste (Chip „KI“).
     let ai = ids("3.3.0", "3.5.0");
     assert!(ai.contains(&"editor.ai") && !ai.contains(&"editor.smart"), "{ai:?}");
@@ -506,6 +507,38 @@ fn whats_new_lists_the_steps_since_a_version() {
     assert_eq!(at("tools.paths"), at("tools.files").map(|i| i + 1), "{tools:?}");
     let step = steps::tour("tools").and_then(|t| t.steps.iter().find(|s| s.id == "tools.paths")).expect("tools.paths");
     assert_eq!(step.spot, Some(Spot::SidebarFiles));
+}
+
+/// Editor-Ansicht (3.13.0): je Funktion ein Schritt hinter der Gliederung, alle nur unter „Was ist neu“ ab 3.12.x; wer
+/// etwas Ausgeschaltetes beschreibt, sagt das und zeigt auf den Schalter.
+#[test]
+fn editor_view_steps_are_new_in_3_13_and_point_to_their_targets() {
+    let want = [
+        ("editor.folding", Spot::EditorText),
+        ("editor.breadcrumbs", Spot::EditorBreadcrumbs),
+        ("editor.hierarchy", Spot::EditorHierarchy),
+        ("editor.code_lens", Spot::EditorCodeLens),
+        ("editor.inlay_hints", Spot::EditorInlayHints),
+        ("editor.semantic_colors", Spot::EditorSemanticColors),
+    ];
+    for (id, spot) in want {
+        let s = step(id);
+        assert_eq!((s.since, s.spot), ("3.13.0", Some(spot)), "{id}");
+    }
+    let new: Vec<&str> = steps::whats_new_steps("3.12.2", "3.13.0").iter().map(|s| s.id).collect();
+    assert!(want.iter().all(|(id, _)| new.contains(id)), "{new:?}");
+    assert!(!new.contains(&"editor.outline") && !new.contains(&"editor.pdf"), "{new:?}");
+    // Reihenfolge der Tour: direkt hinter der Gliederung.
+    let ids: Vec<&str> = steps::tour("editor").map(|t| t.steps.iter().map(|s| s.id).collect()).unwrap_or_default();
+    let at = ids.iter().position(|i| *i == "editor.outline").expect("editor.outline");
+    assert_eq!(ids[at + 1..at + 7], want.map(|(id, _)| id));
+    for id in ["editor.code_lens", "editor.inlay_hints"] {
+        let s = step(id);
+        assert!(s.body.de.starts_with("Standardmäßig aus:") && s.body.en.starts_with("Off by default:"), "{id}");
+    }
+    // Sicherheitsgrenze der Code-Lens steht im Text.
+    let lens = step("editor.code_lens");
+    assert!(lens.body.de.contains("nie ausgeführt") && lens.body.en.contains("never executed"));
 }
 
 /// #422 (3.4.1): Der Schritt „Startbefehl je Sitzung“ steht im Kapitel „Profile, Kommandozeile & Datenordner“ hinter den

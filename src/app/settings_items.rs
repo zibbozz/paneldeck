@@ -430,6 +430,18 @@ fn build() -> Vec<Item> {
         it(EditorGeneral, "pdf_author", ("PDF: Autor von Anmerkungen", "PDF: annotation author"), ("Name in neuen PDF-Anmerkungen; leer = ohne Namen", "Name in new PDF annotations; empty = no name"), &["pdf", "autor", "author", "anmerkung", "annotation", "kommentar", "comment"], f!(editor.pdf.author)),
         it(
             EditorGeneral,
+            "folding",
+            ("Faltung", "Folding"),
+            ("Blöcke, Kommentare, Importe und #region einklappen; im Smart-Modus die Bereiche des Sprachservers; nicht in großen Dateien", "Fold blocks, comments, imports and #region; in smart mode the language server's ranges; not in large files"),
+            &["fold", "falten", "einklappen", "collapse", "code folding", "region"],
+            f!(editor.folding),
+        ),
+        it(EditorGeneral, "fold_arrows", ("Pfeile der Faltung", "Folding arrows"), ("Im Rand zwischen Zeilennummer und Text; eingeklappte immer sichtbar", "In the gutter between line number and text; folded ones always visible"), &["fold", "pfeile", "arrows", "gutter", "rand"], f!(editor.fold_arrows)),
+        it(EditorGeneral, "breadcrumbs", ("Brotkrümel", "Breadcrumbs"), ("Ordner › Datei › Symbole über dem Text; Symbole nur im Smart-Modus", "Folder › file › symbols above the text; symbols only in smart mode"), &["breadcrumbs", "brotkrümel", "pfad", "path", "navigation"], f!(editor.breadcrumbs)),
+        it(EditorGeneral, "sticky_lines", ("Haftende Zeilen", "Sticky lines"), ("Kopfzeilen der umgebenden Blöcke bleiben oben stehen", "Header lines of the enclosing blocks stay at the top"), &["sticky scroll", "sticky", "haftend", "kopfzeile", "header"], f!(editor.sticky_lines)),
+        it(EditorGeneral, "sticky_max", ("Höchstens haftende Zeilen", "Maximum sticky lines"), ("1 bis 10", "1 to 10"), &["sticky", "haftend"], f!(editor.sticky_max)),
+        it(
+            EditorGeneral,
             "multi_cursor",
             ("Mehrere Cursor", "Multiple cursors"),
             ("Nächstes Vorkommen, alle Vorkommen, Cursor/Auswahl zurücknehmen; Menü Auswahl und Palette", "Next occurrence, all occurrences, undo cursor/selection change; Selection menu and palette"),
@@ -503,6 +515,9 @@ fn build() -> Vec<Item> {
         it(EditorSmart, "smart_linked_editing", ("HTML-Tags gemeinsam umbenennen", "Rename HTML tags together"), ("Wer den Namen des Start-Tags ändert, ändert den des End-Tags mit (HTML, JSX …, wenn der Server es kann)", "Changing the name of a start tag changes the end tag too (HTML, JSX …, if the server supports it)"), &["linked editing", "tags", "html", "jsx", "xml", "umbenennen", "rename", "lsp"], f!(editor.smart.linked_editing)),
         it(EditorSmart, "smart_on_type_formatting", ("Formatieren beim Tippen", "Format while typing"), ("Der Sprachserver richtet nach bestimmten Zeichen (z. B. }, ; oder Enter) die Zeile bzw. den Block aus – ein Schritt mit dem getippten Zeichen rückgängig; nur bei einem Cursor, standardmäßig aus", "After certain characters (e.g. }, ; or Enter) the language server fixes the line or block – undone in one step with the typed character; with one cursor only, off by default"), &["on type", "format on type", "beim tippen", "formatieren", "format", "typing", "lsp"], f!(editor.smart.on_type_formatting)),
         it(EditorSmart, "smart_color_preview", ("Farbvorschau", "Colour preview"), ("Kleines Farbkästchen vor Farbwerten wie #ff8800 oder rgb(…) in CSS, SCSS und anderen Sprachen; ein Klick öffnet den Farbwähler", "A small colour swatch before colour values such as #ff8800 or rgb(…) in CSS, SCSS and other languages; a click opens the colour picker"), &["color", "colour", "farbe", "farbwähler", "picker", "vorschau", "preview", "css", "hex", "rgb", "lsp"], f!(editor.smart.color_preview)),
+        it(EditorSmart, "smart_code_lens", ("Code-Lens", "Code lens"), ("Kleine Zeile über Funktionen und Typen mit Verweisen und Implementierungen; ein Klick zeigt sie. Befehle des Servers werden nie ausgeführt", "A small line above functions and types with references and implementations; a click shows them. Server commands are never run"), &["code lens", "codelens", "verweise", "references", "implementierungen", "implementations", "lsp"], f!(editor.smart.code_lens)),
+        it(EditorSmart, "smart_inlay_hints", ("Inlay-Hinweise", "Inlay hints"), ("Typen und Parameternamen des Servers grau im Text; nicht in großen Dateien. typescript-language-server, gopls und lua-language-server starten beim Umschalten kurz neu", "Types and parameter names from the server, grey in the text; not in large files. typescript-language-server, gopls and lua-language-server restart briefly when you change this"), &["inlay", "hints", "hinweise", "typen", "types", "parameter", "lsp"], f!(editor.smart.inlay_hints)),
+        it(EditorSmart, "smart_semantic_colors", ("Farben des Sprachservers", "Language server colours"), ("Semantische Tokens färben Parameter, Felder, Makros, veränderliche Variablen …; Liste: Sprachen ohne Serverfarben", "Semantic tokens colour parameters, fields, macros, mutable variables …; list: languages without server colours"), &["semantic", "semantisch", "tokens", "farben", "colours", "colors", "highlighting", "lsp"], f!(editor.smart.semantic_colors)),
         it(EditorSmart, "smart_trace", ("Nachrichten mitschneiden", "Trace messages"), ("Im Protokoll des Servers (nur im Speicher)", "In the server's log (in memory only)"), &["trace", "log", "protokoll", "lsp"], f!(editor.smart.trace)),
         it(EditorSmart, "smart_max_servers", ("Höchstens Server", "At most servers"), ("Der am längsten unbenutzte endet", "The one unused for the longest ends"), &["server", "limit", "grenze"], f!(editor.smart.max_servers)),
         it(EditorSmart, "smart_completion_timeout", ("Zeitgrenze Vervollständigen", "Completion timeout"), NO, &["timeout", "zeitlimit", "ms"], f!(editor.smart.completion_timeout_ms)),
@@ -720,7 +735,12 @@ fn build() -> Vec<Item> {
             "llm_servers",
             ("Server & Modelle", "Servers & models"),
             ("Lokale Modelle (Ollama oder OpenAI-kompatible Server) für Chats; Stufe, Werkzeuge und Kontext je Modell", "Local models (Ollama or OpenAI-compatible servers) for chats; level, tools and context per model"),
-            &["ollama", "lm studio", "openai", "server", "modell", "model", "api key", "schlüssel", "kontext", "context", "stufe", "level", "werkzeuge", "tools", "chat-prompt", "chat prompt"],
+            &[
+                "ollama", "lm studio", "openai", "server", "modell", "model", "api key", "schlüssel", "kontext", "context", "stufe", "level", "werkzeuge", "tools", "chat-prompt", "chat prompt",
+                // Felder je llama.cpp-Server (#520), Beschriftungen wie in `llama_settings_ui`/`llama_fit_ui`
+                "llama.cpp", "llama-server", "genaue berechnung", "exact calculation", "llama-fit-params", "automatisch neu berechnen", "recalculate automatically", "sicherheitsabstand", "safety margin", "build", "cuda",
+                "programm", "program", "modellordner", "model folders", "gleichzeitig geladen", "loaded at once", "entladen nach", "unload after",
+            ],
             Def::S { modified: Arc::new(|s: &Settings, d: &Settings| !s.llm_servers.is_empty() || !same(&s.chat_prompt_parts, &d.chat_prompt_parts)), reset: None },
         ),
         it(
@@ -1371,6 +1391,35 @@ mod tests {
         // Nichts gefunden
         let f = search(&Query::new("xyzzy"), Lang::De);
         assert_eq!((f.total(), f.per_page.len()), (0, 0));
+    }
+
+    /// #520: Die Felder eines llama.cpp-Servers findet die Suche in beiden Sprachen, und die Stichwörter heißen genau wie
+    /// die Beschriftungen in der Oberfläche.
+    #[test]
+    fn search_finds_the_fields_of_a_llama_cpp_server() {
+        let ui = concat!(include_str!("llama_settings_ui.rs"), include_str!("llama_fit_ui.rs"));
+        for (de, en) in [
+            ("Genaue Berechnung", "Exact calculation"),
+            ("Automatisch neu berechnen", "Recalculate automatically"),
+            ("Sicherheitsabstand", "Safety margin"),
+            ("Build", "Build"),
+            ("Programm", "Program"),
+            ("Modellordner", "Model folders"),
+            ("Gleichzeitig geladen", "Loaded at once"),
+            ("Entladen nach", "Unload after"),
+        ] {
+            assert!(ui.contains(&format!("lang.t(\"{de}\", \"{en}\")")), "Beschriftung „{de}“ / “{en}” gibt es nicht mehr – Stichwort anpassen");
+            for (q, lang) in [(de, Lang::De), (en, Lang::En), (de, Lang::En), (en, Lang::De)] {
+                let f = search(&Query::new(q), lang);
+                assert!(f.hits.contains_key("llm_servers"), "{q}");
+                assert!(f.per_page.contains_key(&Page::ModelsServers), "{q}");
+            }
+        }
+        assert!(ui.contains("\"CUDA\", tip_cuda"));
+        for q in ["cuda", "CUDA", "llama.cpp"] {
+            assert!(search(&Query::new(q), Lang::En).hits.contains_key("llm_servers"), "{q}");
+        }
+        assert_eq!(search(&Query::new("Recalculate automatically"), Lang::En).hits.get("llm_servers"), Some(&Via::Keyword("recalculate automatically")));
     }
 
     #[test]

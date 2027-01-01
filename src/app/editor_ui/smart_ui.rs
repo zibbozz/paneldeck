@@ -673,7 +673,7 @@ pub(super) fn hover_popup(ui: &mut Ui, ed: &mut EditorUi, lang: Lang, size: (u32
         let col = style::dim(ui);
         let c = rc.right_bottom() - Vec2::splat(3.0);
         for k in [4.0_f32, 8.0] {
-            ui.painter().line_segment([c + Vec2::new(-k, 0.0), c + Vec2::new(0.0, -k)], egui::Stroke::new(1.0, col));
+            ui.painter().line_segment([c + Vec2::new(-k, 0.0), c + Vec2::new(0.0, -k)], egui::Stroke::new(1.0_f32, col));
         }
         if dragging || stopped || double {
             // Ohne eigene Größe ab der sichtbaren Größe ziehen (sonst spränge das Popup auf die volle Standardgröße).

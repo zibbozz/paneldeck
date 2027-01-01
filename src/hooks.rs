@@ -837,38 +837,59 @@ pub struct McpJob {
     /// Werkzeug-Profil der Brücke (`mcp --tools`, bereinigt; `None` = `full`, #460). Filtert nur `tools/list` der Brücke.
     pub tools: Option<String>,
     pub reply: std::sync::mpsc::SyncSender<Result<Value, (String, String)>>,
-    /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schließt die Verbindung bei `notifications/cancelled`):
-    /// vom Verbindungs-Thread gesetzt; die UI-Schleife verwirft dann den wartenden Aufruf (`McpState::pending`).
+    /// Der Aufrufer hat aufgegeben (#460, Detail 16: die Brücke schickt bei `notifications/cancelled` eine
+    /// Abbruch-Nachricht, #570, und schließt die Verbindung): von einem Verbindungs-Thread gesetzt; die UI-Schleife
+    /// verwirft dann den wartenden Aufruf (`McpState::pending`).
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// Abbruch eines laufenden Werkzeugaufrufs der Brücke (#460, Detail 16): `notifications/cancelled` des Clients schließt die
-/// Verbindung zum Hub; der Hub merkt es an seinem nächsten Lebenszeichen (siehe [`handle_mcp`]), gibt den Platz frei und
-/// verwirft den wartenden Aufruf.
-#[derive(Default)]
+/// Abbruch eines laufenden Werkzeugaufrufs der Brücke (#460, Detail 16): `notifications/cancelled` des Clients schickt dem
+/// Hub eine ausdrückliche Abbruch-Nachricht über eine eigene Verbindung (#570, [`crate::callcancel`]) und schließt die
+/// Verbindung des Aufrufs. Der Hub gibt den Platz frei und verwirft den wartenden Aufruf – auf die Nachricht hin, sonst
+/// (Hub vor 3.13.0, Nachricht verloren) an seinem nächsten fehlschlagenden Lebenszeichen (siehe [`handle_mcp`]).
 pub struct CallCtl {
     cancelled: std::sync::atomic::AtomicBool,
-    stream: std::sync::Mutex<Option<TcpStream>>,
+    /// Abbruch-Schlüssel: nur in der Anfrage und der Abbruch-Nachricht, nie in Protokoll oder Antwort.
+    key: String,
+    link: std::sync::Mutex<Option<CallLink>>,
+}
+
+/// Verbindung eines laufenden Aufrufs und der Hub, an den er ging.
+struct CallLink {
+    /// Gemeinsam mit dem lesenden Thread genutzt statt `try_clone` (#570): Das konnte fehlschlagen, der Abbruch hätte die
+    /// Verbindung dann nie geschlossen.
+    stream: std::sync::Arc<TcpStream>,
+    addr: SocketAddr,
+    token: String,
+}
+
+impl Default for CallCtl {
+    fn default() -> CallCtl {
+        CallCtl { cancelled: Default::default(), key: random_hex(), link: Default::default() }
+    }
 }
 
 impl CallCtl {
-    /// Abbrechen: Verbindung zum Hub sofort schließen (ein wartendes Lesen kehrt zurück).
-    pub fn cancel(&self) {
+    /// Abbrechen, ohne zu warten: Verbindung des Aufrufs schließen und die Abbruch-Nachricht auf einem eigenen Thread
+    /// schicken (zurückgegeben, damit die Brücke ihn vor ihrem Ende abwarten kann). `None`, wenn es nichts zu melden gibt:
+    /// Aufruf noch nicht beim Hub, schon fertig oder schon abgebrochen.
+    pub fn cancel(&self) -> Option<std::thread::JoinHandle<()>> {
         self.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Some(s) = self.stream.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = s.shutdown(std::net::Shutdown::Both);
-        }
+        let CallLink { stream, addr, token } = self.link.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        // Scheitert das Schließen, endet das Lesen spätestens beim nächsten Lebenszeichen (`read_reply`).
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        drop(stream);
+        let key = self.key.clone();
+        std::thread::Builder::new().name("mcp-cancel".into()).spawn(move || send_cancel(addr, &token, &key)).ok()
     }
 
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Verbindung merken (zum Schließen bei [`CallCtl::cancel`]); `false`, wenn schon abgebrochen.
-    fn attach(&self, s: &TcpStream) -> bool {
-        if let Ok(c) = s.try_clone() {
-            *self.stream.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-        }
+    /// Verbindung und Hub merken (für [`CallCtl::cancel`]); `false`, wenn schon abgebrochen.
+    fn attach(&self, stream: &std::sync::Arc<TcpStream>, addr: SocketAddr, token: &str) -> bool {
+        *self.link.lock().unwrap_or_else(|e| e.into_inner()) = Some(CallLink { stream: stream.clone(), addr, token: token.to_string() });
         if self.is_cancelled() {
             self.detach();
             return false;
@@ -877,7 +898,29 @@ impl CallCtl {
     }
 
     fn detach(&self) {
-        self.stream.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.link.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
+/// Abbruch-Nachricht an den Hub (#570). Bleibt die Antwort aus (z. B. alle Verbindungen des Hubs belegt), noch zwei
+/// Versuche. Jede Antwort zählt, auch der Fehler eines Hubs vor 3.13.0 („unbekanntes Werkzeug“): Dort bleibt es beim
+/// Schließen der Verbindung.
+fn send_cancel(addr: SocketAddr, token: &str, key: &str) {
+    let body = json!({"token": token, "cmd": "mcp", "tool": crate::callcancel::TOOL, "cancel_key": key}).to_string();
+    let once = || -> std::io::Result<bool> {
+        let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(800))?;
+        s.write_all(body.as_bytes())?;
+        s.shutdown(std::net::Shutdown::Write)?;
+        s.set_read_timeout(Some(Duration::from_secs(2)))?;
+        Ok(s.read(&mut [0u8; 256])? > 0)
+    };
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        if matches!(once(), Ok(true)) {
+            return;
+        }
     }
 }
 
@@ -1117,6 +1160,18 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     };
     let level = mcp::current_level();
     let expert = mcp::expert_mode();
+    if tool == crate::callcancel::TOOL {
+        // Abbruch-Nachricht der Brücke (#570). Token wie oben, Absender wie bei jedem Aufruf ermittelt. Stufe und belegte
+        // Plätze (`mcp::ACTIVE`) zählen bewusst nicht: Auch nach dem Ausschalten oder bei vollen Plätzen muss ein Abbruch
+        // durchkommen. Die Antwort verrät nicht, ob es den Schlüssel gibt.
+        let Some(owner) = peer.as_ref().and_then(call_owner) else { return reply(s, unidentified_caller()) };
+        if let Some(key) = v.get("cancel_key").and_then(|k| k.as_str()).filter(|k| crate::callcancel::valid_key(k)) {
+            if crate::callcancel::CALLS.cancel(key, owner) {
+                ctx.request_repaint();
+            }
+        }
+        return reply(s, json!({"ok": true, "result": {}}));
+    }
     if tool == "_level" {
         // Ohne Aufrufer: die höchste erreichbare Stufe (#386); geprüft wird je Aufruf in der UI-Schleife.
         return reply(s, json!({"ok": true, "result": {"level": mcp::reach_level().as_u8(), "expert": expert}}));
@@ -1152,19 +1207,18 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     // Nie die Angabe des Clients: der Prozessbaum am anderen Ende der Verbindung (#152). Nicht zu ermitteln → abweisen.
     let Some(peer) = peer else {
         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-        return reply(s, mcp_err_r(
-            "forbidden",
-            "unidentified_caller",
-            crate::state::t(
-                "Paneldeck kann den aufrufenden Prozess nicht bestimmen (schon beendet oder Verbindung weg) – die Anfrage wird abgewiesen.",
-                "Paneldeck cannot identify the calling process (it has exited or its connection is gone) – the request is refused.",
-            ),
-        ));
+        return reply(s, unidentified_caller());
     };
     // Startzeit des Brücken-Prozesses (#460), solange seine Verbindung besteht: mit der PID der Besitzer-Schlüssel.
-    let bridge_born = peer.chain.first().and_then(|pid| crate::platform::process::process_born(*pid));
+    let owner = call_owner(&peer);
+    let bridge_born = owner.and_then(|o| o.born);
     let (rtx, rrx) = std::sync::mpsc::sync_channel(1);
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Für die Abbruch-Nachricht anmelden (#570), bis diese Funktion endet. War sie schneller als der Aufruf, ist `cancel`
+    // jetzt schon gesetzt: Die UI-Schleife führt ihn dann nicht aus und schreibt nur `cancelled` ins Protokoll.
+    // Ältere Brücken schicken keinen Schlüssel.
+    let cancel_key = v.get("cancel_key").and_then(|k| k.as_str()).filter(|k| crate::callcancel::valid_key(k));
+    let _registered = cancel_key.zip(owner).and_then(|(k, o)| crate::callcancel::CALLS.register(k, o, &cancel));
     let job = McpJob { tool: tool.to_string(), args, caller, peer, caller_key, request_id, bridge_born, tools, reply: rtx, cancel: cancel.clone() };
     let out = if mcp_tx.send(job).is_err() {
         mcp_err_r("internal", "hub_not_ready", crate::state::t("Hub nicht bereit", "Hub not ready"))
@@ -1172,7 +1226,9 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
         ctx.request_repaint();
         // In Scheiben warten und je Scheibe ein Leerzeichen als Lebenszeichen schreiben (#460, Detail 16): Hat die Brücke
         // die Verbindung geschlossen (`notifications/cancelled`), scheitert das Schreiben – dann den Aufruf verwerfen und
-        // den Platz sofort freigeben. Leerzeichen vor dem JSON stören keinen Leser (`serde_json` überspringt sie).
+        // den Platz sofort freigeben. Kam die Abbruch-Nachricht an (#570), antwortet die UI-Schleife meist sofort mit
+        // `cancelled`; sonst gibt die nächste Scheibe den Platz frei. Leerzeichen vor dem JSON stören keinen Leser
+        // (`serde_json` überspringt sie).
         let deadline = std::time::Instant::now() + Duration::from_secs(wait);
         loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -1184,7 +1240,7 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
                     break mcp_err_r("timeout", "hub_timeout", crate::state::t("Der Hub hat nicht rechtzeitig geantwortet (läuft die Oberfläche noch?)", "The hub did not answer in time (is the UI still running?)"));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    if s.write_all(b" ").and_then(|_| s.flush()).is_err() {
+                    if cancel.load(std::sync::atomic::Ordering::SeqCst) || s.write_all(b" ").and_then(|_| s.flush()).is_err() {
                         cancel.store(true, std::sync::atomic::Ordering::SeqCst);
                         ctx.request_repaint();
                         mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
@@ -1196,6 +1252,22 @@ fn handle_mcp(s: &mut TcpStream, v: &Value, ipc_token: &str, mcp_tx: &std::sync:
     };
     mcp::ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     reply(s, out);
+}
+
+/// Aufrufender Prozess eines Aufrufs bzw. einer Abbruch-Nachricht (#570): PID und Startzeit, vom Hub ermittelt.
+fn call_owner(peer: &crate::platform::process::PeerChain) -> Option<crate::callcancel::Owner> {
+    peer.chain.first().map(|pid| crate::callcancel::Owner { pid: *pid, born: crate::platform::process::process_born(*pid) })
+}
+
+fn unidentified_caller() -> Value {
+    mcp_err_r(
+        "forbidden",
+        "unidentified_caller",
+        crate::state::t(
+            "Paneldeck kann den aufrufenden Prozess nicht bestimmen (schon beendet oder Verbindung weg) – die Anfrage wird abgewiesen.",
+            "Paneldeck cannot identify the calling process (it has exited or its connection is gone) – the request is refused.",
+        ),
+    )
 }
 
 /// Abstand der Lebenszeichen, während der Hub auf die UI-Schleife wartet (#460, Detail 16).
@@ -1238,28 +1310,28 @@ fn call_mcp_inner(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key
     let v: Value = serde_json::from_str(crate::state::strip_bom(&s)).map_err(|_| down())?;
     let (Some(port), Some(token)) = (v["port"].as_u64(), v["token"].as_str()) else { return Err(down()) };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port as u16));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|_| down())?;
+    let stream = std::sync::Arc::new(TcpStream::connect_timeout(&addr, Duration::from_millis(800)).map_err(|_| down())?);
     let cancelled = || crate::mcp::errors::er("cancelled", "cancelled", crate::state::t("Vom Client abgebrochen", "Cancelled by the client"));
     if let Some(c) = ctl {
-        if !c.attach(&stream) {
+        if !c.attach(&stream, addr, token) {
             return Err(cancelled());
         }
     }
     // `caller_pid` wertet der Hub seit 2.3.0 nicht mehr aus (er ermittelt den Absender selbst); `caller_key` belegt `caller`.
     // `tools`: Werkzeug-Profil der Brücke (`mcp --tools`, #460) – nur Auskunft für `find_tool`/`overview`, keine Grenze.
-    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id, "tools": crate::mcp::profiles::active_spec()});
-    stream.write_all(body.to_string().as_bytes()).map_err(|_| down())?;
+    // `cancel_key`: für die Abbruch-Nachricht (#570); ein älterer Hub übergeht das Feld.
+    let body = json!({"token": token, "cmd": "mcp", "tool": tool, "args": args, "caller": caller, "caller_key": key, "request_id": request_id, "tools": crate::mcp::profiles::active_spec(), "cancel_key": ctl.map(|c| c.key.as_str())});
+    (&*stream).write_all(body.to_string().as_bytes()).map_err(|_| down())?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(crate::mcp::MAX_WAIT_SECS + 30)));
-    let mut reply = String::new();
-    let read = stream.read_to_string(&mut reply);
+    let read = read_reply(&stream, ctl);
     if let Some(c) = ctl {
         c.detach();
         if c.is_cancelled() {
             return Err(cancelled());
         }
     }
-    read.map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
+    let reply = read.map_err(|e| ("io".to_string(), format!("{}: {e}", crate::state::t("Verbindung zum Hub abgebrochen", "Connection to the hub was interrupted"))))?;
     let r: Value = serde_json::from_str(&reply).map_err(|_| ("io".to_string(), crate::state::t("Ungültige Antwort des Hubs", "Invalid reply from the hub").to_string()))?;
     if let (Some(id), Some(time)) = (r["boot"]["id"].as_str(), r["boot"]["time"].as_str()) {
         *boot = Some((id.to_string(), time.to_string()));
@@ -1275,6 +1347,24 @@ fn call_mcp_inner(dir: &Path, tool: &str, args: &Value, caller: Option<u64>, key
         };
         Err((r["error"]["code"].as_str().unwrap_or("error").to_string(), message))
     }
+}
+
+/// Antwort des Hubs bis zum Ende der Verbindung lesen. Nach einem Abbruch sofort aufhören (#570): `shutdown` weckt ein
+/// wartendes Lesen unter Windows nicht immer. Dann kehrt es beim nächsten Lebenszeichen des Hubs zurück, und ohne diese
+/// Prüfung läse die Brücke weiter mit und hielte die Verbindung offen.
+fn read_reply(stream: &TcpStream, ctl: Option<&CallCtl>) -> std::io::Result<String> {
+    let mut r = stream;
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    while !ctl.is_some_and(|c| c.is_cancelled()) {
+        match r.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => data.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    String::from_utf8(data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
 fn parse_message(raw: &str, token: &str) -> Option<HookMsg> {
@@ -2647,6 +2737,133 @@ mod tests {
         assert!(srv.cmd_rx.recv_timeout(Duration::from_millis(1500)).is_err(), "unattributable caller must not reach the context menu");
     }
 
+    /// Anfrage über eine eigene Verbindung schicken; sie bleibt offen.
+    fn raw_mcp(port: u16, body: Value) -> TcpStream {
+        let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        c.write_all(body.to_string().as_bytes()).unwrap();
+        c.shutdown(std::net::Shutdown::Write).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        c
+    }
+
+    fn raw_reply(mut c: TcpStream) -> Value {
+        let mut s = String::new();
+        c.read_to_string(&mut s).unwrap();
+        serde_json::from_str(&s).unwrap_or(Value::Null)
+    }
+
+    /// Ausdrückliche Abbruch-Nachricht (#570) gegen den echten Server. Teil von [`mcp_access_checks`] (globale Stufe).
+    fn explicit_cancel_checks(srv: &HookServer) {
+        use std::sync::atomic::Ordering;
+        let (key, key2) = (random_hex(), random_hex());
+        let call = |key: Option<&str>| raw_mcp(srv.port, json!({"token": srv.ipc_token, "cmd": "mcp", "tool": "list_sessions", "args": {}, "request_id": "same-1", "cancel_key": key}));
+        let cancel = |token: &str, key: &str| raw_reply(raw_mcp(srv.port, json!({"token": token, "cmd": "mcp", "tool": "_cancel", "cancel_key": key})));
+        let next = || srv.mcp_rx.recv_timeout(Duration::from_secs(5)).expect("Aufruf kommt an");
+        // Die Verbindung des Aufrufs bleibt offen, nur die Nachricht kommt an. Ein zweiter Aufruf mit gleicher `request_id`
+        // bleibt unberührt.
+        let c1 = call(Some(&key));
+        let job1 = next();
+        let c2 = call(Some(&key2));
+        let job2 = next();
+        // falscher Token, unbekannter und ungültiger Schlüssel treffen nichts
+        assert_eq!(cancel(&srv.token, &key)["error"]["code"], "unauthorized");
+        assert_eq!(cancel(&srv.ipc_token, "same-1")["ok"], true);
+        assert_eq!(cancel(&srv.ipc_token, &random_hex())["ok"], true);
+        assert!(!job1.cancel.load(Ordering::SeqCst) && !job2.cancel.load(Ordering::SeqCst));
+        assert_eq!(cancel(&srv.ipc_token, &key)["ok"], true);
+        assert!(job1.cancel.load(Ordering::SeqCst), "nur die Nachricht, ohne Warten auf ein Lebenszeichen");
+        // Antwortet die UI-Schleife nicht, gibt die nächste Scheibe den Platz frei: Der Hub beendet die Verbindung.
+        assert_eq!(raw_reply(c1), Value::Null);
+        // doppelt und nach dem Ende: unschädlich
+        assert_eq!(cancel(&srv.ipc_token, &key)["ok"], true);
+        assert!(!job2.cancel.load(Ordering::SeqCst));
+        job2.reply.send(Ok(json!({"sessions": []}))).unwrap();
+        assert_eq!(raw_reply(c2)["ok"], true);
+        // Die Nachricht überholt ihren Aufruf: Er kommt schon abgebrochen in der UI-Schleife an. Auch bei Stufe „Aus“.
+        let key3 = random_hex();
+        let level = crate::mcp::LEVEL.swap(0, Ordering::Relaxed);
+        assert_eq!(cancel(&srv.ipc_token, &key3)["ok"], true);
+        crate::mcp::LEVEL.store(level, Ordering::Relaxed);
+        let c3 = call(Some(&key3));
+        let job3 = next();
+        assert!(job3.cancel.load(Ordering::SeqCst));
+        job3.reply.send(Err(crate::mcp::errors::er("cancelled", "cancelled", "x"))).unwrap();
+        assert_eq!(raw_reply(c3)["error"]["code"], "cancelled");
+        // Brücke vor 3.13.0 (kein Schlüssel, schließt nur die Verbindung): weiter am Lebenszeichen erkannt.
+        let c4 = call(None);
+        let job4 = next();
+        drop(c4);
+        let t0 = std::time::Instant::now();
+        while !job4.cancel.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(29) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(job4.cancel.load(Ordering::SeqCst), "Rückfall über das Lebenszeichen");
+    }
+
+    /// Hub vor 3.13.0 (#570): Er kennt `_cancel` nicht und antwortet mit einem Fehler. Die Brücke liefert trotzdem
+    /// `cancelled`, schickt Schlüssel und Nachricht genau einmal und schließt die Verbindung des Aufrufs.
+    #[test]
+    fn explicit_cancel_with_an_older_hub() {
+        for level in [crate::mcp::McpLevel::Off, crate::mcp::McpLevel::Control] {
+            assert!(crate::mcp::check_access(crate::callcancel::TOOL, level, true).is_err(), "kein öffentliches Werkzeug");
+        }
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let dir = std::env::temp_dir().join(format!("mcp-{}", random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_ipc_file(&dir, l.local_addr().unwrap().port(), "tok");
+        let ctl = std::sync::Arc::new(CallCtl::default());
+        let call = std::thread::spawn({
+            let (dir, ctl) = (dir.clone(), ctl.clone());
+            move || call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, Some("c-1"), Some(&ctl))
+        });
+        let take = || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut b = String::new();
+            s.read_to_string(&mut b).unwrap();
+            (s, serde_json::from_str::<Value>(&b).unwrap())
+        };
+        let (mut s1, req) = take();
+        let sent = ctl.cancel().unwrap();
+        let (mut s2, msg) = take();
+        assert_eq!((&msg["token"], &msg["tool"], &msg["cancel_key"]), (&json!("tok"), &json!("_cancel"), &req["cancel_key"]));
+        assert!(crate::callcancel::valid_key(msg["cancel_key"].as_str().unwrap()));
+        s2.write_all(mcp_err("not_found", "x").to_string().as_bytes()).unwrap();
+        drop(s2);
+        sent.join().unwrap();
+        // Lebenszeichen, falls `shutdown` das wartende Lesen nicht geweckt hat
+        for _ in 0..20 {
+            if call.is_finished() || s1.write_all(b" ").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
+        l.set_nonblocking(true).unwrap();
+        assert!(l.accept().is_err(), "nur eine Nachricht");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Wirkt `shutdown` nicht (#570), endet das Lesen trotzdem beim nächsten Lebenszeichen, obwohl die Verbindung offen ist.
+    #[test]
+    fn explicit_cancel_ends_the_read_on_an_open_connection() {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let (mut s, _) = l.accept().unwrap();
+        let ctl = std::sync::Arc::new(CallCtl::default());
+        let h = std::thread::spawn({
+            let ctl = ctl.clone();
+            move || (read_reply(&c, Some(&ctl)).map_err(|e| e.to_string()), c)
+        });
+        s.write_all(b" ").unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!h.is_finished(), "ohne Abbruch wird weiter gelesen");
+        assert!(ctl.cancel().is_none(), "keine Verbindung gemerkt, `shutdown` entfällt");
+        s.write_all(b" ").unwrap();
+        let (r, _c) = h.join().unwrap();
+        assert_eq!(r.unwrap().trim(), "");
+    }
+
     /// Zugriffsprüfung der Agenten-Schnittstelle im Hub (ohne UI): Token, Stufe, unbekanntes Werkzeug.
     /// Berührt die globale Stufe (`mcp::LEVEL`) – deshalb nur dieser eine Test.
     #[test]
@@ -2756,7 +2973,8 @@ mod tests {
         });
         let job = srv.mcp_rx.recv_timeout(Duration::from_secs(3)).expect("Aufruf kommt an");
         assert!(!job.cancel.load(Ordering::SeqCst));
-        ctl.cancel();
+        ctl.cancel().expect("Abbruch-Nachricht unterwegs").join().unwrap();
+        assert!(ctl.cancel().is_none(), "doppelter Abbruch schickt nichts mehr");
         assert_eq!(call.join().unwrap().result.unwrap_err().0, "cancelled");
         // Üblich sind 1–2 s (`HEARTBEAT`); großzügige Frist, weil die Windows-Runner der CI unter Last deutlich länger brauchen.
         let t0 = std::time::Instant::now();
@@ -2767,9 +2985,10 @@ mod tests {
         drop(job);
         // ein schon abgebrochener Aufruf erreicht den Hub gar nicht erst
         let ctl2 = CallCtl::default();
-        ctl2.cancel();
+        assert!(ctl2.cancel().is_none(), "nichts zu melden");
         assert_eq!(call_mcp_hub(&dir, "list_sessions", &json!({}), None, None, None, Some(&ctl2)).result.unwrap_err().0, "cancelled");
         assert!(srv.mcp_rx.recv_timeout(Duration::from_millis(300)).is_err());
+        explicit_cancel_checks(&srv);
         // Falscher Token (der Hook-Token aus den Terminal-Umgebungen) wird abgewiesen.
         write_ipc_file(&dir, srv.port, &srv.token);
         assert_eq!(code(call_mcp(&dir, "list_sessions", &json!({}), None, None)), "unauthorized");

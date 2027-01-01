@@ -155,6 +155,17 @@ pub enum Feature {
     Colors(Vec<ColorInfo>),
     /// Schreibweisen einer Farbe (#437).
     ColorPresentations(Vec<ColorPresentation>),
+    /// Faltbereiche (#443).
+    FoldingRanges(Vec<super::view_features::FoldingRange>),
+    /// Code-Lens (#438) bzw. eine aufgelöste.
+    CodeLens(Vec<super::view_features::CodeLens>),
+    CodeLensResolved(Option<super::view_features::CodeLens>),
+    /// Hierarchie (#439): Einträge (Vorbereitung, Ober-/Untertypen) bzw. Aufrufe mit ihren Stellen.
+    HierItems(Vec<super::view_features::HierItem>),
+    Calls(Vec<(super::view_features::HierItem, Vec<super::proto::Span>)>),
+    /// Inlay-Hinweise (#441) und semantische Tokens (#442; `None` = unlesbar).
+    InlayHints(Vec<super::view_features::InlayHint>),
+    SemTokens(Option<super::view_features::SemTokens>),
 }
 
 enum Pending {
@@ -202,6 +213,8 @@ impl Default for ClientLimits {
 
 /// Ein Language Server.
 pub struct Client {
+    /// Kennung dieses Laufs: nach einem Neustart unter demselben Schlüssel eine andere.
+    pub id: u64,
     tx: mpsc::Sender<Value>,
     rx: mpsc::Receiver<Event>,
     next_id: i64,
@@ -233,6 +246,8 @@ pub struct Client {
     /// Laufende Fortschritte je Token (#432: rust-analyzer meldet mehrere zugleich; das Ende des einen darf den
     /// anderen nicht ausblenden). Angezeigt wird der zuletzt gemeldete.
     progress_tokens: Vec<Progress>,
+    /// Bitten des Servers um neues Fragen (`workspace/…/refresh`), gezählt je Art.
+    refreshes: Refreshes,
     /// Projektwurzel des Servers (#397): Grenze für Bearbeitungen, Umrechnung der Adressen in Pfade. Setzt
     /// [`super::Servers::ensure`]; ohne Bereich werden alle Bearbeitungen abgelehnt.
     pub scope: Option<EditScope>,
@@ -267,6 +282,14 @@ fn progress_step(tokens: &mut Vec<Progress>, token: &str, v: Option<&Value>) -> 
         Some(m) => m.clone(),
         None => p.title.clone(),
     })
+}
+
+/// Zähler der Bitten um neues Fragen (Review 3.13.0): semantische Tokens, Inlay-Hinweise, Code-Lens.
+#[derive(Default)]
+struct Refreshes {
+    sem: u64,
+    inlay: u64,
+    lens: u64,
 }
 
 /// Ein laufender Fortschritt (`$/progress`, #432).
@@ -325,7 +348,9 @@ impl Client {
                 }
             }
         });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut c = Client {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             tx,
             rx,
             next_id: 1,
@@ -347,6 +372,7 @@ impl Client {
             started: Instant::now(),
             progress: None,
             progress_tokens: Vec::new(),
+            refreshes: Refreshes::default(),
             scope: None,
         };
         let root_s = root.to_string_lossy().to_string();
@@ -728,6 +754,48 @@ impl Client {
         self.feature(FeatureKind::ColorPresentation, uri, json!({"textDocument": {"uri": uri}, "color": color.json(), "range": span_json(range)}), ticket)
     }
 
+    /// Faltbereiche des Dokuments (#443).
+    pub fn folding_ranges(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::FoldingRange, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Code-Lens des Dokuments (#438).
+    pub fn code_lens(&mut self, uri: &str, ticket: u64) -> bool {
+        self.feature(FeatureKind::CodeLens, uri, json!({"textDocument": {"uri": uri}}), ticket)
+    }
+
+    /// Eine Code-Lens auflösen (die Lens geht unverändert zurück an den Server).
+    pub fn code_lens_resolve(&mut self, uri: &str, lens: &Value, ticket: u64) -> bool {
+        self.feature(FeatureKind::CodeLensResolve, uri, lens.clone(), ticket)
+    }
+
+    /// Inlay-Hinweise für die Zeilen `lines` (#441).
+    pub fn inlay_hints(&mut self, uri: &str, range: Span, ticket: u64) -> bool {
+        self.feature(FeatureKind::InlayHint, uri, json!({"textDocument": {"uri": uri}, "range": range.json()}), ticket)
+    }
+
+    /// Semantische Tokens (#442): `previous` = Ergebnis-Kennung für eine Änderungsliste, `range` = nur ein Bereich.
+    pub fn semantic_tokens(&mut self, uri: &str, previous: Option<&str>, range: Option<Span>, ticket: u64) -> bool {
+        let doc = json!({"uri": uri});
+        match (range, previous) {
+            (Some(r), _) => self.feature(FeatureKind::SemanticRange, uri, json!({"textDocument": doc, "range": r.json()}), ticket),
+            (None, Some(p)) if self.caps.sem_delta => self.feature(FeatureKind::SemanticDelta, uri, json!({"textDocument": doc, "previousResultId": p}), ticket),
+            _ => self.feature(FeatureKind::SemanticFull, uri, json!({"textDocument": doc}), ticket),
+        }
+    }
+
+    /// Hierarchie vorbereiten (#439): `types` = Typhierarchie, sonst Aufrufe.
+    pub fn hierarchy_prepare(&mut self, uri: &str, pos: Pos, types: bool, ticket: u64) -> bool {
+        let k = if types { FeatureKind::TypeHierarchyPrepare } else { FeatureKind::CallHierarchyPrepare };
+        self.feature(k, uri, Self::at(uri, pos), ticket)
+    }
+
+    /// Kinder eines Eintrags (#439): `kind` = eingehende/ausgehende Aufrufe, Ober-/Untertypen. `uri` = Dokument, aus dem
+    /// die Hierarchie stammt (Stand für die Zuordnung).
+    pub fn hierarchy_children(&mut self, kind: FeatureKind, uri: &str, item: &Value, ticket: u64) -> bool {
+        self.feature(kind, uri, json!({"item": item}), ticket)
+    }
+
     /// Offene Anfrage dieser Art abbrechen (die Antwort wird nie geliefert).
     pub fn cancel(&mut self, kind: FeatureKind) {
         let ids: Vec<i64> = self.pending.iter().filter(|(_, (p, _))| matches!(p, Pending::Feature { kind: k, .. } if *k == kind)).map(|(id, _)| *id).collect();
@@ -751,6 +819,16 @@ impl Client {
     pub fn expects(&self, ticket: u64) -> bool {
         self.pending.values().any(|(p, _)| matches!(p, Pending::Feature { ticket: t, .. } if *t == ticket))
             || self.replies.iter().any(|r| matches!(r, Reply::Feature { ticket: t, .. } | Reply::Failed { ticket: t, .. } if *t == ticket))
+    }
+
+    /// Wie oft der Server um neues Fragen dieser Art gebeten hat (andere Arten: 0).
+    pub fn refreshes(&self, kind: FeatureKind) -> u64 {
+        match kind {
+            FeatureKind::SemanticFull | FeatureKind::SemanticDelta | FeatureKind::SemanticRange => self.refreshes.sem,
+            FeatureKind::InlayHint => self.refreshes.inlay,
+            FeatureKind::CodeLens => self.refreshes.lens,
+            _ => 0,
+        }
     }
 
     fn cancel_ids(&mut self, ids: Vec<i64>) {
@@ -788,6 +866,14 @@ impl Client {
                 Feature::WorkspaceSymbols { items, cut }
             }
             FeatureKind::SelectionRange => Feature::SelectionRanges(features::parse_selection_chain(v)),
+            FeatureKind::FoldingRange => Feature::FoldingRanges(super::view_features::parse_folding_ranges(v)),
+            FeatureKind::CodeLens => Feature::CodeLens(super::view_features::parse_code_lens(v)),
+            FeatureKind::CodeLensResolve => Feature::CodeLensResolved(super::view_features::parse_code_lens_resolved(v)),
+            FeatureKind::CallHierarchyPrepare | FeatureKind::TypeHierarchyPrepare | FeatureKind::TypeSupertypes | FeatureKind::TypeSubtypes => Feature::HierItems(super::view_features::parse_hier_items(v, scope)),
+            FeatureKind::CallIncoming => Feature::Calls(super::view_features::parse_calls(v, "from", scope)),
+            FeatureKind::InlayHint => Feature::InlayHints(super::view_features::parse_inlay_hints(v, scope)),
+            FeatureKind::SemanticFull | FeatureKind::SemanticDelta | FeatureKind::SemanticRange => Feature::SemTokens(super::view_features::parse_sem_tokens(v)),
+            FeatureKind::CallOutgoing => Feature::Calls(super::view_features::parse_calls(v, "to", scope)),
         }
     }
 
@@ -980,6 +1066,13 @@ impl Client {
                     for u in open {
                         self.pull(&u);
                     }
+                }
+                // Review 3.13.0: nur zählen; neu gefragt wird je gezeigtem Dokument mit Abstand (`smart_view`).
+                match method.as_str() {
+                    "workspace/semanticTokens/refresh" => self.refreshes.sem += 1,
+                    "workspace/inlayHint/refresh" => self.refreshes.inlay += 1,
+                    "workspace/codeLens/refresh" => self.refreshes.lens += 1,
+                    _ => {}
                 }
             }
         }
@@ -1176,6 +1269,23 @@ pub(crate) mod tests {
         });
         let c = Client::with_streams(Box::new(c_read), Box::new(c_write), Path::new(r"C:\proj"), ClientLimits::default(), Some(json!({"x": 1})));
         (c, Fake { to_client: Some(s_write) })
+    }
+
+    /// Ersatz-Server im selben Prozess für Tests der Oberfläche: `answer` bekommt jede Nachricht und liefert, was der Server
+    /// darauf schickt (vollständige Nachrichten). Endet `answer` mit `None`, schließt der Server den Strom (Absturz).
+    pub(crate) fn scripted(mut answer: impl FnMut(&Value) -> Option<Vec<Value>> + Send + 'static) -> Client {
+        let (c_read, mut s_out) = pair();
+        let (s_read, c_write) = pair();
+        std::thread::spawn(move || {
+            let mut r = BufReader::new(s_read);
+            while let Ok(m) = proto::read_message(&mut r, proto::DEFAULT_MAX_MESSAGE) {
+                let Some(list) = answer(&m) else { break };
+                for x in list {
+                    let _ = proto::write_message(&mut s_out, &x);
+                }
+            }
+        });
+        Client::with_streams(Box::new(c_read), Box::new(c_write), &std::env::temp_dir(), ClientLimits::default(), None)
     }
 
     fn wait(c: &mut Client, done: impl Fn(&Client) -> bool) {
@@ -1380,6 +1490,28 @@ pub(crate) mod tests {
                 return f;
             }
             assert!(t0.elapsed() < Duration::from_secs(5), "Zeitüberschreitung {ticket}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Review 3.13.0: `workspace/…/refresh` wird beantwortet und je Art gezählt (neu gefragt wird in der Oberfläche).
+    #[test]
+    fn refresh_requests_of_the_server_are_answered_and_counted() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let mut c = scripted(move |m| {
+            seen2.lock().unwrap().push(m.clone());
+            let ask = |id: &str, method: &str| json!({"jsonrpc": "2.0", "id": id, "method": method, "params": null});
+            Some(match m["method"].as_str() {
+                Some("initialize") => vec![proto::response(&m["id"], json!({"capabilities": {}})), ask("a", "workspace/semanticTokens/refresh"), ask("b", "workspace/semanticTokens/refresh"), ask("c", "workspace/codeLens/refresh"), ask("d", "workspace/inlayHint/refresh")],
+                _ => vec![],
+            })
+        });
+        wait(&mut c, |c| c.refreshes(FeatureKind::InlayHint) == 1);
+        assert_eq!((c.refreshes(FeatureKind::SemanticFull), c.refreshes(FeatureKind::CodeLens), c.refreshes(FeatureKind::Hover)), (2, 1, 0));
+        let t0 = Instant::now();
+        while !["a", "b", "c", "d"].iter().all(|id| seen.lock().unwrap().iter().any(|m| m["id"] == **id && m.get("result").is_some())) {
+            assert!(t0.elapsed() < Duration::from_secs(5), "jede Bitte bekommt eine Antwort");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

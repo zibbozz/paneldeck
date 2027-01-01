@@ -2843,3 +2843,90 @@ Vorbereitung: Kopie der .exe mit eigenem Datenordner und Schein-Profil (`USERPRO
 
 - [ ] **state.json:** Sitzung mit *Eigene Konversation fortsetzen* speichert `"claude_resume_mode":"own"` und weiterhin `claude_continue` (nicht `false`); *Fortsetzen* schreibt weder `claude_resume_mode` noch `claude_continue`.
 - [ ] **Rückweg:** dieselbe `state.json`/`templates.json` in 3.12.0 öffnen: die Sitzung lädt mit *Fortsetzen*, nichts bricht (der Wert `own` geht beim Speichern dort verloren). Vorlage mit `own` aus `templates.json`: Start über MCP `create_session` mit dieser Vorlage übernimmt den Modus.
+
+## 170 · Editor: Faltung (#443, 3.13.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner; eine Rust-Datei (mit `use`-Block, Doc-Kommentaren, `// #region` … `// #endregion`), eine Python-Datei (nur Einrückung) und eine JSON-Datei. Für den Smart-Teil rust-analyzer im PATH und den Ordner vertrauen. Jeden Punkt per **Maus/Tastatur**; MCP: `editor_edit` in eine eingeklappte Stelle.
+
+- [ ] **Pfeile:** Maus über dem Rand → offene Pfeile zwischen Zeilennummer und Text an jeder faltbaren Zeile; Maus weg → nur eingeklappte bleiben. *Pfeile der Faltung* *Immer* / *Nie* wirken sofort; mit *Nie* klappen Kürzel und Platzhalter weiter.
+- [ ] **Einklappen per Klick:** Pfeil an `fn …{` → Zeilen bis vor `}` verschwinden, `}` bleibt, hinter der Kopfzeile `⋯ N Zeilen`; Klick auf den Kasten bzw. den Pfeil klappt auf; der Cursor springt dabei nicht.
+- [ ] **Kürzel:** Strg+Minus / Strg+Plus am Cursor (innerste Stelle), Strg+Umschalt+Minus / Plus alles; auf US-Layout Strg+= klappt auf. *Rekursiv einklappen*, *Kommentare einklappen*, *Importe einklappen* über Menü *Ansicht* und Palette (*Faltung: …*); ohne passende Stellen Hinweis in der Statusleiste. Belegung unter *Einstellungen → Tastenkürzel* änderbar.
+- [ ] **Ohne Server:** Python (Einrückung), JSON (Klammern), `#region`-Paar, drei `//`-Zeilen, `use`-Block → je ein Pfeil; Klammern in Zeichenketten/Kommentaren zählen nicht.
+- [ ] **Smart-Modus:** mit rust-analyzer kommen die Bereiche vom Server (z. B. `impl`-Blöcke, `use`-Liste als Importe); Server beenden → Bereiche aus dem Text, Falten bleiben, wo möglich.
+- [ ] **Berührung klappt auf:** Cursor ans Ende der Kopfzeile, Entf → klappt erst auf (kein verborgener Text gelöscht); Rücktaste am Anfang der `}`-Zeile ebenso; Tippen/Einfügen/Ausschneiden mit Auswahl über die Falte ebenso; Strg+Z stellt alles her.
+- [ ] **Sprünge klappen auf:** Suche (Strg+F) mit Treffer in eingeklappter Stelle, *Gehe zu Zeile* in eine Falte, F12 auf ein Symbol in einer Falte, Strg+D (mehrere Cursor) mit Vorkommen in einer Falte → jeweils aufgeklappt und Treffer sichtbar.
+- [ ] **Bewegen:** ↓/↑ über eine eingeklappte Stelle springen von Kopf- auf `}`-Zeile; ←/→ am Zeilenende/-anfang ebenso; Bild↓, Strg+Ende, Mausrad, Minimap und Bildlaufleiste zeigen die eingeklappte Ansicht (Minimap ohne verborgene Zeilen).
+- [ ] **Kopieren:** Auswahl von Kopfzeile bis nach `}` kopieren → Zwischenablage enthält auch den verborgenen Text.
+- [ ] **Merken:** zwei Stellen einklappen, Paneldeck neu starten → wieder eingeklappt; Datei außerhalb ändern (Kopfzeile umbenennen) → diese Falte kommt nicht zurück, die andere schon. `editor-folds.json` im Datenordner, kein Eintrag in `settings.json` außer den Schaltern.
+- [ ] **Agent:** `editor_edit` mit einer Änderung in einer eingeklappten Stelle → Stelle aufgeklappt, Änderung sichtbar und rückgängig machbar.
+- [ ] **Aus:** *Faltung* aus (Einstellungen oder Menü *Ansicht*) → keine Pfeile, keine Kästen, alles sichtbar, Kürzel zeigen einen Hinweis; große Datei (Großdatei-Grenze) → keine Faltung. Vergleichs-Reiter unverändert.
+
+## 171 · Editor: Brotkrümel und haftende Zeilen (#440, 3.13.0)
+
+Vorbereitung wie in Abschnitt 170 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, vertrauter Ordner). Jeden Punkt per **Maus/Tastatur**.
+
+- [ ] **Pfad:** Datei im geöffneten Ordner → `ordner › unterordner › datei.rs`; Datei außerhalb → letzte drei Ordner; unbenannte Datei → nur ihr Name. Schmale Teilung → vorne `…`, die Symbole bleiben.
+- [ ] **Symbole:** im Smart-Modus nach der Tipp-Pause `impl X › fn y` am Cursor, mit Art-Kürzel in Syntaxfarbe; ohne Smart-Modus nur der Pfad. Gliederung im linken Bereich und Brotkrümel stellen nur **eine** `documentSymbol`-Anfrage je Stand (Fenster „Language Server“ → Protokoll).
+- [ ] **Klick auf Symbol:** Sprungliste *Gehe zu Symbol* mit den Geschwistern (gleiche Ebene), das Symbol vorgewählt; Eingabe springt, Alt+← zurück.
+- [ ] **Klick auf Ordner/Datei:** Liste des Ordners (Ordner zuerst, aktuelle Datei hervorgehoben); Ordner öffnet sich in der Liste, `..` geht hinauf, Datei öffnet einen Reiter; ↑/↓/Eingabe/Esc; Klick daneben schließt. WSL-Datei → Hinweis statt Liste.
+- [ ] **Fokussieren:** *Brotkrümel fokussieren* (Palette, Menü *Ansicht*, eigenes Kürzel unter *Einstellungen → Tastenkürzel*) → Geschwisterliste bzw. ohne Smart-Modus die Ordnerliste.
+- [ ] **Haftende Zeilen:** Menü *Ansicht* → *Haftende Zeilen*; in einer langen Funktion in einem `impl` rollen → `impl …` und `fn …` oben, deckend mit Zeilennummer; Klick springt zur Kopfzeile. *Höchstens haftende Zeilen* 1 → nur die äußerste. Ohne Sprachserver (Python) ebenso aus der Einrückung. Kommentar- und Import-Blöcke erscheinen nicht.
+- [ ] **Aus und Grenzen:** beide Schalter aus → keine Leiste, keine haftenden Zeilen; große Datei → keins von beiden; Vergleichs-Reiter → keins von beiden; jede Teilung zeigt ihre eigenen Krümel.
+
+## 172 · Editor: Code-Lens (#438, 3.13.0)
+
+Vorbereitung wie in Abschnitt 170 (Kopie, eigener Datenordner, Rust-Projekt mit rust-analyzer, TypeScript-Projekt mit typescript-language-server). Jeden Punkt per **Maus/Tastatur**.
+
+- [ ] **Standard aus:** frische Einstellungen → keine Lens-Zeilen. *Einstellungen → Editor → Smart-Modus → Code-Lens* an → nach der Tipp-Pause über Funktionen/Typen eine gedämpfte Zeile („3 references | 1 implementation“), eingerückt wie das Symbol; Zeilennummern bleiben bei der Codezeile.
+- [ ] **Klick:** „N references“ → Verweisliste wie *Verweise suchen* am Symbol; „N implementations“ → *Gehe zu Implementierung*. rust-analyzers „▶ Run“/„Debug“ erscheinen **nicht**, im Protokoll kein `workspace/executeCommand`.
+- [ ] **Sichtbarer Bereich:** große Datei mit vielen Funktionen → im Protokoll `codeLens/resolve` nur für sichtbare Lenses, beim Rollen weitere, eine nach der anderen.
+- [ ] **Tippen:** Zeilen einfügen über einer Lens → sie wandert mit; nach der Tipp-Pause neue Anfrage. Cursor auf/ab, Bild auf/ab und Rollen mit Lens-Zeilen ohne Sprünge.
+- [ ] **Aus und Grenzen:** Schalter aus → Lenses weg; Server ohne `codeLensProvider` → nichts; Vergleichs-Reiter und große Datei → nichts.
+
+## 173 · Editor: Aufruf- und Typhierarchie (#439, 3.13.0)
+
+Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
+
+- [ ] **Aufrufe:** Cursor auf eine Funktion → **Alt+Umschalt+H** → linker Bereich, Reiter *Hierarchie*: Wurzel und sofort die Aufrufer; *Aufgerufene* umschalten → ausgehende Aufrufe. Pfeil eines Eintrags → nächste Ebene lädt („…“), Aufrufstellen als Unterzeilen mit Zeilennummer und Text.
+- [ ] **Typen:** Cursor auf eine Klasse (TypeScript) → Rechtsklick → *Typhierarchie* (ohne Kürzel; auch Menü *Bearbeiten* und Palette) → Obertypen/Untertypen. Server ohne Typhierarchie → Menü *Bearbeiten* → *Typhierarchie* ausgegraut mit „… unterstützt keine Typhierarchie.“, im Kontextmenü ebenso ausgegraut. Strg+Alt+H bzw. AltGr+H löst nichts aus.
+- [ ] **Zyklus und Grenze:** rekursive Funktion → Eintrag mit ↻, nicht aufklappbar; sehr viele Aufrufer → höchstens 500 Einträge, Hinweis „Gekürzt“.
+- [ ] **Springen:** Klick auf Eintrag → Definition; Klick auf Aufrufstelle → Stelle; **Alt+←** zurück. Einträge aus Bibliotheken (außerhalb des Projekts) gedimmt.
+- [ ] **Neu laden und Verlauf:** ⟳ lädt den Baum neu; drei verschiedene Wurzeln öffnen → *Verlauf* listet sie (höchstens 10), Auswahl wechselt den Baum.
+- [ ] **Ohne Smart-Modus:** Kürzel → Hinweis statt Reiter; Befehlspalette zeigt die Einträge nur im Smart-Modus.
+
+## 174 · Editor: Inlay-Hinweise (#441, 3.13.0)
+
+Vorbereitung wie in Abschnitt 172, zusätzlich ein Go-Projekt mit gopls. Jeden Punkt per **Maus/Tastatur**.
+
+- [ ] **Standard aus:** keine Hinweise. *Inlay-Hinweise* an → in Rust `let x = 5;` zeigt `: i32` gedämpft auf leichter Fläche, Aufrufe zeigen Parameternamen. Unterschalter *Typen*/*Parameternamen* blenden je Art aus.
+- [ ] **Kein Text:** Cursor mit ←/→ springt über den Hinweis (keine Stelle darin); Klick in den Hinweis setzt den Cursor an seine Stelle; Zeile markieren und kopieren → Zwischenablage ohne Hinweis; Suche findet ihn nicht; Speichern → Datei ohne Hinweis.
+- [ ] **Tooltip und Sprung:** Überfahren → Tooltip des Servers; **Strg+Klick** auf einen Typ-Hinweis → Sprung zur Typdefinition, Alt+← zurück.
+- [ ] **Umbruch:** Zeilenumbruch an, schmale Teilung → Zeilen mit Hinweisen brechen am Rand um, kein Text und kein Hinweis läuft rechts hinaus; Cursor ↑/↓, Pos1/Ende, Klick und Auswahl treffen in umbrochenen Zeilen genau; Hinweis genau am Anfang einer Zeile oder Bildschirmzeile ist sichtbar; Zeilen mit Tabs bleiben ausgerichtet. Fenster schmaler/breiter ziehen und Hinweise aus/an → Umbruch passt sich sofort an.
+- [ ] **Voreinstellungen:** gopls und typescript-language-server zeigen Hinweise nur mit eingeschaltetem Schalter; eigene `init_options` (z. B. `hints.parameterNames: false`) gewinnen.
+- [ ] **Neustart von selbst:** Go- oder TypeScript-Datei offen, Server läuft → Schalter an: nach etwa einer Sekunde startet genau dieser Server neu (Fenster *Language Server*), Diagnosen und Hinweise erscheinen ohne weiteren Klick; rust-analyzer läuft weiter. Unterschalter umlegen → wieder ein Neustart. Schalter mehrmals schnell hin und her → höchstens ein Neustart, zurück auf dem alten Stand keiner. Server vorher angehalten → bleibt angehalten.
+- [ ] **Neu starten von Hand:** Fenster *Language Server* → *Neu starten* → Diagnosen, Farben und Hinweise der offenen Dateien kommen wieder, ohne zu tippen.
+- [ ] **Grenzen:** Hinweis länger als 30 Zeichen → mit `…` gekürzt; sehr lange Zeile, große Datei, Minimap → keine Hinweise; Rollen in langer Datei → neue Anfrage nur für den sichtbaren Bereich (Protokoll).
+
+## 175 · Editor: Farben des Sprachservers (#442, 3.13.0)
+
+Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
+
+- [ ] **Standard an:** Rust-Datei im Smart-Modus → Parameter, Felder, Makros, `mut`-Variablen in eigenen Farben über der Syntaxfärbung; `#[deprecated]`-Funktion beim Aufruf durchgestrichen. Schalter aus → reine Syntaxfarben.
+- [ ] **Vorrang:** `static mut X` → Farbe *veränderlich*; `static Y` → *statisch*.
+- [ ] **Theme:** *Einstellungen → Themes* → Gruppe *Editor: Syntaxfarben* zeigt `code_parameter` … `code_static`; eigenes Theme ohne diese Werte sieht wie vorher aus (abgeleitete Farben); Wert setzen → Farbe ändert sich sofort.
+- [ ] **Änderungslisten:** tippen → im Protokoll `semanticTokens/full/delta` mit `previousResultId`; Farben wandern beim Tippen mit und stimmen nach der Tipp-Pause.
+- [ ] **Große Datei:** Datei über 1 MB → `semanticTokens/range` nur für den sichtbaren Bereich, beim Rollen neu.
+- [ ] **Je Sprache aus:** Feld neben dem Schalter `rust` → Rust ohne Serverfarben, TypeScript mit.
+
+## 176 · Tutorial: Schritte der Editor-Ansicht (3.13.0)
+
+Vorbereitung: Test-Build aus einer **Kopie** mit eigenem Datenordner. Per **Maus/Tastatur**, einmal auf Deutsch, einmal auf Englisch.
+
+- [ ] **Kapitel „Der Editor“:** hinter *Gliederung* kommen *Code einklappen*, *Brotkrümel und haftende Zeilen*, *Hierarchie*, *Code-Lens*, *Inlay-Hinweise*, *Farben des Sprachservers*; jeder Schritt hebt sein Ziel hervor (Textfeld, Leiste über dem Text, Reiter *Hierarchie* links, je eine Zeile unter *Editor → Smart-Modus*, in den sichtbaren Bereich gerollt).
+- [ ] **Brotkrümel ausgeschaltet:** *Brotkrümel* aus → der Schritt zeigt die Leiste trotzdem, danach ist sie wieder weg; die Einstellung bleibt aus.
+- [ ] **Kürzel im Text:** die eingestellten Kürzel stehen in den Schritten (Falten, Aufrufhierarchie); Kürzel ändern → Text zieht nach.
+- [ ] **Was ist neu:** Datenordner von 3.12.x → nach dem Start bietet *Was ist neu* genau diese Schritte an.
+
+## 177 · Einstellungssuche: Felder je llama.cpp-Server (#520, 3.13.0)
+
+- [ ] **Deutsch und Englisch:** in der Suche der Einstellungen „Automatisch neu berechnen“, „Recalculate automatically“, „Genaue Berechnung“, „Sicherheitsabstand“, „Build“, „CUDA“ → jeweils ein Treffer auf *Modelle → Server & Modelle*, mit und ohne angelegten llama.cpp-Server.

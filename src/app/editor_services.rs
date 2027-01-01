@@ -360,6 +360,38 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.settings.editor.pdf.author).desired_width(200.0).char_limit(200));
         });
         super::tutorial::spot_since(ui, Spot::EditorPdf, pdf_top);
+        // Faltung (#443): Standard an, Pfeile beim Darüberfahren.
+        srow(ui, cx, "folding", |ui| {
+            style::toggle(ui, &mut self.settings.editor.folding);
+        });
+        srow(ui, cx, "fold_arrows", |ui| {
+            use crate::editor_svc::settings::FoldArrows;
+            let label = |a: FoldArrows| match a {
+                FoldArrows::Hover => lang.t("Beim Darüberfahren", "On hover"),
+                FoldArrows::Always => lang.t("Immer", "Always"),
+                FoldArrows::Never => lang.t("Nie", "Never"),
+            };
+            let ed = &mut self.settings.editor;
+            ui.add_enabled_ui(ed.folding, |ui| {
+                egui::ComboBox::from_id_salt("editor_fold_arrows").selected_text(label(ed.fold_arrows)).show_ui(ui, |ui| {
+                    for a in [FoldArrows::Hover, FoldArrows::Always, FoldArrows::Never] {
+                        ui.selectable_value(&mut ed.fold_arrows, a, label(a));
+                    }
+                });
+            });
+        });
+        // Brotkrümel (Standard an) und haftende Zeilen (Standard aus, #440).
+        srow(ui, cx, "breadcrumbs", |ui| {
+            style::toggle(ui, &mut self.settings.editor.breadcrumbs);
+        });
+        srow(ui, cx, "sticky_lines", |ui| {
+            style::toggle(ui, &mut self.settings.editor.sticky_lines);
+        });
+        srow(ui, cx, "sticky_max", |ui| {
+            use crate::editor_svc::settings::STICKY_MAX_RANGE;
+            let on = self.settings.editor.sticky_lines;
+            ui.add_enabled(on, egui::DragValue::new(&mut self.settings.editor.sticky_max).range(STICKY_MAX_RANGE.0..=STICKY_MAX_RANGE.1).speed(0.1));
+        });
         // Mehrere Cursor (#394): alles standardmäßig aus, Mausgesten mit eigenen Schaltern.
         let (next, all, soft) = (self.binding_text("ed_next_occurrence"), self.binding_text("ed_all_occurrences"), self.binding_text("ed_soft_undo"));
         let k = |s: &str| if s.is_empty() { lang.t("(kein Kürzel)", "(no shortcut)").to_string() } else { crate::keys::pretty(s, lang == crate::state::Lang::De) };
@@ -451,6 +483,27 @@ impl App {
         srow(ui, cx, "smart_color_preview", |ui| {
             style::toggle(ui, &mut s.color_preview);
         });
+        // Editor-Ansicht 3.13.0: Code-Lens (#438) und Inlay-Hinweise (#441) aus, Farben des Servers (#442) an.
+        let top = ui.cursor().min.y;
+        srow(ui, cx, "smart_code_lens", |ui| {
+            style::toggle(ui, &mut s.code_lens);
+        });
+        super::tutorial::spot_since(ui, Spot::EditorCodeLens, top);
+        let top = ui.cursor().min.y;
+        srow(ui, cx, "smart_inlay_hints", |ui| {
+            style::toggle(ui, &mut s.inlay_hints);
+            ui.add_enabled_ui(s.inlay_hints, |ui| {
+                ui.checkbox(&mut s.inlay_types, cx.lang.t("Typen", "Types"));
+                ui.checkbox(&mut s.inlay_params, cx.lang.t("Parameternamen", "Parameter names"));
+            });
+        });
+        super::tutorial::spot_since(ui, Spot::EditorInlayHints, top);
+        let top = ui.cursor().min.y;
+        srow(ui, cx, "smart_semantic_colors", |ui| {
+            style::toggle(ui, &mut s.semantic_colors);
+            ui.add_enabled_ui(s.semantic_colors, |ui| semantic_off_edit(ui, &mut s.semantic_off, cx.lang));
+        });
+        super::tutorial::spot_since(ui, Spot::EditorSemanticColors, top);
         srow(ui, cx, "smart_trace", |ui| {
             style::toggle(ui, &mut s.trace);
         });
@@ -896,6 +949,16 @@ impl App {
             smart_emmet: e.smart.emmet,
             pdf: e.pdf.clone(),
             views: e.views.clone(),
+            folding: e.folding,
+            fold_arrows: e.fold_arrows,
+            breadcrumbs: e.breadcrumbs,
+            sticky_lines: e.sticky_lines,
+            sticky_max: e.sticky_max as usize,
+            smart_code_lens: e.smart.code_lens,
+            smart_inlay: e.smart.inlay_hints,
+            smart_inlay_types: e.smart.inlay_types,
+            smart_inlay_params: e.smart.inlay_params,
+            smart_semantic: e.smart.semantic_colors,
         }
     }
 
@@ -1170,6 +1233,17 @@ pub(super) fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint:
     changed
 }
 
+/// Feld „Sprachen ohne Serverfarben“ (#442): Komma, Semikolon oder Leerzeichen trennen. Beim Tippen bleibt der Text
+/// stehen (sonst verschwände jedes Trennzeichen sofort), gespeichert wird die Liste sortiert und ohne Doppelte.
+fn semantic_off_edit(ui: &mut Ui, list: &mut Vec<String>, lang: Lang) {
+    if let Some(text) = buffered_edit(ui, ("smart_semantic_off", ""), list.join(", "), lang.t("Sprachen ohne Serverfarben, z. B. rust, go", "Languages without server colours, e.g. rust, go")) {
+        let mut v: Vec<String> = text.split([',', ' ', ';']).map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).take(200).collect();
+        v.sort();
+        v.dedup();
+        *list = v;
+    }
+}
+
 /// Argumente aus einer Zeile (Leerzeichen trennen, `"…"` hält zusammen) – für den eigenen Server (#367).
 pub(super) fn split_args(s: &str) -> Vec<String> {
     let mut v = Vec::new();
@@ -1204,5 +1278,31 @@ mod smart_settings_tests {
         assert_eq!(super::split_args(r#"-NoLogo -File "C:\a b\x.ps1"  --stdio"#), vec!["-NoLogo", "-File", r"C:\a b\x.ps1", "--stdio"]);
         assert!(super::split_args("  ").is_empty());
         assert_eq!(super::split_args("\"\""), vec![String::new()]);
+    }
+
+    /// Review 3.13.0 (10): „rust, go“ lässt sich Zeichen für Zeichen tippen; gespeichert wird eine saubere Liste.
+    #[test]
+    fn several_languages_without_server_colours_can_be_typed() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut list = vec!["python".to_string()];
+        let frame = |list: &mut Vec<String>, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::semantic_off_edit(ui, list, crate::state::Lang::En));
+            });
+        };
+        let key = |key: egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut list, vec![]);
+        frame(&mut list, vec![key(egui::Key::Tab)]);
+        frame(&mut list, vec![key(egui::Key::End)]);
+        for c in ", Rust, go; go".chars() {
+            frame(&mut list, vec![egui::Event::Text(c.to_string())]);
+        }
+        assert_eq!(list, vec!["go", "python", "rust"]);
+        // Feld verlassen und wieder hinein: die Liste steht im Feld, Löschen geht auch.
+        frame(&mut list, vec![key(egui::Key::Tab)]);
+        frame(&mut list, vec![]);
+        assert_eq!(list, vec!["go", "python", "rust"]);
     }
 }

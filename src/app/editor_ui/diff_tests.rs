@@ -251,7 +251,8 @@ fn markers_are_drawn_click_opens_the_popup_revert_and_f7() {
     let gutter_right = rect.left() + (3.0 + 1.5) * cw + 8.0;
     // Menüleiste (#381, Standard an) und Reiterleiste über dem Text.
     let menu_h = if prefs.menu_bar { super::menu::MENU_H } else { 0.0 };
-    let y = rect.top() + menu_h + view::BAR_H + 2.0 + row_h * 1.5;
+    let crumbs = if prefs.breadcrumbs { super::breadcrumbs::BAR_H } else { 0.0 };
+    let y = rect.top() + menu_h + view::BAR_H + crumbs + 2.0 + row_h * 1.5;
     frame(&ctx, &mut ed, click_at(Pos2::new(gutter_right + 2.0, y)), &mut t, WIDE, &prefs);
     assert_eq!(ed.mark_popup.as_ref().map(|p| p.line), Some(1), "Fenster unter Zeile 2");
     frame(&ctx, &mut ed, vec![], &mut t, WIDE, &prefs);
