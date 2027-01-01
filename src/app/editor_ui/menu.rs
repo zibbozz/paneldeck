@@ -435,6 +435,10 @@ impl EditorUi {
         let (Some(view), Some(d)) = self.view_doc_mut(g, idx) else { return };
         let Some(doc) = d.doc.as_mut() else { return };
         view.sync(doc);
+        // Trifft der Befehl eingeklappten Text (#443), klappt die Stelle vorher auf – wie bei der Tastatur.
+        if let Some(s) = view.sels.as_ref() {
+            super::fold_ui::unfold_for(&mut d.folds, doc, s, &op);
+        }
         // Cursor/Auswahl zurücknehmen (#394): ohne den Text zu ändern.
         if op == EdOp::SoftUndo {
             view.soft_undo(doc);

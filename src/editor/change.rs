@@ -185,6 +185,33 @@ impl ChangeSet {
         (pos as isize + delta) as usize
     }
 
+    /// [`ChangeSet::map_pos`] for many positions at once (#443), fast also with many changes. Where a position lay inside
+    /// deleted text, its entry in `gone` is set (and the position is as [`ChangeSet::map_pos`] gives it).
+    pub fn map_all(&self, pos: &mut [usize], assoc: Assoc, gone: &mut [bool]) {
+        let mut before = Vec::with_capacity(self.changes.len() + 1); // shift before change k
+        let mut delta = 0isize;
+        before.push(delta);
+        for c in &self.changes {
+            delta += c.inserted_len as isize - c.removed_len as isize;
+            before.push(delta);
+        }
+        for (p, g) in pos.iter_mut().zip(gone.iter_mut()) {
+            let k = self.changes.partition_point(|c| c.start < *p);
+            if k > 0 && *p < self.changes[k - 1].end() {
+                let c = &self.changes[k - 1];
+                let start = (c.start as isize + before[k - 1]) as usize;
+                *p = if assoc == Assoc::After { start + c.inserted_len } else { start };
+                *g = true;
+                continue;
+            }
+            let moved = (*p as isize + before[k]) as usize;
+            *p = match self.changes.get(k) {
+                Some(c) if c.start == *p && c.removed_len == 0 && assoc == Assoc::After => moved + c.inserted_len,
+                _ => moved,
+            };
+        }
+    }
+
     /// Change of the text length in chars.
     pub fn len_delta(&self) -> isize {
         self.changes.iter().map(|c| c.inserted_len as isize - c.removed_len as isize).sum()
@@ -229,6 +256,19 @@ mod tests {
         assert_eq!(cs.changes().len(), 1);
         cs.apply(&mut r);
         assert_eq!(r.to_string(), "aXYb");
+    }
+
+    #[test]
+    fn many_positions_map_like_single_ones() {
+        let r = Rope::from_str("abcdefghij");
+        let cs = ChangeSet::from_edits(&r, edits(&[(0, 0, "X"), (2, 4, "YYY"), (6, 6, "Z"), (8, 9, "")])).unwrap();
+        for assoc in [Assoc::Before, Assoc::After] {
+            let mut pos: Vec<usize> = (0..=10).collect();
+            let mut gone = vec![false; pos.len()];
+            cs.map_all(&mut pos, assoc, &mut gone);
+            assert_eq!(pos, (0..=10).map(|p| cs.map_pos(p, assoc)).collect::<Vec<_>>());
+            assert_eq!(gone.iter().enumerate().filter(|(_, g)| **g).map(|(i, _)| i).collect::<Vec<_>>(), vec![3], "only inside the deleted text");
+        }
     }
 
     #[test]

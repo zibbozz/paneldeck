@@ -9,7 +9,7 @@ use super::doc::Op;
 use super::text::{Geo, Row};
 use crate::editor::fold::{self, FoldKind, FoldRange};
 use crate::editor::text as et;
-use crate::editor::{Document, Selections};
+use crate::editor::{Document, Selection, Selections};
 use crate::editor_svc::settings::FoldArrows;
 use crate::state::Lang;
 use crate::style;
@@ -72,11 +72,25 @@ pub(crate) fn run(folds: &mut fold::FoldState, doc: &Document, line: usize, cmd:
         FoldCmd::Fold => folds.fold_at(doc, line).is_some(),
         FoldCmd::Unfold => folds.unfold_at(doc, line),
         FoldCmd::FoldAll => folds.fold_all(doc, None),
-        FoldCmd::UnfoldAll => folds.unfold_all(doc),
+        FoldCmd::UnfoldAll => {
+            // Gemerkte Falten, die noch auf den Sprachserver warten, kommen danach nicht mehr.
+            let waiting = folds.forget_saved();
+            folds.unfold_all(doc) || waiting
+        }
         FoldCmd::FoldRecursive => folds.fold_recursive(doc, line),
         FoldCmd::FoldComments => folds.fold_all(doc, Some(FoldKind::Comment)),
         FoldCmd::FoldImports => folds.fold_all(doc, Some(FoldKind::Imports)),
     }
+}
+
+/// Verborgene Zeile, in der der Cursor der Auswahl `s` steht. Endet eine Auswahl am Anfang der ersten Zeile hinter einer
+/// Kopfzeile (ganze Kopfzeile markiert), gehört ihr Ende noch zur Kopfzeile und steht nicht im verborgenen Text.
+pub(super) fn hidden_head(doc: &Document, s: &Selection, hidden: &[(usize, usize)]) -> Option<usize> {
+    let head = s.head.min(doc.len_chars());
+    let line = doc.char_to_line(head);
+    let (first, _) = fold::span_of(hidden, line)?;
+    let whole_header = !s.is_empty() && s.head == s.end() && line == first && doc.line_to_char(line) == head;
+    (!whole_header).then_some(line)
 }
 
 /// Cursor, die nach dem Einklappen in verborgenem Text stünden, an das Ende ihrer Kopfzeile setzen.
@@ -84,19 +98,15 @@ pub(crate) fn lift_cursors(doc: &Document, sels: &mut Selections, hidden: &[(usi
     if hidden.is_empty() {
         return;
     }
-    let len = doc.len_chars();
-    sels.transform(|s| {
-        let line = doc.char_to_line(s.head.min(len));
-        match fold::span_of(hidden, line) {
-            Some((a, _)) => crate::editor::Selection::cursor(et::line_end(doc.rope(), a.saturating_sub(1))),
-            None => s,
-        }
+    sels.transform(|s| match hidden_head(doc, &s, hidden).and_then(|l| fold::span_of(hidden, l)) {
+        Some((a, _)) => Selection::cursor(et::line_end(doc.rope(), a.saturating_sub(1))),
+        None => s,
     });
 }
 
 /// Zeilen, die eine Eingabe berührt (`None` = keine Änderung am Text). Rücktaste/Entf zählen das Zeichen davor bzw.
 /// danach mit (Entf am Ende der Kopfzeile zieht die verborgene Zeile heran), Zeilenbefehle ganze Zeilen samt Nachbarzeile
-/// beim Verschieben.
+/// beim Verschieben; wird eine ganze Zeile gelöscht, zählt die danach mit (ihre Falte hätte sonst keine Kopfzeile mehr).
 pub(super) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(usize, usize)> {
     let len = doc.len_chars();
     let (mut lo, mut hi) = (usize::MAX, 0usize);
@@ -108,7 +118,8 @@ pub(super) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(us
             Op::Backspace(_) if s.is_empty() => (line(a.saturating_sub(1)), line(a)),
             Op::Delete(_) if s.is_empty() => (line(a), line((b + 1).min(len))),
             Op::Backspace(_) | Op::Delete(_) | Op::Indent | Op::Outdent | Op::ToggleComment(_) => (line(a), line(b)),
-            Op::Cut | Op::DeleteLine => (line(a), line(b)),
+            Op::Cut if !s.is_empty() => (line(a), line(b)),
+            Op::Cut | Op::DeleteLine => (line(a), line(b) + 1),
             Op::MoveLines(down) => {
                 let (x, y) = (line(a), line(b));
                 if *down { (x, y + 1) } else { (x.saturating_sub(1), y) }
@@ -122,6 +133,16 @@ pub(super) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(us
     (lo != usize::MAX).then_some((lo, hi))
 }
 
+/// Vor einem Befehl aus Menü, Kontextmenü oder Palette: trifft er verborgenen Text, die Stelle aufklappen (wie
+/// [`touch_unfold`] bei der Tastatur). `sels` muss zum Stand des Dokuments passen.
+pub(super) fn unfold_for(folds: &mut fold::FoldState, doc: &Document, sels: &Selections, op: &Op) -> bool {
+    folds.follow(doc);
+    if folds.hidden.is_empty() {
+        return false;
+    }
+    op_lines(doc, sels, op).is_some_and(|(lo, hi)| folds.unfold_lines(doc, lo, hi))
+}
+
 /// Vor den Eingaben eines Bildes: Änderungen, die verborgenen Text treffen, klappen die Stelle vorher auf; Cursor in
 /// verborgenem Text (Suchtreffer, Gehe zu, Agent) ebenso. Liefert, ob etwas aufgeklappt wurde.
 pub(super) fn touch_unfold(ui: &egui::Ui, doc: &Document, sels: Option<&Selections>, folds: &mut fold::FoldState, focused: bool, page: usize) -> bool {
@@ -133,7 +154,7 @@ pub(super) fn touch_unfold(ui: &egui::Ui, doc: &Document, sels: Option<&Selectio
     doc.sync(&mut sels);
     let mut changed = false;
     // Cursor in verborgenem Text
-    let heads: Vec<usize> = sels.iter().map(|s| doc.char_to_line(s.head.min(doc.len_chars()))).filter(|l| fold::is_hidden(&folds.hidden, *l)).collect();
+    let heads: Vec<usize> = sels.iter().filter_map(|s| hidden_head(doc, s, &folds.hidden)).collect();
     for l in heads {
         changed |= folds.unfold_lines(doc, l, l);
     }
@@ -144,6 +165,7 @@ pub(super) fn touch_unfold(ui: &egui::Ui, doc: &Document, sels: Option<&Selectio
     for e in events {
         let op = match e {
             egui::Event::Text(t) => Some(Op::Type(t)),
+            egui::Event::Ime(egui::ImeEvent::Commit(t)) => Some(Op::Type(t)),
             egui::Event::Paste(t) => Some(Op::Paste(t)),
             egui::Event::Cut => Some(Op::Cut),
             egui::Event::Key { key, pressed: true, modifiers, .. } => match super::text::key_op(key, modifiers, page) {
@@ -168,18 +190,17 @@ pub(super) fn arrow_width(mode: FoldArrows, has_ranges: bool, cw: f32) -> f32 {
 
 /// Was im Rand und hinter den Kopfzeilen zu sehen ist (je Bild einmal ermittelt).
 pub(super) struct Frame {
-    pub collapsed: BTreeSet<usize>,
+    pub collapsed: std::sync::Arc<BTreeSet<usize>>,
     pub ranges: std::sync::Arc<Vec<FoldRange>>,
 }
 
 impl Frame {
-    pub fn new(folds: &fold::FoldState, doc: &Document) -> Frame {
-        Frame { collapsed: folds.collapsed_lines(doc), ranges: folds.ranges.clone() }
+    pub fn new(folds: &fold::FoldState) -> Frame {
+        Frame { collapsed: folds.collapsed(), ranges: folds.ranges.clone() }
     }
 
     fn range_at(&self, line: usize) -> Option<&FoldRange> {
-        let i = self.ranges.partition_point(|r| r.start < line);
-        self.ranges.get(i).filter(|r| r.start == line)
+        fold::range_at(&self.ranges, line)
     }
 }
 
@@ -225,9 +246,9 @@ pub(super) fn paint_placeholders(p: &egui::Painter, list: &[(usize, Rect, String
     }
 }
 
-/// Kopfzeile unter einem Klick in die Pfeil-Spalte.
+/// Kopfzeile unter einem Klick in die Pfeil-Spalte (rechts davon beginnt der Streifen der Änderungsmarken).
 pub(super) fn arrow_hit(g: &Geo, rows: &[Row], f: &Frame, p: Pos2) -> Option<usize> {
-    if g.arrows.width() <= 0.0 || p.x < g.arrows.left() - 1.0 || p.x > g.arrows.right() + 1.0 {
+    if g.arrows.width() <= 0.0 || p.x < g.arrows.left() - 1.0 || p.x > g.arrows.right() {
         return None;
     }
     let r = rows.iter().rev().find(|r| p.y >= r.y && p.y < r.y + g.row_h)?;
@@ -283,28 +304,47 @@ pub(super) fn sticky_lines(ranges: &[FoldRange], rows: &[Row], max: usize) -> Ve
 impl super::EditorUi {
     /// Befehl der Faltung auf den aktiven Reiter der Teilung `g` (Kürzel, Menü, Palette). Liefert einen Hinweis, wenn
     /// nichts zu tun war.
-    pub(crate) fn fold_cmd(&mut self, g: u64, cmd: FoldCmd, enabled: bool, lang: Lang) -> Option<String> {
-        if !enabled {
+    pub(crate) fn fold_cmd(&mut self, g: u64, cmd: FoldCmd, prefs: &super::EditorPrefs, lang: Lang) -> Option<String> {
+        if !prefs.folding {
             return Some(lang.t("Faltung ist aus (Einstellungen → Editor → Allgemein).", "Folding is off (Settings → Editor → General).").to_string());
         }
         let idx = self.panes.groups.get(&g).map(|grp| grp.active)?;
+        let doc_id = self.panes.groups.get(&g).and_then(|grp| grp.active_tab()).map(|t| t.doc)?;
+        // Gespeicherte Falten warten auch hier auf die Bereiche des Sprachservers.
+        let expect_server = self.fold_server_expected(doc_id);
         let (Some(view), Some(d)) = self.view_doc_mut(g, idx) else { return None };
+        if d.is_large(prefs) {
+            return Some(lang.t("Große Datei: Faltung ist hier aus.", "Large file: folding is off here.").to_string());
+        }
         let doc = d.doc.as_ref()?;
         view.sync(doc);
         let head = view.sels.as_ref().map(|s| s.primary().head).unwrap_or(0);
         let line = doc.char_to_line(head.min(doc.len_chars()));
-        d.folds.update(doc, true, false);
+        d.folds.update_now(doc, expect_server);
         let changed = run(&mut d.folds, doc, line, cmd);
-        if let Some(s) = view.sels.as_mut() {
-            lift_cursors(doc, s, &d.folds.hidden);
-        }
         view.reveal = true;
+        self.lift_all_views(doc_id);
         (!changed).then(|| match cmd {
             FoldCmd::FoldComments => lang.t("Keine Kommentare zum Einklappen", "No comments to fold"),
             FoldCmd::FoldImports => lang.t("Keine Importe zum Einklappen", "No imports to fold"),
             FoldCmd::Unfold | FoldCmd::UnfoldAll => lang.t("Nichts eingeklappt", "Nothing folded"),
             _ => lang.t("Hier gibt es nichts zum Einklappen", "Nothing to fold here"),
         }.to_string())
+    }
+
+    /// Nach dem Einklappen: die Cursor aller Ansichten des Dokuments aus dem verborgenen Text heben (die Faltung gilt für
+    /// alle; ein Cursor darin würde die Stelle im nächsten Bild wieder aufklappen).
+    pub(super) fn lift_all_views(&mut self, doc_id: u64) {
+        let Some((doc, hidden)) = self.docs.get(&doc_id).and_then(|d| Some((d.doc.as_ref()?, d.folds.hidden.as_slice()))) else { return };
+        if hidden.is_empty() {
+            return;
+        }
+        for t in self.panes.groups.values_mut().flat_map(|grp| grp.tabs.iter_mut()).filter(|t| t.doc == doc_id && t.diff.is_none() && t.image.is_none()) {
+            if let Some(s) = t.view.sels.as_mut() {
+                doc.sync(s);
+                lift_cursors(doc, s, hidden);
+            }
+        }
     }
 }
 

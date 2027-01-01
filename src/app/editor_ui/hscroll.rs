@@ -10,6 +10,7 @@
 //!
 //! Nur Pixel und Spalten, kein Dokument-Zustand: [`bar`] ist auch für andere Textansichten gedacht (z. B. den Vergleich).
 
+use super::smart_marks::Inlays;
 use super::text::LONG_LINE;
 use crate::editor::Document;
 use crate::editor::text as et;
@@ -157,6 +158,8 @@ pub(crate) struct HScroll {
     pub(super) last_bar: Option<Rect>,
     /// Breitste Zeile unter den Cursorn und der Stand dazu (Revision, Tabbreite, Zahl und Summe der Cursor).
     heads: Option<((u64, usize, usize, usize), usize)>,
+    /// Breitste Zeile mit Inlay-Hinweisen (#441) und der Stand dazu (Hinweise, Revision, Tabbreite).
+    hints: Option<(Arc<Inlays>, u64, usize, usize)>,
 }
 
 impl HScroll {
@@ -180,6 +183,30 @@ impl HScroll {
             cols = cols.max(line_cols(doc.line(line), tab));
         }
         self.heads = Some((key, cols));
+        cols
+    }
+
+    /// Breite der breitesten Zeile samt ihren Inlay-Hinweisen (#441), die den Text nach rechts schieben: Auch ihr Ende
+    /// muss erreichbar sein. Nur Zeilen mit bekannten Hinweisen; sehr lange Zeilen zeigen keine. Je Stand einmal gerechnet.
+    pub(super) fn hint_cols(&mut self, doc: &Document, m: Option<&Arc<Inlays>>, tab: usize) -> usize {
+        let Some(m) = m else {
+            self.hints = None;
+            return 0;
+        };
+        if let Some((old, rev, t, cols)) = &self.hints
+            && Arc::ptr_eq(old, m)
+            && (*rev, *t) == (doc.revision(), tab)
+        {
+            return *cols;
+        }
+        let cols = m
+            .lines
+            .iter()
+            .filter(|(l, _)| **l < doc.len_lines() && doc.line_len(**l) < LONG_LINE)
+            .map(|(l, hs)| line_cols(doc.line(*l), tab) + hs.iter().map(|h| h.width).sum::<usize>())
+            .max()
+            .unwrap_or(0);
+        self.hints = Some((m.clone(), doc.revision(), tab, cols));
         cols
     }
 }

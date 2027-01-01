@@ -29,6 +29,8 @@ pub(crate) use doc::DiskJobDone;
 mod find;
 mod breadcrumbs;
 mod fold_store;
+#[cfg(test)]
+mod fold_tests;
 pub(crate) mod fold_ui;
 pub(crate) mod format;
 mod image_tab;
