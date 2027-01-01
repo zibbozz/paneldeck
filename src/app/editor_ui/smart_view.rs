@@ -25,6 +25,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(2);
 const REFRESH_MAX: Duration = Duration::from_secs(30);
 /// Nach so langer Zeit wird nach einem Fehler (oder einer Antwort, während der Server noch arbeitete) einmal nachgefragt.
 const RECHECK_AFTER: Duration = Duration::from_secs(2);
+/// So lange warten gemerkte Falten auf einen Server, der gesucht wird oder startet.
+const FOLD_WAIT: Duration = Duration::from_secs(10);
 
 /// Abstand nach der `n`-ten Bitte in Folge.
 fn refresh_wait(n: u32) -> Duration {
@@ -186,6 +188,8 @@ pub(crate) struct ViewReqs {
     sem: HashMap<u64, DocSem>,
     /// Sichtbare Zeilen je Dokument im letzten Bild (erste, letzte) – nur dort wird aufgelöst.
     pub visible: HashMap<u64, (usize, usize)>,
+    /// Seit wann gemerkte Falten auf den Server warten.
+    fold_wait: HashMap<u64, Instant>,
 }
 
 impl ViewReqs {
@@ -200,10 +204,29 @@ impl ViewReqs {
 }
 
 impl EditorUi {
-    /// Liefert der Sprachserver dieses Dokuments Faltbereiche (#443)? Dann warten gespeicherte Falten auf seine Bereiche.
-    pub(super) fn fold_server_expected(&self, doc: u64) -> bool {
-        matches!(self.smart.state_of(doc), State::Running(_))
-            && self.smart_doc_info(doc).is_some_and(|(key, ..)| self.smart.servers.entries.get(&key).and_then(|e| e.client.as_ref()).is_some_and(|c| c.supports(FeatureKind::FoldingRange)))
+    /// Kommen vom Sprachserver dieses Dokuments noch Faltbereiche (#443)? Dann warten gespeicherte Falten darauf – auch,
+    /// solange er gesucht wird oder startet, aber höchstens [`FOLD_WAIT`]. Danach kommen sie aus dem Text; was dort keinen
+    /// Bereich hat, bleibt gemerkt, bis der Server antwortet oder feststeht, dass keiner kommt.
+    pub(super) fn fold_server_expected(&mut self, doc: u64, prefs: &super::EditorPrefs) -> bool {
+        let smart = self.docs.get_mut(&doc).is_some_and(|e| e.mode(prefs) == crate::editor::syntax::Mode::Smart);
+        let open = smart
+            && match self.smart.state_of(doc) {
+                // `Off` trotz Smart-Modus: `smart_tick` hat das Dokument noch nicht gesehen.
+                State::Off | State::Resolving => true,
+                State::Running(key) => self.smart.servers.client(&key).is_none_or(|c| match c.state {
+                    lsp::client::State::Starting => true,
+                    _ => c.supports(FeatureKind::FoldingRange),
+                }),
+                _ => false,
+            };
+        if !open {
+            self.smart.view.fold_wait.remove(&doc);
+        }
+        let late = open && self.smart.view.fold_wait.entry(doc).or_insert_with(Instant::now).elapsed() >= FOLD_WAIT;
+        if let Some(e) = self.docs.get_mut(&doc) {
+            e.folds.late_server = late;
+        }
+        open && !late
     }
 
     /// Je Bild (aus [`EditorUi::smart_tick`]): Anfragen stellen und veraltete verwerfen. Liefert, ob bald neu gezeichnet
@@ -288,6 +311,7 @@ impl EditorUi {
         self.smart.view.lens.retain(|id, _| docs.contains_key(id));
         self.smart.view.inlay.retain(|id, _| docs.contains_key(id));
         self.smart.view.sem.retain(|id, _| docs.contains_key(id));
+        self.smart.view.fold_wait.retain(|id, _| docs.contains_key(id));
         self.smart.view.visible.retain(|id, _| shown.contains(id));
         busy
     }
@@ -1042,6 +1066,78 @@ pub(super) mod tests {
         f.idle();
         assert_eq!((f.count(FULL), f.count(DELTA)), (2, 0));
         assert!(f.ed.view_sem(id).is_some());
+    }
+
+    /// Zweitprüfung 3.13.0: Gemerkte Falten, deren Kopfzeile nur der Server kennt, überstehen Suche und Start des Servers,
+    /// auch einen langsamen; ohne Server kommen sie aus dem Text.
+    #[test]
+    fn saved_folds_wait_for_a_starting_server_and_the_store_is_kept() {
+        use super::super::fold_store::{FILE, Store};
+        let caps = json!({"textDocumentSync": 1, "foldingRangeProvider": true});
+        let text = "a\nb\nc\nd\nfn x() {\n    1\n    2\n}\n";
+        let mut f = fake("foldstart", text, json!({"textDocumentSync": 1}), |_| Some(vec![]));
+        let id = f.id;
+        f.ed.set_doc_mode(id, Some(crate::editor::syntax::Mode::Smart));
+        let path = f.ed.docs[&id].path.clone().unwrap();
+        let saved = vec![(0, crate::editor::fold::header_hash("a")), (4, crate::editor::fold::header_hash("fn x() {"))];
+        f.ed.fold_store.borrow_mut().set(&path, saved.clone());
+        // Wie ein Bild der Ansicht
+        let frame = |f: &mut Fake| {
+            let wait = f.ed.fold_server_expected(id, &f.prefs);
+            f.ed.fold_seed(id, true);
+            let e = f.ed.docs.get_mut(&id).unwrap();
+            e.folds.update(e.doc.as_ref().unwrap(), true, wait);
+            f.ed.fold_seed(id, true);
+            (wait, e_hidden(f, id), f.ed.fold_store.borrow().get(&path))
+        };
+        fn e_hidden(f: &Fake, id: u64) -> Vec<(usize, usize)> {
+            f.ed.docs[&id].folds.hidden.to_vec()
+        }
+        // Noch nie gesehen, dann in der Suche, dann startend (antwortet auf `initialize` erst mit dem Tor)
+        let run = f.ed.smart.state.remove(&id).unwrap();
+        assert_eq!(frame(&mut f), (true, vec![], saved.clone()));
+        f.ed.smart.state.insert(id, State::Resolving);
+        assert_eq!(frame(&mut f), (true, vec![], saved.clone()));
+        let gate = Arc::new(Mutex::new(false));
+        let gate2 = gate.clone();
+        f.ed.smart.servers.test_insert(f.key.clone(), scripted(move |m| {
+            while !*gate2.lock().unwrap() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Some(match m["method"].as_str() {
+                Some("initialize") => vec![proto::response(&m["id"], json!({"capabilities": caps}))],
+                Some("textDocument/foldingRange") => vec![proto::response(&m["id"], json!([{"startLine": 0, "endLine": 2}, {"startLine": 4, "endLine": 6}]))],
+                _ => vec![],
+            })
+        }));
+        let uri = f.ed.smart.docs[&id].uri.clone();
+        f.client().open(&uri, "rust", text);
+        f.ed.smart.state.insert(id, run);
+        for _ in 0..3 {
+            f.step();
+            assert_eq!(frame(&mut f), (true, vec![], saved.clone()));
+        }
+        // App schließen während des Wartens
+        f.ed.loaded = true;
+        f.ed.save(&f.dir);
+        assert_eq!(Store::load(&f.dir).get(&path), saved, "{FILE}");
+        // Zu lange: die Falte aus dem Text kommt, die andere bleibt gemerkt
+        let t = f.ed.smart.view.fold_wait.get_mut(&id).unwrap();
+        *t = t.checked_sub(FOLD_WAIT).unwrap();
+        assert_eq!(frame(&mut f), (false, vec![(5, 6)], saved.clone()));
+        f.ed.save(&f.dir);
+        assert_eq!(Store::load(&f.dir).get(&path), saved);
+        // Der Server wird doch noch fertig
+        *gate.lock().unwrap() = true;
+        f.until("Server bereit", |f| f.client().state == lsp::client::State::Ready);
+        f.until("Bereiche", |f| f.ed.docs[&f.id].folds.has_server());
+        let (_, hidden, store) = frame(&mut f);
+        assert_eq!((hidden, store), (vec![(1, 2), (5, 6)], saved.clone()));
+        // Kein Server: nur was im Text einen Bereich hat
+        f.ed.docs.get_mut(&id).unwrap().folds = Default::default();
+        f.ed.smart.state.insert(id, State::NoServer);
+        frame(&mut f);
+        assert_eq!(frame(&mut f), (false, vec![(5, 6)], saved[1..].to_vec()));
     }
 
     /// Review 3.13.0 (3): Zehntausende Tokens und Hinweise in einer riesigen Zeile halten die Oberfläche nicht auf; dort

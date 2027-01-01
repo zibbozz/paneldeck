@@ -311,7 +311,7 @@ impl super::EditorUi {
         let idx = self.panes.groups.get(&g).map(|grp| grp.active)?;
         let doc_id = self.panes.groups.get(&g).and_then(|grp| grp.active_tab()).map(|t| t.doc)?;
         // Gespeicherte Falten warten auch hier auf die Bereiche des Sprachservers.
-        let expect_server = self.fold_server_expected(doc_id);
+        let expect_server = self.fold_server_expected(doc_id, prefs);
         let (Some(view), Some(d)) = self.view_doc_mut(g, idx) else { return None };
         if d.is_large(prefs) {
             return Some(lang.t("Große Datei: Faltung ist hier aus.", "Large file: folding is off here.").to_string());

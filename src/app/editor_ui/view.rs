@@ -1973,7 +1973,7 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     let swatches = rev_now.and_then(|r| ed.extra_swatches(doc_id, r));
     // Faltung (#443): gespeicherten Zustand einmal je Dokument übernehmen; mit Server warten gespeicherte Falten auf
     // seine Bereiche.
-    let fold_server = ed.fold_server_expected(doc_id);
+    let fold_server = ed.fold_server_expected(doc_id, cx.prefs);
     // Code-Lens (#438, Standard aus): nur mit Daten des Servers.
     let lens = if cx.prefs.smart_code_lens { ed.view_lens(doc_id) } else { None };
     // Inlay-Hinweise (#441, Standard aus) und Farben des Servers (#442, Standard an).

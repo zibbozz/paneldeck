@@ -554,7 +554,7 @@ impl EditorUi {
             for d in self.docs.values() {
                 if let (Some(p), Some(doc)) = (d.path.as_ref(), d.doc.as_ref())
                     && d.folds.seeded
-                    && !d.folds.restore_pending()
+                    && d.folds.can_save()
                 {
                     st.set(p, d.folds.saved(doc));
                 }
@@ -577,7 +577,7 @@ impl EditorUi {
             d.folds.seed(self.fold_store.borrow().get(p));
             return;
         }
-        if !d.folds.restore_pending() {
+        if d.folds.can_save() {
             self.fold_store.borrow_mut().set(p, d.folds.saved(text));
         }
     }

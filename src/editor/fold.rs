@@ -446,6 +446,10 @@ pub struct FoldState {
     pub hidden: Arc<Vec<(usize, usize)>>,
     /// Saved state waiting for ranges: (line, header hash).
     restore: Vec<(usize, u64)>,
+    /// The server takes too long: saved folds come from the text, those without a range there are kept for its answer.
+    pub late_server: bool,
+    /// Saved folds kept that way.
+    unmatched: Vec<(usize, u64)>,
     pub seeded: bool,
     /// The server answered (ranges or an error): saved folds no longer wait for it.
     answered: bool,
@@ -468,10 +472,16 @@ impl FoldState {
         !self.restore.is_empty() || !self.orphans.is_empty()
     }
 
+    /// May [`FoldState::saved`] replace the stored state? Not while lost folds wait for ranges.
+    pub fn can_save(&self) -> bool {
+        self.orphans.is_empty()
+    }
+
     /// Drop a saved state that still waits (the user unfolded everything). Returns whether there was one.
     pub fn forget_saved(&mut self) -> bool {
         self.orphans.clear();
-        !std::mem::take(&mut self.restore).is_empty()
+        let kept = !std::mem::take(&mut self.unmatched).is_empty();
+        !std::mem::take(&mut self.restore).is_empty() || kept
     }
 
     /// Folding is switched off but the ranges are still used (sticky lines): nothing is collapsed, and the stored state
@@ -497,6 +507,7 @@ impl FoldState {
         }
         self.bring_up(doc);
         self.answered = true;
+        self.restore.append(&mut self.unmatched);
         match ranges {
             Some(v) => {
                 self.job = None;
@@ -662,6 +673,9 @@ impl FoldState {
 
     /// Saved state: start line and header hash must match a current range.
     fn apply_saved(&mut self, doc: &Document, expect_server: bool) {
+        if !self.late_server {
+            self.unmatched.clear();
+        }
         if self.restore.is_empty() || (expect_server && !self.answered) || (self.source == Source::Text && self.computed.is_none()) {
             return;
         }
@@ -669,6 +683,8 @@ impl FoldState {
         for (l, h) in std::mem::take(&mut self.restore) {
             if self.starting_at(l).is_some() && header_hash(&doc.line_string(l)) == h {
                 lines.insert(l);
+            } else if self.late_server && !self.answered {
+                self.unmatched.push((l, h));
             }
         }
         self.collapse(lines);
@@ -773,17 +789,19 @@ impl FoldState {
         self.unfold_where(|r| r.start < hi && r.end >= lo)
     }
 
-    /// State to save: (header line, hash) of the collapsed folds.
+    /// State to save: (header line, hash) of the collapsed folds and of the saved ones that still wait.
     pub fn saved(&self, doc: &Document) -> Vec<(usize, u64)> {
-        if !self.restore.is_empty() && self.collapsed.is_empty() {
-            return self.restore.clone();
-        }
         if self.rev.is_some() && self.seen != doc.revision() {
             let mut s = self.clone();
             s.bring_up(doc);
             return s.saved(doc);
         }
-        self.collapsed.iter().take(MAX_SAVED_FOLDS).map(|l| (*l, header_hash(&doc.line_string(*l)))).collect()
+        let mut v: Vec<(usize, u64)> = self.collapsed.iter().map(|l| (*l, header_hash(&doc.line_string(*l)))).collect();
+        v.extend(self.restore.iter().chain(&self.unmatched));
+        v.sort_by_key(|(l, _)| *l);
+        v.dedup_by_key(|(l, _)| *l);
+        v.truncate(MAX_SAVED_FOLDS);
+        v
     }
 }
 
