@@ -194,6 +194,11 @@ pub(super) fn show_bar(ui: &mut Ui, r: Rect, f: &mut FindBar, view: &mut View, d
     }
     if let Some(sels) = view.sels.as_mut() {
         if replace_all {
+            // Faltung (#443): Jede geänderte Stelle soll zu sehen sein.
+            d.folds.follow(docm);
+            if !d.folds.hidden.is_empty() {
+                d.folds.unfold_spans(docm, &doc::match_lines(docm, &q));
+            }
             let n = doc::replace_all(docm, sels, &q, &f.replacement);
             edited |= n > 0;
             f.current = None;
@@ -201,6 +206,7 @@ pub(super) fn show_bar(ui: &mut Ui, r: Rect, f: &mut FindBar, view: &mut View, d
             // Ist die Auswahl genau ein Treffer, ersetzen; danach (oder sonst) zum nächsten.
             let prim = sels.primary();
             if let Some(m) = doc::find_next(docm, &q, prim.start(), true).filter(|m| *m == prim.range()) {
+                d.folds.unfold_lines(docm, docm.char_to_line(m.start), docm.char_to_line(m.end));
                 edited |= doc::replace_range(docm, sels, &q, m, &f.replacement);
             }
             go = Some(true);

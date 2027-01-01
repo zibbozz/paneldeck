@@ -180,6 +180,26 @@ fn ime_input_into_hidden_text_unfolds_it() {
     assert!(s.hidden().is_empty());
 }
 
+/// Mehrere Tasten in einem langsamen Bild: jede Änderung zählt gegen die Auswahl, die die Tasten davor hinterlassen.
+#[test]
+fn several_keys_in_one_frame_unfold_what_the_last_one_changes() {
+    let key = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let mut s = S::new(CODE);
+    s.fold(0);
+    s.set_sel(0, 0);
+    s.frame(vec![key(Key::End, Modifiers::NONE), key(Key::Delete, Modifiers::NONE)]);
+    assert!(s.hidden().is_empty());
+    assert_eq!(s.doc().text(), "fn x() {    a\n    b\n}\nlast\n");
+    // Auswahl bis in die Zeile hinter der Falte, dann tippen.
+    let mut s = S::new(&format!("{CODE}{CODE}"));
+    s.fold(0);
+    s.fold(5);
+    s.set_sel(3, 3);
+    s.frame(vec![key(Key::ArrowDown, Modifiers::SHIFT), Event::Text("y".into()), key(Key::End, Modifiers::NONE), Event::Text("z".into())]);
+    assert_eq!(s.doc().text(), format!("fn yz\nlast\n{CODE}"));
+    assert_eq!(s.hidden(), vec![(3, 4)], "die andere Falte bleibt zu");
+}
+
 #[test]
 fn sticky_lines_never_cover_the_cursor_line() {
     let mut s = S::new(&nested());
@@ -477,6 +497,101 @@ fn a_menu_command_unfolds_what_it_changes() {
     e.ed.menu_edit_op(&e.ctx, g, Op::DeleteLine);
     assert!(e.hidden().is_empty());
     assert!(e.ed.docs[&e.doc_id()].text().unwrap().starts_with("    a\n"));
+}
+
+#[test]
+fn replacing_and_reverting_unfold_what_they_change() {
+    let mut e = E::new("replace", &[("a.rs", &format!("{CODE}fn y() {{\n    c\n    d\n}}\n"))]);
+    let g = e.ed.panes.focused;
+    let id = e.doc_id();
+    e.cmd(FoldCmd::FoldAll);
+    assert_eq!(e.hidden(), vec![(1, 2), (6, 7)]);
+    // Änderung an einer Stelle (so setzt eine Änderungsmarke zurück)
+    let d = e.ed.docs.get_mut(&id).unwrap();
+    let at = d.doc.as_ref().unwrap().line_to_char(7) + 4;
+    assert!(d.apply_user_edit(crate::editor::TextEdit::new(at..at + 1, "D")));
+    assert_eq!(e.hidden(), vec![(1, 2)]);
+    e.cmd(FoldCmd::FoldAll);
+    // *Alle ersetzen* über die Leiste
+    let mut f = super::find::FindBar::default();
+    (f.query, f.replacement, f.replace_mode, f.visible) = ("b".into(), "B".into(), true, true);
+    let click = |e: &mut E, f: &mut super::find::FindBar, events: Vec<Event>| {
+        e.t += 0.05;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))), time: Some(e.t), events, focused: true, ..Default::default() };
+        let ed = &mut e.ed;
+        e.ctx
+            .run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let view = &mut ed.panes.groups.get_mut(&g).unwrap().active_tab_mut().unwrap().view;
+                    super::find::show_bar(ui, Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 80.0)), f, view, ed.docs.get_mut(&id).unwrap(), Lang::En);
+                });
+            })
+            .shapes
+    };
+    let shapes = click(&mut e, &mut f, vec![]);
+    let p = texts(&shapes).into_iter().find(|t| t.2 == "Replace all").expect("Knopf").0.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    click(&mut e, &mut f, vec![Event::PointerMoved(p)]);
+    click(&mut e, &mut f, vec![b(true)]);
+    click(&mut e, &mut f, vec![b(false)]);
+    assert!(e.ed.docs[&id].text().unwrap().contains("    B\n"));
+    assert_eq!(e.hidden(), vec![(6, 7)], "nur die Falte mit dem Treffer geht auf");
+}
+
+#[test]
+fn typing_while_the_folder_list_is_open_does_not_reach_the_file() {
+    let mut e = E::new("crumbkeys", &[("a.rs", CODE), ("b.rs", "x\n")]);
+    let g = e.ed.panes.focused;
+    let text = |e: &E| e.ed.docs[&e.doc_id()].text().unwrap();
+    e.frame(vec![Event::Text("q".into())]);
+    assert_eq!(text(&e), format!("q{CODE}"), "die Tastatur steht im Text");
+    e.ed.crumbs_focus(g, Lang::En);
+    for _ in 0..2 {
+        let mut ev = vec![Event::Text("w".into()), Event::Paste("v".into()), Event::Cut];
+        ev.extend(key(Key::Backspace));
+        ev.extend(key(Key::Delete));
+        e.frame(ev);
+        e.read_popup();
+    }
+    assert!(e.ed.crumb_popup.is_some());
+    assert_eq!(text(&e), format!("q{CODE}"));
+    // Danach wieder in die Datei.
+    e.frame(key(Key::Escape));
+    e.frame(vec![]);
+    e.frame(vec![Event::Text("r".into())]);
+    assert_eq!(text(&e), format!("qr{CODE}"));
+}
+
+#[test]
+fn a_double_click_on_a_folder_opens_it_once_and_keeps_the_list() {
+    let mut e = E::new("crumbdouble", &[("a.rs", CODE)]);
+    for i in 0..15 {
+        std::fs::create_dir(e.dir.join(format!("s{i:02}"))).unwrap();
+    }
+    std::fs::create_dir(e.dir.join("s10").join("inner")).unwrap();
+    e.ed.crumbs_focus(e.ed.panes.focused, Lang::En);
+    e.frame(vec![]);
+    e.read_popup();
+    for _ in 0..6 {
+        e.frame(vec![]);
+    }
+    let p = texts(&e.shapes).into_iter().find(|t| t.2.ends_with(" s10")).expect("Ordner in der Liste").0.center();
+    let b = |pressed| vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+    e.frame(vec![Event::PointerMoved(p)]);
+    for pressed in [true, false, true, false] {
+        e.frame(b(pressed));
+    }
+    e.read_popup();
+    e.frame(vec![]);
+    assert_eq!(e.ed.crumb_popup.as_ref().expect("bleibt offen").dir, e.dir.join("s10"));
+    // Später zählt ein Klick daneben wieder.
+    for _ in 0..8 {
+        e.frame(vec![]);
+    }
+    let far = Pos2::new(1100.0, 700.0);
+    e.frame(vec![Event::PointerMoved(far)]);
+    e.frame(vec![Event::PointerButton { pos: far, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+    assert!(e.ed.crumb_popup.is_none());
 }
 
 #[test]

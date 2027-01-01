@@ -939,6 +939,8 @@ impl DocEntry {
     /// Rückgängig-Schritt, die Cursor der Ansichten folgen. Liefert, ob sich etwas geändert hat.
     pub fn apply_user_edit(&mut self, edit: core::TextEdit) -> bool {
         let Some(d) = self.doc.as_mut() else { return false };
+        // Faltung (#443): Was sich ändert, soll zu sehen sein (Änderungsmarke zurücksetzen, Block aus dem Vergleich).
+        self.folds.unfold_lines(d, d.char_to_line(edit.range.start), d.char_to_line(edit.range.end));
         d.break_undo_group();
         let changed = d.apply_edits(&mut self.scratch, vec![edit], EditOrigin::User).unwrap_or(false);
         d.break_undo_group();
@@ -1193,6 +1195,12 @@ pub(super) fn find_next(d: &Document, q: &super::find::Query, from: usize, forwa
 pub(super) fn replace_all(d: &mut Document, sels: &mut Selections, q: &super::find::Query, repl: &str) -> usize {
     let Ok(s) = core::Search::new(&to_core(q)) else { return 0 };
     d.replace_all(sels, &s, repl, None, EditOrigin::User)
+}
+
+/// Zeilen (erste, letzte) aller Treffer, für die Faltung (#443) vor *Alle ersetzen*.
+pub(super) fn match_lines(d: &Document, q: &super::find::Query) -> Vec<(usize, usize)> {
+    let Ok(s) = core::Search::new(&to_core(q)) else { return Vec::new() };
+    s.find_all(d, usize::MAX).0.into_iter().map(|m| (d.char_to_line(m.start), d.char_to_line(m.end))).collect()
 }
 
 pub(super) fn replace_range(d: &mut Document, sels: &mut Selections, q: &super::find::Query, _m: std::ops::Range<usize>, repl: &str) -> bool {

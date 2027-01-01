@@ -59,11 +59,6 @@ impl FoldCmd {
             FoldCmd::FoldImports => "ed_fold_imports",
         }
     }
-
-    pub(crate) fn from_key_id(id: &str) -> Option<FoldCmd> {
-        let base = id.strip_suffix("_alt").unwrap_or(id);
-        FoldCmd::ALL.into_iter().find(|c| c.key_id() == base)
-    }
 }
 
 /// Befehl auf das Dokument anwenden; `line` = Zeile des Hauptcursors. Liefert, ob sich etwas geändert hat.
@@ -133,8 +128,7 @@ pub(super) fn op_lines(doc: &Document, sels: &Selections, op: &Op) -> Option<(us
     (lo != usize::MAX).then_some((lo, hi))
 }
 
-/// Vor einem Befehl aus Menü, Kontextmenü oder Palette: trifft er verborgenen Text, die Stelle aufklappen (wie
-/// [`touch_unfold`] bei der Tastatur). `sels` muss zum Stand des Dokuments passen.
+/// Vor einem Befehl (Tastatur, Menü, Kontextmenü, Palette): trifft er verborgenen Text, die Stelle aufklappen. `sels` muss zum Stand des Dokuments passen.
 pub(super) fn unfold_for(folds: &mut fold::FoldState, doc: &Document, sels: &Selections, op: &Op) -> bool {
     folds.follow(doc);
     if folds.hidden.is_empty() {
@@ -143,9 +137,10 @@ pub(super) fn unfold_for(folds: &mut fold::FoldState, doc: &Document, sels: &Sel
     op_lines(doc, sels, op).is_some_and(|(lo, hi)| folds.unfold_lines(doc, lo, hi))
 }
 
-/// Vor den Eingaben eines Bildes: Änderungen, die verborgenen Text treffen, klappen die Stelle vorher auf; Cursor in
-/// verborgenem Text (Suchtreffer, Gehe zu, Agent) ebenso. Liefert, ob etwas aufgeklappt wurde.
-pub(super) fn touch_unfold(ui: &egui::Ui, doc: &Document, sels: Option<&Selections>, folds: &mut fold::FoldState, focused: bool, page: usize) -> bool {
+/// Vor den Eingaben eines Bildes: ein Cursor in verborgenem Text (Suchtreffer, Gehe zu, Agent) klappt die Stelle auf.
+/// Die Eingaben selbst prüft [`unfold_for`] einzeln, jede gegen die Auswahl, die sie vorfindet. Liefert, ob etwas
+/// aufgeklappt wurde.
+pub(super) fn touch_unfold(doc: &Document, sels: Option<&Selections>, folds: &mut fold::FoldState) -> bool {
     if folds.hidden.is_empty() {
         return false;
     }
@@ -157,28 +152,6 @@ pub(super) fn touch_unfold(ui: &egui::Ui, doc: &Document, sels: Option<&Selectio
     let heads: Vec<usize> = sels.iter().filter_map(|s| hidden_head(doc, s, &folds.hidden)).collect();
     for l in heads {
         changed |= folds.unfold_lines(doc, l, l);
-    }
-    if !focused {
-        return changed;
-    }
-    let events = ui.input(|i| i.events.clone());
-    for e in events {
-        let op = match e {
-            egui::Event::Text(t) => Some(Op::Type(t)),
-            egui::Event::Ime(egui::ImeEvent::Commit(t)) => Some(Op::Type(t)),
-            egui::Event::Paste(t) => Some(Op::Paste(t)),
-            egui::Event::Cut => Some(Op::Cut),
-            egui::Event::Key { key, pressed: true, modifiers, .. } => match super::text::key_op(key, modifiers, page) {
-                Some(super::text::KeyAct::Op(op)) => Some(op),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(op) = op
-            && let Some((lo, hi)) = op_lines(doc, &sels, &op)
-        {
-            changed |= folds.unfold_lines(doc, lo, hi);
-        }
     }
     changed
 }
@@ -368,10 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn fold_commands_and_keys() {
-        assert_eq!(FoldCmd::from_key_id("ed_unfold_alt"), Some(FoldCmd::Unfold));
-        assert_eq!(FoldCmd::from_key_id("ed_fold_all"), Some(FoldCmd::FoldAll));
-        assert_eq!(FoldCmd::from_key_id("ed_x"), None);
+    fn fold_commands() {
         let doc = Document::from_text("fn x() {\n    a\n    b\n}\n");
         let mut f = fold::FoldState::default();
         f.update(&doc, true, false);

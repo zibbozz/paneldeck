@@ -773,6 +773,15 @@ impl FoldState {
         self.unfold_where(|r| r.start < hi && r.end >= lo)
     }
 
+    /// Like [`FoldState::unfold_lines`] for many line ranges at once (replace all); sorted, not overlapping.
+    pub fn unfold_spans(&mut self, doc: &Document, spans: &[(usize, usize)]) -> bool {
+        self.bring_up(doc);
+        if self.hidden.is_empty() {
+            return false;
+        }
+        self.unfold_where(|r| spans.get(spans.partition_point(|(_, hi)| *hi <= r.start)).is_some_and(|(lo, _)| *lo <= r.end))
+    }
+
     /// State to save: (header line, hash) of the collapsed folds.
     pub fn saved(&self, doc: &Document) -> Vec<(usize, u64)> {
         if !self.restore.is_empty() && self.collapsed.is_empty() {
@@ -1046,6 +1055,19 @@ mod tests {
         assert!(f.hidden.is_empty() && f.restore_pending());
         f.update(&doc, true, false);
         assert!(!f.restore_pending());
+    }
+
+    #[test]
+    fn many_places_unfold_only_what_they_touch() {
+        let doc = Document::from_text(&"fn x() {\n    1\n    2\n}\n".repeat(4));
+        let mut f = FoldState::default();
+        f.update(&doc, true, false);
+        f.fold_all(&doc, None);
+        assert_eq!(*f.hidden, vec![(1, 2), (5, 6), (9, 10), (13, 14)]);
+        // A header line (4) and a closing line (11) are visible anyway; 1–1 and 10–12 touch hidden lines.
+        assert!(f.unfold_spans(&doc, &[(1, 1), (4, 4), (10, 12)]));
+        assert_eq!(*f.hidden, vec![(5, 6), (13, 14)]);
+        assert!(!f.unfold_spans(&doc, &[(3, 4), (7, 8)]) && !f.unfold_spans(&doc, &[]));
     }
 
     #[test]

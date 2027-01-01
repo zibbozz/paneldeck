@@ -13,7 +13,7 @@ use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Align2, FontId, Id, Key, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 /// Höhe der Leiste.
 pub(super) const BAR_H: f32 = 20.0;
@@ -35,10 +35,21 @@ pub(crate) struct DirPopup {
     entries: Vec<(PathBuf, bool)>,
     read_for: Option<PathBuf>,
     loading: Option<Receiver<Listing>>,
+    /// Verknüpfungen auf Ordner, die erst nach der Liste erkannt werden ([`read_listing`]).
+    links: Option<Receiver<PathBuf>>,
     error: Option<String>,
     /// So viele Bilder lang den gewählten Eintrag noch in den Blick rollen (nach dem Lesen; das erste Bild misst nur).
     reveal: u8,
+    /// Größe der zuletzt gezeigten Liste: „wird gelesen …“ behält sie.
+    size: Vec2,
+    /// Letzter Klick auf einen Ordner (Zeit, Fläche der Liste): Der zweite Klick eines Doppelklicks zählt dort nicht.
+    nav: Option<(f64, Rect)>,
+    /// Der laufende Klick ist so ein zweiter Klick.
+    swallow: bool,
 }
+
+/// So lange nach dem Klick auf einen Ordner gilt ein weiterer Klick als Teil eines Doppelklicks (Sekunden).
+const DOUBLE_CLICK: f64 = 0.35;
 
 #[cfg(test)]
 impl DirPopup {
@@ -50,11 +61,51 @@ impl DirPopup {
 /// Inhalt eines Ordners: (Pfad, ist ein Ordner), Ordner zuerst.
 type Listing = Result<Vec<(PathBuf, bool)>, String>;
 
-/// Ordner lesen (Hilfsthread). Verknüpfungen auf Ordner (Junction, symbolischer Link) zählen als Ordner.
-fn read_listing(dir: &Path) -> Listing {
+/// Ist der Eintrag ein Ordner? `None` = Verknüpfung, deren Ziel dafür gelesen werden müsste. Windows vermerkt das an der
+/// Verknüpfung selbst (Junction, symbolischer Link), die Angabe kommt schon mit der Liste.
+fn entry_is_dir(e: &std::fs::DirEntry) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+        Some(e.metadata().is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0))
+    }
+    #[cfg(not(windows))]
+    {
+        e.file_type().map_or(Some(false), |t| (!t.is_symlink()).then(|| t.is_dir()))
+    }
+}
+
+/// Ordner lesen und dann (Hilfsthread) die Ziele der Verknüpfungen nachsehen: Ein nicht erreichbares Netzlaufwerk hält
+/// die Liste nicht auf.
+fn read_dir_job(dir: &Path, list: &Sender<Listing>, links: &Sender<PathBuf>, wake: impl Fn()) {
+    let mut open = Vec::new();
+    let _ = list.send(read_listing(dir, &mut open));
+    wake();
+    for p in open {
+        if std::fs::metadata(&p).is_ok_and(|m| m.is_dir()) {
+            if links.send(p).is_err() {
+                return;
+            }
+            wake();
+        }
+    }
+}
+
+/// Inhalt von `dir`, ohne einer Verknüpfung zu folgen; solche, deren Art noch offen ist, kommen nach `open`.
+fn read_listing(dir: &Path, open: &mut Vec<PathBuf>) -> Listing {
     let rd = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
-    let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir())));
-    let mut v: Vec<(PathBuf, bool)> = rd.filter_map(|e| e.ok()).take(DIR_MAX).map(|e| (e.path(), is_dir(&e))).collect();
+    let mut v: Vec<(PathBuf, bool)> = rd
+        .filter_map(|e| e.ok())
+        .take(DIR_MAX)
+        .map(|e| {
+            let is_dir = entry_is_dir(&e);
+            if is_dir.is_none() {
+                open.push(e.path());
+            }
+            (e.path(), is_dir.unwrap_or(false))
+        })
+        .collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.file_name().map(|n| n.to_string_lossy().to_lowercase()).cmp(&b.0.file_name().map(|n| n.to_string_lossy().to_lowercase()))));
     if let Some(up) = dir.parent() {
         v.insert(0, (up.to_path_buf(), true));
@@ -166,7 +217,7 @@ impl EditorUi {
     pub(super) fn crumbs_open_dir(&mut self, g: u64, dir: PathBuf, current: Option<PathBuf>, anchor: Pos2) {
         // Nur eine Liste zugleich (siehe `outline_jump_open`).
         self.smart.outline.jump = None;
-        self.crumb_popup = Some(DirPopup { group: g, dir, current, anchor, selected: 0, entries: Vec::new(), read_for: None, loading: None, error: None, reveal: 0 });
+        self.crumb_popup = Some(DirPopup { group: g, dir, current, anchor, selected: 0, entries: Vec::new(), read_for: None, loading: None, links: None, error: None, reveal: 0, size: Vec2::ZERO, nav: None, swallow: false });
     }
 
     /// *Brotkrümel fokussieren* (ohne Standardkürzel): im Smart-Modus die Geschwister des innersten Symbols, sonst der
@@ -265,18 +316,18 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
         pp.read_for = Some(pp.dir.clone());
         pp.entries.clear();
         pp.loading = None;
+        pp.links = None;
         pp.error = None;
         // WSL-Ordner (#392) nie im UI-Thread lesen (könnte die VM starten).
         if super::doc::is_wsl_path(&pp.dir) {
             pp.error = Some(lang.t("WSL-Ordner: bitte den Ordnerbaum benutzen.", "WSL folder: please use the folder tree.").to_string());
         } else {
             let (tx, rx) = std::sync::mpsc::channel();
+            let (ltx, lrx) = std::sync::mpsc::channel();
             let (dir, ctx) = (pp.dir.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(read_listing(&dir));
-                ctx.request_repaint();
-            });
+            std::thread::spawn(move || read_dir_job(&dir, &tx, &ltx, || ctx.request_repaint()));
             pp.loading = Some(rx);
+            pp.links = Some(lrx);
         }
     }
     match pp.loading.as_ref().map(|rx| rx.try_recv()) {
@@ -293,6 +344,19 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
             }
         }
     }
+    if pp.loading.is_none()
+        && let Some(rx) = &pp.links
+    {
+        for p in rx.try_iter() {
+            if let Some(e) = pp.entries.iter_mut().find(|e| e.0 == p) {
+                e.1 = true;
+            }
+        }
+    }
+    let (now, pressed, pointer) = ctx.input(|i| (i.time, i.pointer.any_pressed(), i.pointer.interact_pos()));
+    if pressed {
+        pp.swallow = pp.nav.is_some_and(|(t, r)| now - t < DOUBLE_CLICK && pointer.is_some_and(|p| r.contains(p)));
+    }
     let n = pp.entries.len();
     let (down, up, enter, esc) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
     if n > 0 {
@@ -303,7 +367,20 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
             pp.selected = pp.selected.saturating_sub(1);
         }
     }
+    let mut by_click = false;
     let mut pick: Option<usize> = enter.then_some(pp.selected).filter(|_| n > 0);
+    // Steht die Tastatur im Text, gehört sie jetzt der Liste: Nichts Getipptes landet in der Datei.
+    if ctx.memory(|m| m.focused()).is_some_and(|f| ed.panes.groups.keys().any(|g| super::view::text_id(*g) == f)) {
+        ctx.input_mut(|i| {
+            i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Cut | egui::Event::Key { pressed: true, .. }));
+            // Eine IME-Eingabe endet, fügt aber nichts ein.
+            for e in &mut i.events {
+                if let egui::Event::Ime(egui::ImeEvent::Commit(t)) = e {
+                    t.clear();
+                }
+            }
+        });
+    }
     let has_up = pp.dir.parent().is_some();
     // Eigene Fläche je Ordner und für „wird gelesen“: egui gibt einer Fläche sonst nur ihre letzte Größe, und die Liste
     // bliebe so niedrig wie der Hinweis.
@@ -317,6 +394,8 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
                 return;
             }
             if pp.loading.is_some() {
+                // Höhe der vorigen Liste behalten (die Liste springt beim Öffnen eines Ordners nicht zusammen).
+                ui.set_min_size(pp.size);
                 ui.label(RichText::new(lang.t("wird gelesen …", "reading …")).small());
                 return;
             }
@@ -331,18 +410,20 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
                         let how = if pp.reveal > 0 { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
                         r.scroll_to_me_animation(None, how);
                     }
-                    if r.clicked() {
+                    if r.clicked() && !pp.swallow {
                         pick = Some(k);
+                        by_click = true;
                     }
                 }
             });
+            pp.size = ui.min_rect().size();
         });
     });
     if pp.reveal > 0 && pp.loading.is_none() {
         pp.reveal -= 1;
         ctx.request_repaint();
     }
-    let clicked_outside = ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer() && pick.is_none();
+    let clicked_outside = pressed && !pp.swallow && !resp.response.contains_pointer() && pick.is_none();
     if esc || clicked_outside {
         ed.crumb_popup = None;
         ed.want_focus = true;
@@ -352,6 +433,7 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
         && let Some((path, is_dir)) = pp.entries.get(k).cloned()
     {
         if is_dir {
+            pp.nav = by_click.then_some((now, resp.response.rect));
             pp.dir = path;
             pp.current = None;
             pp.selected = 0;
@@ -397,14 +479,28 @@ mod tests {
         #[cfg(unix)]
         let made = std::os::unix::fs::symlink(&target, &link).is_ok();
         if made {
-            let v = read_listing(&dir).unwrap();
-            assert_eq!(v, vec![(base.clone(), true), (link.clone(), true), (dir.join("a.txt"), false)]);
+            let list = |dir: &Path| {
+                let ((tx, rx), (ltx, lrx)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
+                read_dir_job(dir, &tx, &ltx, || ());
+                (rx.recv().unwrap().unwrap(), lrx.try_iter().collect::<Vec<_>>())
+            };
+            let (v, late) = list(&dir);
+            assert!(v.contains(&(base.clone(), true)) && v.contains(&(dir.join("a.txt"), false)) && v.len() == 3);
+            if cfg!(windows) {
+                assert_eq!((v[1].clone(), late.len()), ((link.clone(), true), 0), "sofort erkannt");
+                // Ziel nicht erreichbar: Die Liste folgt dem Link nicht und kennt ihn trotzdem als Ordner.
+                std::fs::remove_dir(&target).unwrap();
+                assert!(list(&dir).0.contains(&(link.clone(), true)));
+            } else {
+                assert!(v.contains(&(link.clone(), false)));
+                assert_eq!(late, vec![link.clone()], "nachträglich erkannt");
+            }
             // Nur die Verknüpfung entfernen, nie ihren Inhalt.
             let _ = std::fs::remove_dir(&link).or_else(|_| std::fs::remove_file(&link));
         } else {
             eprintln!("Verknüpfung ließ sich nicht anlegen – übersprungen");
         }
-        assert!(read_listing(&base.join("missing")).is_err());
+        assert!(read_listing(&base.join("missing"), &mut Vec::new()).is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -636,11 +636,8 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     if !cx.prefs.folding {
         d.folds.suspend();
     }
-    if fold_on {
-        let page = ((rect.height() / row_h).floor() as usize).saturating_sub(1).max(1);
-        if super::fold_ui::touch_unfold(ui, doc, view.sels.as_ref(), &mut d.folds, focused, page) {
-            ui.ctx().request_repaint();
-        }
+    if fold_on && super::fold_ui::touch_unfold(doc, view.sels.as_ref(), &mut d.folds) {
+        ui.ctx().request_repaint();
     }
     let mut fold_frame = super::fold_ui::Frame::new(&d.folds);
     let arrow_w = super::fold_ui::arrow_width(cx.prefs.fold_arrows, fold_on && !fold_frame.ranges.is_empty(), cw);
@@ -664,15 +661,19 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     let mut edited = false;
     let mut typed = false;
     if focused {
-        let (e, t, nl) = keyboard(ui, doc, view, &geo, cx);
+        let hidden = geo.hidden.clone();
+        let (e, t, nl) = keyboard(ui, doc, view, &mut geo, fold_on.then_some(&mut d.folds), cx);
         edited |= e;
         typed = t;
         out.newline = nl;
         if e {
             // Falten wandern schon in diesem Bild mit (eine neue Zeile darüber verschöbe sonst, was verborgen ist).
             d.folds.follow(doc);
+        }
+        if e || !std::sync::Arc::ptr_eq(&hidden, &d.folds.hidden) {
             fold_frame = super::fold_ui::Frame::new(&d.folds);
             geo.hidden = d.folds.hidden.clone();
+            ui.ctx().request_repaint();
         }
     }
     // Mausrad
@@ -1525,12 +1526,25 @@ pub(super) fn column_rows(doc: &Document, sels: &mut Selections, a: (usize, usiz
 
 /// Tastatur: Bewegen, Markieren, Bearbeiten, Zwischenablage, IME. Liefert, ob der Text geändert wurde, ob alle
 /// Änderungen Tippen waren ([`TextOut::typed`]) und ob Enter den Text geändert hat ([`TextOut::newline`]).
-fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &TextCx) -> (bool, bool, bool) {
+/// `folds` (nur bei eingeschalteter Faltung): vor jeder einzelnen Änderung klappt auf, was sie an verborgenem Text trifft –
+/// mit der Auswahl, die die Eingaben davor hinterlassen haben (mehrere Tasten in einem langsamen Bild).
+fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &mut Geo, mut folds: Option<&mut fold::FoldState>, cx: &TextCx) -> (bool, bool, bool) {
     let events = ui.input(|i| i.events.clone());
     let mut edited = false;
     let mut other = false;
     let mut newline = false;
     let tab = g.tab;
+    let mut run = |doc: &mut Document, sels: &mut Selections, g: &mut Geo, op: Op| -> bool {
+        if let Some(f) = folds.as_deref_mut() {
+            super::fold_ui::unfold_for(f, doc, sels, &op);
+        }
+        let e = if matches!(op, Op::Cut) { copy(ui, doc, sels, true) } else { super::doc::run(doc, sels, op, tab) };
+        if let Some(f) = folds.as_deref_mut() {
+            f.follow(doc);
+            g.hidden = f.hidden.clone();
+        }
+        e
+    };
     for e in events {
         let Some(sels) = view.sels.as_mut() else { break };
         let mut moved = true;
@@ -1539,21 +1553,21 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                 if !view.preedit.is_empty() {
                     continue;
                 }
-                edited |= super::doc::run(doc, sels, Op::Type(t), tab);
+                edited |= run(doc, sels, g, Op::Type(t));
             }
-            Event::Paste(t) => other |= super::doc::run(doc, sels, Op::Paste(t), tab),
+            Event::Paste(t) => other |= run(doc, sels, g, Op::Paste(t)),
             Event::Copy => {
                 copy(ui, doc, sels, false);
                 moved = false;
             }
-            Event::Cut => other |= copy(ui, doc, sels, true),
+            Event::Cut => other |= run(doc, sels, g, Op::Cut),
             Event::Ime(egui::ImeEvent::Preedit(t)) => {
                 view.preedit = t;
             }
             Event::Ime(egui::ImeEvent::Commit(t)) => {
                 view.preedit.clear();
                 if !t.is_empty() {
-                    edited |= super::doc::run(doc, sels, Op::Type(t), tab);
+                    edited |= run(doc, sels, g, Op::Type(t));
                 }
             }
             Event::Ime(egui::ImeEvent::Disabled) => view.preedit.clear(),
@@ -1563,7 +1577,7 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                     Some(KeyAct::Op(op)) => {
                         let typing = matches!(op, Op::Backspace(_) | Op::Delete(_));
                         let is_enter = matches!(op, Op::Newline);
-                        let e = super::doc::run(doc, sels, op, tab);
+                        let e = run(doc, sels, g, op);
                         newline |= is_enter && e;
                         if typing {
                             edited |= e;
