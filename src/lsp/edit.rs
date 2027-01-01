@@ -708,6 +708,13 @@ mod tests {
         // Navigation: außerhalb erlaubt (nur Lesen), Netzwerk nie
         assert_eq!(s.path_of("file:///c:/rust/lib.rs").map(|(p, i)| (p.to_string_lossy().to_string(), i)), Ok((r"C:\rust\lib.rs".to_string(), false)));
         assert_eq!(s.path_of("file://evil/share/x.rs"), Err(Refusal::Remote));
+        // Review 3.13.0 (25): kein Netzpfad als Ziel, in keiner Schreibweise – auch ohne bekannte Wurzel.
+        for u in ["file://evil/share/x.rs", "file:////evil/share/x.rs", "file://///evil/share/x.rs", "file:///%2Fevil/share/x.rs", "file:///%2F%2Fevil/share/x.rs", "file:///%5C%5Cevil%5Cshare%5Cx.rs", "file:///%5C/evil/share/x.rs", "file:///%5C%5C%3F%5CUNC%5Cevil%5Cshare%5Cx.rs"] {
+            assert_eq!(locate(Some(&s), u), (None, false), "{u}");
+            if cfg!(windows) {
+                assert_eq!(locate(None, u), (None, false), "{u}");
+            }
+        }
         assert_eq!(s.key("file:///C%3A/WORK/proj/./a.rs"), s.key("file:///c:/work/proj/a.rs"));
         // Unbrauchbare Wurzel: nichts geht
         let bad = EditScope::with_style(Path::new("relative"), PathStyle::Windows);

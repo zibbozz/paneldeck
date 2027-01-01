@@ -43,6 +43,7 @@ Mit `--profile <name>` wird der Unterordner `profiles\<name>` dieses Ordners gen
 | `pdf-trust/` | eigene vertrauenswürdige Zertifikate für das [Prüfen von PDF-Signaturen](pdf-redact-sign.md#eigene-vertrauensliste-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; eigene Dateien benennt Paneldeck `<SHA-256>.cer`; seit 3.11.0) |
 | `profiles/<name>/` | Datenordner der [Profile](command-line.md#profile-und-mehrere-instanzen), jeweils mit demselben Aufbau |
 | `editor-state.json` | offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des [Editor-Reiters](editor.md) (intern, seit 3.0.0) |
+| `editor-folds.json` | eingeklappte Stellen je Datei im Editor (intern, seit 3.13.0) |
 | `ipc.json` | Port und Token der laufenden Instanz (intern) |
 | `full-restore.pending` | Komplett-Sicherung, die beim nächsten Start eingespielt wird (intern, siehe [Komplett-Sicherung](#komplett-sicherung-des-datenordners); wird beim Einspielen gelöscht) |
 | `cleanup-pending.json` | Aufräum-Schritte, die für den nächsten Start vorgemerkt sind (intern, siehe [Aufräumen](#aufräumen); wird nach dem Ausführen gelöscht) |
@@ -236,7 +237,7 @@ Alle Felder sind optional; ältere Versionen ignorieren sie, fehlende Felder bed
   | `search_include_ignored` | `false` | Vorgabe des Such-Schalters *Ignorierte einbeziehen* |
   | `agent_open`, `agent_edit`, `agent_save` | `false` | die [Agenten-Schalter](editor.md#agenten) (nur `true` schaltet ein; wirken nur bei Stufe *Steuern*) |
 
-- `hot-exit/`: ungespeicherte Editor-Puffer; `editor-state.json`: offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des Editor-Reiters (beides interne Formate; im *Aufräumen* als *Editor: ungespeicherte Puffer* bzw. als Teil von *Sitzungen und Layout*).
+- `hot-exit/`: ungespeicherte Editor-Puffer; `editor-state.json`: offener Ordner, Tabs, Teilungen und zuletzt geöffnete Dateien des Editor-Reiters; `editor-folds.json`: eingeklappte Stellen je Datei (alles interne Formate; im *Aufräumen* als *Editor: ungespeicherte Puffer* bzw. die beiden Dateien als Teil von *Sitzungen und Layout*).
 
 ## Neue Felder in 3.2.0
 - Neue Datei `save-actions.json` für die [Aktionen beim Speichern](editor.md#aktionen-beim-speichern) des Editors (siehe [oben](#aktionen-beim-speichern-save-actionsjson)) und der Ordner `save-action-logs/`. Ältere Versionen ignorieren beides.
