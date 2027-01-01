@@ -2916,7 +2916,7 @@ Vorbereitung wie in Abschnitt 172. Jeden Punkt per **Maus/Tastatur**.
 - [ ] **Theme:** *Einstellungen → Themes* → Gruppe *Editor: Syntaxfarben* zeigt `code_parameter` … `code_static`; eigenes Theme ohne diese Werte sieht wie vorher aus (abgeleitete Farben); Wert setzen → Farbe ändert sich sofort.
 - [ ] **Änderungslisten:** tippen → im Protokoll `semanticTokens/full/delta` mit `previousResultId`; Farben wandern beim Tippen mit und stimmen nach der Tipp-Pause.
 - [ ] **Große Datei:** Datei über 1 MB → `semanticTokens/range` nur für den sichtbaren Bereich, beim Rollen neu.
-- [ ] **Je Sprache aus:** Feld neben dem Schalter `rust` → Rust ohne Serverfarben, TypeScript mit.
+- [ ] **Je Sprache aus:** Feld neben dem Schalter `rust` → Rust ohne Serverfarben, TypeScript mit. `C++, bash` wirkt ebenso; `quatsch` bleibt stehen und wird am Feld als unbekannt genannt.
 
 ## 176 · Tutorial: Schritte der Editor-Ansicht (3.13.0)
 

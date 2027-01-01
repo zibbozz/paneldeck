@@ -1233,15 +1233,43 @@ pub(super) fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint:
     changed
 }
 
-/// Feld „Sprachen ohne Serverfarben“ (#442): Komma, Semikolon oder Leerzeichen trennen. Beim Tippen bleibt der Text
+/// Feld „Sprachen ohne Serverfarben“ (#442): Komma, Semikolon oder Leerzeichen trennen; erkannt werden
+/// auch Anzeigenamen und Kurznamen (`C++`, `bash`), Unbekanntes bleibt stehen und wird genannt. Beim Tippen bleibt der Text
 /// stehen (sonst verschwände jedes Trennzeichen sofort), gespeichert wird die Liste sortiert und ohne Doppelte.
 fn semantic_off_edit(ui: &mut Ui, list: &mut Vec<String>, lang: Lang) {
     if let Some(text) = buffered_edit(ui, ("smart_semantic_off", ""), list.join(", "), lang.t("Sprachen ohne Serverfarben, z. B. rust, go", "Languages without server colours, e.g. rust, go")) {
-        let mut v: Vec<String> = text.split([',', ' ', ';']).map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).take(200).collect();
-        v.sort();
-        v.dedup();
-        *list = v;
+        *list = split_languages(&text);
     }
+    let unknown: Vec<&str> = list.iter().filter(|l| crate::editor::syntax::languages::id_for_name(l).is_none()).map(|l| l.as_str()).collect();
+    if !unknown.is_empty() {
+        ui.label(RichText::new(format!("{} {}", lang.t("unbekannt:", "unknown:"), unknown.join(", "))).small().color(style::ui().warning));
+    }
+}
+
+/// Sprachen aus einer Zeile: Komma und Semikolon trennen (nicht in Klammern), Leerzeichen nur, wenn das Stück kein Name
+/// mit Leerzeichen ist (`Visual Basic`). Klein geschrieben, sortiert, ohne Doppelte.
+fn split_languages(text: &str) -> Vec<String> {
+    let mut depth = 0usize;
+    let parts = text.split(|c: char| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && matches!(c, ',' | ';')
+    });
+    let mut v: Vec<String> = Vec::new();
+    for p in parts.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()) {
+        if crate::editor::syntax::languages::id_for_name(&p).is_some() {
+            v.push(p);
+        } else {
+            v.extend(p.split_whitespace().map(str::to_string));
+        }
+    }
+    v.truncate(200);
+    v.sort();
+    v.dedup();
+    v
 }
 
 /// Argumente aus einer Zeile (Leerzeichen trennen, `"…"` hält zusammen) – für den eigenen Server (#367).
@@ -1304,5 +1332,40 @@ mod smart_settings_tests {
         frame(&mut list, vec![key(egui::Key::Tab)]);
         frame(&mut list, vec![]);
         assert_eq!(list, vec!["go", "python", "rust"]);
+    }
+
+    /// Zweitprüfung 3.13.0: Anzeigenamen und Kurznamen wirken, Unbekanntes bleibt in der Liste und steht am Feld.
+    #[test]
+    fn language_names_are_understood_and_unknown_ones_are_named() {
+        use crate::editor::syntax::languages::{id_for_name, name_means};
+        use eframe::egui;
+        for (typed, id) in [("C++", "cpp"), ("c#", "csharp"), ("Bash", "shell"), ("sh", "shell"), ("jsx", "tsx"), ("TypeScript", "typescript"), ("typescript", "tsx"), ("ts", "tsx"), ("js", "javascript"), ("py", "python"), ("rs", "rust"), ("golang", "go"), ("Visual Basic", "vb"), ("Shell (Bash)", "shell"), ("C", "c"), ("tex", "tex"), ("yml", "yaml")] {
+            assert!(name_means(typed, id), "{typed} = {id}");
+        }
+        assert!(!name_means("tsx", "typescript") && !name_means("c", "cpp") && !name_means("javascript", "typescript") && !name_means("", "c"));
+        assert!(id_for_name("haskell").is_some(), "auch die übrigen Grammatiken");
+        assert_eq!(super::split_languages("C++ go; Visual Basic, Visual Basic (VB.NET, VBA, VBScript), quatsch"), vec!["c++", "go", "quatsch", "visual basic", "visual basic (vb.net, vba, vbscript)"]);
+        let shown = |list: &mut Vec<String>| {
+            fn walk(s: &egui::Shape, out: &mut String) {
+                match s {
+                    egui::Shape::Text(t) => out.push_str(&t.galley.job.text),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let ctx = egui::Context::default();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 100.0))), ..Default::default() };
+            let o = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::semantic_off_edit(ui, list, crate::state::Lang::En));
+            });
+            let mut out = String::new();
+            o.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+            out
+        };
+        let mut list = vec!["bash".to_string(), "c++".into()];
+        assert!(!shown(&mut list).contains("unknown"));
+        list.push("quatsch".into());
+        assert!(shown(&mut list).contains("unknown: quatsch"));
+        assert_eq!(list.len(), 3);
     }
 }

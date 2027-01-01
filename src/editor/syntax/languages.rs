@@ -140,6 +140,38 @@ pub fn all_languages() -> &'static [LangInfo] {
     })
 }
 
+/// Language id for what people type: id, display name (also without the part in brackets) or a usual short name (modeline
+/// names, file extensions), without case. `None` = unknown.
+pub fn id_for_name(name: &str) -> Option<&'static str> {
+    let n = name.trim();
+    if n.is_empty() {
+        return None;
+    }
+    let eq = |s: &str| s.eq_ignore_ascii_case(n);
+    let any = |l: &[&str]| l.iter().any(|s| eq(s));
+    let alias = match n.to_lowercase().as_str() {
+        "golang" => Some("go"),
+        "docker" => Some("dockerfile"),
+        "vb.net" => Some("vb"),
+        "delphi" => Some("pascal"),
+        "react" | "typescript react" => Some("tsx"),
+        _ => None,
+    };
+    LANGUAGES
+        .iter()
+        .find(|l| eq(l.id))
+        .or_else(|| LANGUAGES.iter().find(|l| eq(l.name) || l.name.split(" (").next().is_some_and(eq) || any(l.modelines)))
+        .map(|l| l.id)
+        .or(alias)
+        .or_else(|| LANGUAGES.iter().find(|l| any(l.exts)).map(|l| l.id))
+        .or_else(|| all_languages().iter().find(|l| !l.builtin && (eq(&l.id) || eq(&l.name))).map(|l| l.id.as_str()))
+}
+
+/// Does a typed name ([`id_for_name`]) mean the language `id`? TypeScript includes its React files (`.tsx`).
+pub fn name_means(name: &str, id: &str) -> bool {
+    name.eq_ignore_ascii_case(id) || id_for_name(name).is_some_and(|l| l == id || (l == "typescript" && id == "tsx"))
+}
+
 /// Name of a language id for the status bar (`None` for unknown ids).
 pub fn language_name(id: &str) -> Option<&'static str> {
     if let Some(l) = language(id) {
