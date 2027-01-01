@@ -29,6 +29,7 @@ Deviation: instead of `[Unreleased]`, changes that are not yet released are list
 ### Fixed
 
 - The settings search finds the fields of a llama.cpp server (#520) – *Exact calculation*, *Recalculate automatically*, *Safety margin*, *Build*, *CUDA*, *Program*, *Model folders*, *Loaded at once* and *Unload after* – in German and English, on the page *Models → Servers & models*.
+- **Cancelled MCP calls** (#570): when a client cancels a tool call, the bridge now tells Paneldeck so explicitly instead of only closing the connection. Before, Paneldeck sometimes did not notice (seen in a Windows sandbox and on CI machines): the call kept running, kept its place among the concurrent calls and was logged as successful. Why the closed connection went unnoticed there is not known; that detection stays as a fallback. The fix needs the new version on both sides, so restart running agents after the update.
 
 ## [3.12.1] - 2026-12-18
 

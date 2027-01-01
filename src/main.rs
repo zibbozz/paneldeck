@@ -9,6 +9,7 @@ mod backup;
 mod boxdraw;
 mod calc;
 mod calendar;
+mod callcancel;
 mod chat;
 mod cleanup;
 mod ctxmenu;
