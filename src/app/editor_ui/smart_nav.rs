@@ -116,7 +116,7 @@ fn excerpt(text: &str, line: usize) -> (usize, Vec<String>) {
 }
 
 /// Datei im Hintergrund lesen (nie im UI-Thread; WSL-Dateien könnten die VM starten).
-fn read_lines_bg(path: PathBuf) -> Result<String, String> {
+pub(super) fn read_lines_bg(path: PathBuf) -> Result<String, String> {
     let m = std::fs::metadata(&path).map_err(|e| e.to_string())?;
     if m.len() > PREVIEW_BYTES {
         return Err("too large".into());
