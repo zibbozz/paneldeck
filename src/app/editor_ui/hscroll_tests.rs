@@ -460,7 +460,8 @@ fn splitting_during_a_background_measurement_settles_both_views_without_endless_
     for _ in 0..2000 {
         delay = editor_frame(&ctx, &mut ed, &mut t);
         let d = &ed.docs[&id];
-        let ready = !d.width.measuring() && d.width.is_current(d.doc.as_ref().unwrap(), d.doc.as_ref().unwrap().tab_width());
+        // Auch die Faltbereiche (#443) großer Texte rechnet ein Hilfsthread.
+        let ready = !d.width.measuring() && d.width.is_current(d.doc.as_ref().unwrap(), d.doc.as_ref().unwrap().tab_width()) && d.folds.wait().is_none();
         if ready && ed.panes.groups.values().all(|grp| grp.tabs[grp.active].view.hscroll.last_bar.is_some()) {
             break;
         }

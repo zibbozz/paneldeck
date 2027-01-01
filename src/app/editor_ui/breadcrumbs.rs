@@ -13,6 +13,7 @@ use crate::state::Lang;
 use crate::style;
 use eframe::egui::{self, Align2, FontId, Id, Key, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// Höhe der Leiste.
 pub(super) const BAR_H: f32 = 20.0;
@@ -30,10 +31,35 @@ pub(crate) struct DirPopup {
     /// Linke untere Ecke des Krümels.
     pub anchor: Pos2,
     pub selected: usize,
-    /// Einträge (Ordner zuerst), einmal je Ordner gelesen.
+    /// Einträge (Ordner zuerst), einmal je Ordner gelesen – im Hilfsthread (Netzlaufwerke können lange brauchen).
     entries: Vec<(PathBuf, bool)>,
     read_for: Option<PathBuf>,
+    loading: Option<Receiver<Listing>>,
     error: Option<String>,
+    /// So viele Bilder lang den gewählten Eintrag noch in den Blick rollen (nach dem Lesen; das erste Bild misst nur).
+    reveal: u8,
+}
+
+#[cfg(test)]
+impl DirPopup {
+    pub(super) fn is_loading(&self) -> bool {
+        self.loading.is_some() || self.read_for.as_ref() != Some(&self.dir)
+    }
+}
+
+/// Inhalt eines Ordners: (Pfad, ist ein Ordner), Ordner zuerst.
+type Listing = Result<Vec<(PathBuf, bool)>, String>;
+
+/// Ordner lesen (Hilfsthread). Verknüpfungen auf Ordner (Junction, symbolischer Link) zählen als Ordner.
+fn read_listing(dir: &Path) -> Listing {
+    let rd = std::fs::read_dir(dir).map_err(|e| e.to_string())?;
+    let is_dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir())));
+    let mut v: Vec<(PathBuf, bool)> = rd.filter_map(|e| e.ok()).take(DIR_MAX).map(|e| (e.path(), is_dir(&e))).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.file_name().map(|n| n.to_string_lossy().to_lowercase()).cmp(&b.0.file_name().map(|n| n.to_string_lossy().to_lowercase()))));
+    if let Some(up) = dir.parent() {
+        v.insert(0, (up.to_path_buf(), true));
+    }
+    Ok(v)
 }
 
 /// Ein Krümel.
@@ -83,21 +109,29 @@ pub(super) fn symbol_chain(rows: &[Row], pos: Pos) -> Vec<usize> {
     v
 }
 
-fn crumb_label(c: &Crumb, rows: &[Row]) -> String {
+/// Symbole der Krümel-Leiste: Zeile der Gliederung und ihr Eintrag.
+type Symbols = Vec<(usize, Row)>;
+
+fn symbol(rows: &[(usize, Row)], i: usize) -> Option<&Row> {
+    rows.iter().find(|(k, _)| *k == i).map(|(_, r)| r)
+}
+
+fn crumb_label(c: &Crumb, rows: &[(usize, Row)]) -> String {
     match c {
         Crumb::Dir(p) | Crumb::File(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.to_string_lossy().to_string()),
         Crumb::Untitled(s) => s.clone(),
-        Crumb::Symbol(i) => rows.get(*i).map(|r| r.name.clone()).unwrap_or_default(),
+        Crumb::Symbol(i) => symbol(rows, *i).map(|r| r.name.clone()).unwrap_or_default(),
     }
 }
 
 impl EditorUi {
     /// Krümel der Teilung `g` (aktiver Reiter `doc`).
-    fn crumbs_of(&mut self, g: u64, doc: u64, focused: bool) -> (Vec<Crumb>, Vec<Row>) {
+    /// Zu Symbol-Krümeln gehören ihre Zeilen der Gliederung (nur diese werden kopiert, nicht die ganze Gliederung).
+    fn crumbs_of(&mut self, g: u64, doc: u64, focused: bool, lang: Lang) -> (Vec<Crumb>, Symbols) {
         let Some(d) = self.docs.get(&doc) else { return (Vec::new(), Vec::new()) };
         let mut v = match &d.path {
             Some(p) => path_crumbs(p, self.root.as_deref()),
-            None => vec![Crumb::Untitled(d.title(Lang::En))],
+            None => vec![Crumb::Untitled(d.title(lang))],
         };
         if !matches!(self.smart.state_of(doc), State::Running(_)) {
             return (v, Vec::new());
@@ -106,20 +140,33 @@ impl EditorUi {
         if focused {
             self.smart.outline.seen = true;
         }
-        let rows = self.outline_rows(doc).to_vec();
+        let mut symbols = Symbols::new();
         let head = self.panes.groups.get(&g).and_then(|grp| grp.active_tab()).and_then(|t| t.view.sels.as_ref().map(|s| s.primary().head));
         if let Some(h) = head
             && let Some(dd) = self.docs.get(&doc).and_then(|e| e.doc.as_ref())
             && let Some((_, _, pos)) = self.smart_lsp_pos(doc, h.min(dd.len_chars()))
         {
-            v.extend(symbol_chain(&rows, pos).into_iter().map(Crumb::Symbol));
+            let rows = self.outline_rows(doc);
+            for i in symbol_chain(rows, pos) {
+                symbols.push((i, rows[i].clone()));
+                v.push(Crumb::Symbol(i));
+            }
         }
-        (v, rows)
+        (v, symbols)
+    }
+
+    /// Beschriftungen der Krümel (Tests).
+    #[cfg(test)]
+    pub(super) fn crumb_names(&mut self, doc: u64, lang: Lang) -> Vec<String> {
+        let (c, rows) = self.crumbs_of(0, doc, false, lang);
+        c.iter().map(|c| crumb_label(c, &rows)).collect()
     }
 
     /// Ordnerliste öffnen (Klick auf einen Ordner- oder Datei-Krümel bzw. *Brotkrümel fokussieren*).
     pub(super) fn crumbs_open_dir(&mut self, g: u64, dir: PathBuf, current: Option<PathBuf>, anchor: Pos2) {
-        self.crumb_popup = Some(DirPopup { group: g, dir, current, anchor, selected: 0, entries: Vec::new(), read_for: None, error: None });
+        // Nur eine Liste zugleich (siehe `outline_jump_open`).
+        self.smart.outline.jump = None;
+        self.crumb_popup = Some(DirPopup { group: g, dir, current, anchor, selected: 0, entries: Vec::new(), read_for: None, loading: None, error: None, reveal: 0 });
     }
 
     /// *Brotkrümel fokussieren* (ohne Standardkürzel): im Smart-Modus die Geschwister des innersten Symbols, sonst der
@@ -127,7 +174,7 @@ impl EditorUi {
     pub(crate) fn crumbs_focus(&mut self, g: u64, lang: Lang) -> Option<String> {
         let doc = self.panes.groups.get(&g).and_then(|grp| grp.active_tab()).filter(|t| t.diff.is_none()).map(|t| t.doc)?;
         let focused = self.panes.focused == g;
-        let (crumbs, _) = self.crumbs_of(g, doc, focused);
+        let (crumbs, _) = self.crumbs_of(g, doc, focused, lang);
         let anchor = self.crumb_rects.get(&g).map(|r| r.left_bottom()).unwrap_or_else(|| self.group_rects.get(&g).map(|r| r.left_top() + Vec2::new(8.0, 60.0)).unwrap_or(Pos2::ZERO));
         match crumbs.last() {
             Some(Crumb::Symbol(i)) => self.outline_jump_siblings(g, *i, lang),
@@ -144,7 +191,7 @@ impl EditorUi {
 /// Leiste zeichnen; Klicks werden zu Befehlen bzw. öffnen die Ordnerliste.
 pub(super) fn bar(ui: &mut Ui, rect: Rect, g: u64, doc: u64, ed: &mut EditorUi, focused: bool, lang: Lang, cmds: &mut Vec<Cmd>) {
     ed.crumb_rects.insert(g, rect);
-    let (crumbs, rows) = ed.crumbs_of(g, doc, focused);
+    let (crumbs, rows) = ed.crumbs_of(g, doc, focused, lang);
     let u = style::ui();
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, u.surface);
@@ -179,7 +226,7 @@ pub(super) fn bar(ui: &mut Ui, rect: Rect, g: u64, doc: u64, ed: &mut EditorUi, 
         let col = if last { u.text } else { u.text_dim };
         let mut tx = x;
         if let Crumb::Symbol(i) = c
-            && let Some(row) = rows.get(*i)
+            && let Some(row) = symbol(&rows, *i)
         {
             p.text(Pos2::new(tx + 6.0, rect.center().y), Align2::CENTER_CENTER, kind_tag(row.kind), FontId::monospace(10.0), pal[kind_tok(row.kind).index()]);
             tx += 16.0;
@@ -200,7 +247,7 @@ pub(super) fn bar(ui: &mut Ui, rect: Rect, g: u64, doc: u64, ed: &mut EditorUi, 
         if let Crumb::Dir(d) | Crumb::File(d) = c {
             resp.on_hover_text(d.to_string_lossy().to_string());
         } else if let Crumb::Symbol(i) = c
-            && let Some(row) = rows.get(*i)
+            && let Some(row) = symbol(&rows, *i)
         {
             resp.on_hover_text(format!("{} · {}", super::smart_outline::kind_name(row.kind, lang), row.name));
         }
@@ -217,22 +264,32 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
     if pp.read_for.as_ref() != Some(&pp.dir) {
         pp.read_for = Some(pp.dir.clone());
         pp.entries.clear();
+        pp.loading = None;
         pp.error = None;
         // WSL-Ordner (#392) nie im UI-Thread lesen (könnte die VM starten).
         if super::doc::is_wsl_path(&pp.dir) {
             pp.error = Some(lang.t("WSL-Ordner: bitte den Ordnerbaum benutzen.", "WSL folder: please use the folder tree.").to_string());
         } else {
-            match std::fs::read_dir(&pp.dir) {
-                Ok(rd) => {
-                    let mut v: Vec<(PathBuf, bool)> = rd.filter_map(|e| e.ok()).map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir()))).take(DIR_MAX).collect();
-                    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.file_name().map(|n| n.to_string_lossy().to_lowercase()).cmp(&b.0.file_name().map(|n| n.to_string_lossy().to_lowercase()))));
-                    if pp.dir.parent().is_some() {
-                        v.insert(0, (pp.dir.parent().map(Path::to_path_buf).unwrap_or_default(), true));
-                    }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (dir, ctx) = (pp.dir.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(read_listing(&dir));
+                ctx.request_repaint();
+            });
+            pp.loading = Some(rx);
+        }
+    }
+    match pp.loading.as_ref().map(|rx| rx.try_recv()) {
+        None | Some(Err(TryRecvError::Empty)) => {}
+        Some(r) => {
+            pp.loading = None;
+            match r.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(v) => {
                     pp.selected = pp.current.as_ref().and_then(|c| v.iter().position(|(p, _)| p == c)).unwrap_or(0);
                     pp.entries = v;
+                    pp.reveal = 4;
                 }
-                Err(e) => pp.error = Some(e.to_string()),
+                Err(e) => pp.error = Some(e),
             }
         }
     }
@@ -248,7 +305,9 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
     }
     let mut pick: Option<usize> = enter.then_some(pp.selected).filter(|_| n > 0);
     let has_up = pp.dir.parent().is_some();
-    let id = Id::new(("ed_crumb_dir", pp.group));
+    // Eigene Fläche je Ordner und für „wird gelesen“: egui gibt einer Fläche sonst nur ihre letzte Größe, und die Liste
+    // bliebe so niedrig wie der Hinweis.
+    let id = Id::new(("ed_crumb_dir", pp.group, &pp.dir, pp.loading.is_some()));
     let resp = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pp.anchor).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(220.0);
@@ -257,14 +316,20 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
                 ui.label(RichText::new(e).small());
                 return;
             }
+            if pp.loading.is_some() {
+                ui.label(RichText::new(lang.t("wird gelesen …", "reading …")).small());
+                return;
+            }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (k, (path, is_dir)) in pp.entries.iter().enumerate() {
                     let name = if k == 0 && has_up { "..".to_string() } else { path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() };
                     let label = if *is_dir { format!("📁 {name}") } else { name };
                     let cur = pp.current.as_ref() == Some(path);
                     let r = ui.selectable_label(k == pp.selected || cur, if cur { RichText::new(label).strong() } else { RichText::new(label) });
-                    if k == pp.selected && (down || up) {
-                        r.scroll_to_me(None);
+                    if k == pp.selected && (down || up || pp.reveal > 0) {
+                        // Nach dem Öffnen gleich an der Stelle stehen, nicht erst hinrollen.
+                        let how = if pp.reveal > 0 { egui::style::ScrollAnimation::none() } else { ui.style().scroll_animation };
+                        r.scroll_to_me_animation(None, how);
                     }
                     if r.clicked() {
                         pick = Some(k);
@@ -273,6 +338,10 @@ pub(super) fn dir_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmds
             });
         });
     });
+    if pp.reveal > 0 && pp.loading.is_none() {
+        pp.reveal -= 1;
+        ctx.request_repaint();
+    }
     let clicked_outside = ctx.input(|i| i.pointer.any_pressed()) && !resp.response.contains_pointer() && pick.is_none();
     if esc || clicked_outside {
         ed.crumb_popup = None;
@@ -311,6 +380,32 @@ mod tests {
         let o = path_crumbs(Path::new("D:/a/b/c/d/e.txt"), Some(root));
         assert_eq!(o.len(), 4, "außerhalb: drei Ordner und die Datei");
         assert_eq!(o[0], Crumb::Dir("D:/a/b".into()));
+    }
+
+    /// Eine Verknüpfung auf einen Ordner (Windows: Junction, sonst symbolischer Link) lässt sich öffnen.
+    #[test]
+    fn a_link_to_a_folder_counts_as_a_folder() {
+        let base = std::env::var("PANELDECK_TEST_ROOT").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("pd-crumblink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, target) = (base.join("dir"), base.join("target"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(dir.join("a.txt"), "x").unwrap();
+        let link = dir.join("zlink");
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).arg(&link).arg(&target).output().is_ok_and(|o| o.status.success());
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if made {
+            let v = read_listing(&dir).unwrap();
+            assert_eq!(v, vec![(base.clone(), true), (link.clone(), true), (dir.join("a.txt"), false)]);
+            // Nur die Verknüpfung entfernen, nie ihren Inhalt.
+            let _ = std::fs::remove_dir(&link).or_else(|_| std::fs::remove_file(&link));
+        } else {
+            eprintln!("Verknüpfung ließ sich nicht anlegen – übersprungen");
+        }
+        assert!(read_listing(&base.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

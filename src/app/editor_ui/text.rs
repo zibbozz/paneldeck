@@ -516,6 +516,8 @@ pub(super) struct TextOut {
     pub swatch_click: Option<(usize, Pos2)>,
     /// Code-Lens (#438) geklickt: Stelle und Art (Paneldeck führt den eigenen Befehl aus).
     pub lens_click: Option<(usize, crate::lsp::view_features::LensKind)>,
+    /// Klick hat eine Stelle ein- oder ausgeklappt (#443): die Cursor der anderen Ansichten prüfen.
+    pub folded: bool,
     /// Sichtbare Zeilen (erste, letzte) – Code-Lens werden nur dort aufgelöst.
     pub visible_lines: Option<(usize, usize)>,
     /// Strg+Klick auf einen Inlay-Hinweis (#441): Ziel und Kodierung.
@@ -628,8 +630,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     // (#440) brauchen die Bereiche auch ohne Faltung.
     let fold_on = cx.prefs.folding && !large;
     d.folds.update(doc, (cx.prefs.folding || cx.prefs.sticky_lines) && !large, cx.extras.fold_server);
-    if !cx.prefs.folding && d.folds.has_collapsed() {
-        d.folds.unfold_all(doc);
+    if let Some(t) = d.folds.wait() {
+        ui.ctx().request_repaint_after(t);
+    }
+    if !cx.prefs.folding {
+        d.folds.suspend();
     }
     if fold_on {
         let page = ((rect.height() / row_h).floor() as usize).saturating_sub(1).max(1);
@@ -637,7 +642,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             ui.ctx().request_repaint();
         }
     }
-    let fold_frame = super::fold_ui::Frame::new(&d.folds, doc);
+    let mut fold_frame = super::fold_ui::Frame::new(&d.folds);
     let arrow_w = super::fold_ui::arrow_width(cx.prefs.fold_arrows, fold_on && !fold_frame.ranges.is_empty(), cw);
     let n_lines = doc.len_lines().max(1);
     let digits = n_lines.to_string().len().max(3) as f32;
@@ -649,9 +654,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     let gutter = Rect::from_min_max(rect.min, Pos2::new(rect.left() + gutter_w, rect.bottom()));
     let mut text = Rect::from_min_max(Pos2::new(gutter.right() + 6.0, rect.top() + 2.0), Pos2::new(text_right.max(gutter.right() + 20.0), rect.bottom()));
     let wrap_cols = (cx.wrap && !large).then(|| ((text.width() / cw).floor() as usize).max(8));
-    let mut hbar = hbar_prepare(ui, doc, &mut d.width, view, wrap_cols.is_none(), tab, cw, &mut text, gutter.right(), minimap.map(|m| m.left()).unwrap_or(scrollbar.left()), rect.bottom());
+    let inlays = cx.extras.inlays.clone().filter(|_| !large);
+    let mut hbar = hbar_prepare(ui, doc, &mut d.width, view, inlays.as_ref(), wrap_cols.is_none(), tab, cw, &mut text, gutter.right(), minimap.map(|m| m.left()).unwrap_or(scrollbar.left()), rect.bottom());
     let arrows = if arrow_w > 0.0 { Rect::from_min_max(Pos2::new(gutter.right() - arrow_w, gutter.top()), gutter.max) } else { Rect::NOTHING };
-    let geo = Geo { text, gutter, scrollbar, row_h, cw, wrap_cols, tab, hidden: d.folds.hidden.clone(), arrows, lens: cx.extras.lens.clone().filter(|_| !large), inlays: cx.extras.inlays.clone().filter(|_| !large), sem: cx.extras.sem.clone().filter(|_| !large) };
+    let mut geo = Geo { text, gutter, scrollbar, row_h, cw, wrap_cols, tab, hidden: d.folds.hidden.clone(), arrows, lens: cx.extras.lens.clone().filter(|_| !large), inlays, sem: cx.extras.sem.clone().filter(|_| !large) };
     let _inlay_guard = InlayGuard::set(geo.inlays.clone());
 
     // ---- Eingaben ----
@@ -662,6 +668,12 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         edited |= e;
         typed = t;
         out.newline = nl;
+        if e {
+            // Falten wandern schon in diesem Bild mit (eine neue Zeile darüber verschöbe sonst, was verborgen ist).
+            d.folds.follow(doc);
+            fold_frame = super::fold_ui::Frame::new(&d.folds);
+            geo.hidden = d.folds.hidden.clone();
+        }
     }
     // Mausrad
     if resp.hovered() || ui.rect_contains_pointer(rect) {
@@ -677,19 +689,48 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             view.scroll_x = (view.scroll_x - dx).max(0.0);
         }
     }
+    let sticky_on = cx.prefs.sticky_lines && !large;
     if view.reveal {
         view.reveal = false;
-        reveal_cursor(doc, view, &geo);
+        reveal_cursor(doc, view, &geo, sticky_on.then_some((fold_frame.ranges.as_slice(), cx.prefs.sticky_max)));
     }
     normalize_scroll(doc, view, &geo);
-    hbar_clamp(doc, view, tab, hbar.as_mut());
+    hbar_clamp(doc, view, geo.inlays.as_ref(), tab, hbar.as_mut());
 
     // ---- sichtbare Zeilen ----
     // KI-Vorschlag (#397): nur bei einem leeren Cursor an seiner Stelle; Zeile 2 ff. als Lücke unter der Cursorzeile.
     let ghost = cx.ghost.filter(|(at, t)| !t.is_empty() && view.sels.as_ref().is_some_and(|s| !s.is_multi() && s.primary().is_empty() && s.primary().head == *at));
     let gap = ghost.map(|(at, t)| (doc.char_to_line(at.min(doc.len_chars())), t.matches('\n').count())).filter(|(_, n)| *n > 0);
     let rows = visible_rows(doc, view, &geo, gap);
-    out.strip_click = strip_click(ui, &resp, &geo, &rows, cx);
+    // Haftende Zeilen (#440): ein Klick springt zur Kopfzeile; was der Stapel verdeckt (Marken, Pfeile, Code-Lens,
+    // Hinweise, Text), bekommt ihn nicht.
+    let sticky = if sticky_on { super::fold_ui::sticky_lines(&fold_frame.ranges, &rows, cx.prefs.sticky_max) } else { Vec::new() };
+    let sticky_at = |p: Pos2| -> Option<usize> {
+        let i = ((p.y - geo.text.top()) / geo.row_h).floor();
+        if i < 0.0 || p.x < geo.gutter.left() || p.x > geo.text.right() { None } else { sticky.get(i as usize).copied() }
+    };
+    let (sticky_press, sticky_click) = {
+        let (any, primary, pos) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        let hit = pos.filter(|_| any && resp.contains_pointer()).and_then(sticky_at);
+        (hit.is_some(), hit.filter(|_| primary && resp.hovered()))
+    };
+    // Faltung (#443): Klick auf einen Pfeil oder einen Platzhalter klappt um, statt den Cursor zu setzen.
+    let x_scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
+    let placeholders = super::fold_ui::placeholders(ui, doc, &geo, &rows, &fold_frame, x_scroll, &cx.font, cx.lang);
+    let mut fold_click = None;
+    {
+        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
+        if pressed
+            && !sticky_press
+            && resp.hovered()
+            && let Some(p) = pos
+        {
+            fold_click = super::fold_ui::arrow_hit(&geo, &rows, &fold_frame, p).or_else(|| placeholders.iter().find(|(_, r, _)| r.expand(1.0).contains(p)).map(|(l, _, _)| *l));
+        }
+    }
+    if !sticky_press && fold_click.is_none() {
+        out.strip_click = strip_click(ui, &resp, &geo, &rows, cx);
+    }
     // Glühbirne der Quick-Fixes (#397) links im Rand der Cursorzeile; ein Klick darauf öffnet das Menü.
     let bulb = cx.bulb.and_then(|full| {
         let line = doc.char_to_line(view.sels.as_ref()?.primary().head.min(doc.len_chars()));
@@ -698,16 +739,16 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     });
     if let Some((b, _)) = bulb {
         let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
-        if pressed && resp.hovered() && pos.is_some_and(|p| b.expand(1.0).contains(p)) {
+        if pressed && !sticky_press && resp.hovered() && pos.is_some_and(|p| b.expand(1.0).contains(p)) {
             out.bulb_click = Some(b.left_bottom());
         }
     }
     // Farbkästchen (#437): ein Klick darauf öffnet den Farbwähler, statt den Cursor zu setzen.
-    let x_scroll = if geo.wrap_cols.is_some() { 0.0 } else { view.scroll_x };
     let swatch_boxes = cx.swatches.map(|s| swatch_rects(doc, &geo, &rows, x_scroll, s)).unwrap_or_default();
     {
         let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
         if pressed
+            && !sticky_press
             && resp.hovered()
             && let Some(p) = pos
             && let Some((i, r)) = swatch_boxes.iter().find(|(_, r)| r.expand(1.0).contains(p))
@@ -715,41 +756,12 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             out.swatch_click = Some((*i, r.left_bottom()));
         }
     }
-    // Faltung (#443): Klick auf einen Pfeil oder einen Platzhalter klappt um, statt den Cursor zu setzen.
-    let placeholders = super::fold_ui::placeholders(ui, doc, &geo, &rows, &fold_frame, x_scroll, &cx.font, cx.lang);
-    let mut fold_click = None;
-    {
-        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
-        if pressed
-            && resp.hovered()
-            && let Some(p) = pos
-        {
-            fold_click = super::fold_ui::arrow_hit(&geo, &rows, &fold_frame, p).or_else(|| placeholders.iter().find(|(_, r, _)| r.expand(1.0).contains(p)).map(|(l, _, _)| *l));
-        }
-    }
-    // Haftende Zeilen (#440): ein Klick springt zur Kopfzeile, statt den Cursor darunter zu setzen.
-    let sticky_on = cx.prefs.sticky_lines && !large;
-    let sticky = if sticky_on { super::fold_ui::sticky_lines(&fold_frame.ranges, &rows, cx.prefs.sticky_max) } else { Vec::new() };
-    let mut sticky_click = None;
-    {
-        let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
-        if pressed
-            && resp.hovered()
-            && let Some(p) = pos
-            && p.x >= geo.gutter.left()
-            && p.x <= geo.text.right()
-        {
-            let i = ((p.y - geo.text.top()) / geo.row_h).floor();
-            if i >= 0.0 && (i as usize) < sticky.len() {
-                sticky_click = Some(sticky[i as usize]);
-            }
-        }
-    }
     // Code-Lens (#438): Klick auf einen Eintrag führt Paneldecks eigenen Befehl aus.
     let lens_hits = lens_rects(ui, doc, &geo, &rows, x_scroll, cx);
     {
         let (pressed, pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.interact_pos()));
         if pressed
+            && !sticky_press
             && resp.hovered()
             && let Some(p) = pos
             && let Some((_, e)) = lens_hits.iter().find(|(r, _)| r.contains(p))
@@ -763,7 +775,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     if let Some(m) = geo.inlays.clone() {
         let hits = inlay_rects(doc, &geo, &rows, x_scroll, &m);
         let (pressed, mods, pos, hover) = ui.input(|i| (i.pointer.primary_pressed(), i.modifiers, i.pointer.interact_pos(), i.pointer.hover_pos()));
-        if let Some(h) = hover
+        if let Some(h) = hover.filter(|h| sticky_at(*h).is_none())
             && resp.hovered()
             && let Some((_, e)) = hits.iter().find(|(r, _)| r.contains(h))
             && let Some(t) = &e.tooltip
@@ -771,6 +783,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             resp.clone().on_hover_text_at_pointer(t.as_str());
         }
         if pressed
+            && !sticky_press
             && mods.command
             && resp.hovered()
             && let Some(p) = pos
@@ -781,7 +794,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
             inlay_hit = true;
         }
     }
-    if !inlay_hit && out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() && fold_click.is_none() && sticky_click.is_none() && out.lens_click.is_none() {
+    if !inlay_hit && out.strip_click.is_none() && out.bulb_click.is_none() && out.swatch_click.is_none() && fold_click.is_none() && !sticky_press && out.lens_click.is_none() {
         let full;
         (edited, full) = {
             let (e, f) = mouse(ui, &resp, doc, view, &geo, &rows, cx);
@@ -803,7 +816,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     {
         ui.ctx().request_repaint_after(SYNTAX_POLL);
     }
-    hbar_clamp(doc, view, tab, hbar.as_mut()); // nach dem Rollen beim Ziehen
+    hbar_clamp(doc, view, geo.inlays.as_ref(), tab, hbar.as_mut()); // nach dem Rollen beim Ziehen
     paint(ui, rect, doc, view, &geo, &rows, cx, focused, hl.as_deref());
     {
         let hover = ui.input(|i| i.pointer.hover_pos());
@@ -812,7 +825,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         if !edited {
             super::fold_ui::paint_placeholders(&ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0))), &placeholders, &cx.font, hover);
         }
-        if hover.is_some_and(|h| placeholders.iter().any(|(_, r, _)| r.contains(h))) && resp.hovered() {
+        if hover.is_some_and(|h| sticky_at(h).is_none() && placeholders.iter().any(|(_, r, _)| r.contains(h))) && resp.hovered() {
             resp.clone().on_hover_text(cx.lang.t("Klicken zum Aufklappen", "Click to unfold"));
         }
     }
@@ -822,6 +835,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         if let Some(s) = view.sels.as_mut() {
             super::fold_ui::lift_cursors(doc, s, &d.folds.hidden);
         }
+        out.folded = true;
         ui.ctx().request_repaint();
     }
     if let Some((b, full)) = bulb {
@@ -848,13 +862,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     if let Some(list) = cx.swatches {
         let boxes = swatch_rects(doc, &geo, &rows, scroll, list);
         paint_swatches(ui, &geo, cx, list, &boxes);
-        swatch_hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| resp.hovered() && boxes.iter().any(|(_, r)| r.expand(1.0).contains(p)));
+        swatch_hover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| resp.hovered() && sticky_at(p).is_none() && boxes.iter().any(|(_, r)| r.expand(1.0).contains(p)));
     }
     if let Some(list) = cx.diags.filter(|l| !l.is_empty()) {
         let u = style::ui();
         let p = ui.painter_at(geo.text.expand2(Vec2::new(2.0, 0.0)));
         let mut hover: Option<&str> = None;
-        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p));
+        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p) && sticky_at(*p).is_none());
         let at = pointer.map(|pp| pos_at(doc, view, &geo, &rows, pp).0);
         for dgn in list {
             use crate::lsp::proto::Severity;
@@ -899,7 +913,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
         out.caret = Some(cp + Vec2::new(0.0, geo.row_h));
         out.caret_top = Some(cp);
     }
-    if let Some(pp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p))
+    if let Some(pp) = ui.input(|i| i.pointer.hover_pos()).filter(|p| geo.text.contains(*p) && sticky_at(*p).is_none())
         && resp.hovered()
     {
         out.pointer_char = Some((pos_at(doc, view, &geo, &rows, pp).0, pp));
@@ -990,6 +1004,8 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, d: &mut DocEntry, view: &mut View, c
     if let Some(op) = menu_op {
         typed = false;
         if let Some(sels) = view.sels.as_mut() {
+            // Trifft der Befehl eingeklappten Text, klappt die Stelle vorher auf (wie bei der Tastatur).
+            super::fold_ui::unfold_for(&mut d.folds, doc, sels, &op);
             match op {
                 Op::Copy => {
                     copy(ui, doc, sels, false);
@@ -1146,10 +1162,16 @@ fn paint_ghost(ui: &Ui, rect: Rect, doc: &Document, g: &Geo, rows: &[Row], at: u
 }
 
 /// Cursor (Kopf der Hauptauswahl) in den sichtbaren Bereich holen.
-fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo) {
+/// `sticky` = Faltbereiche und Höchstzahl der haftenden Zeilen (#440): ihr Stapel darf die Cursorzeile nicht verdecken.
+fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo, sticky: Option<(&[fold::FoldRange], usize)>) {
     let Some(s) = &view.sels else { return };
     let head = s.primary().head;
-    let lc = et::pos_to_linecol(doc.rope(), head);
+    let mut lc = et::pos_to_linecol(doc.rope(), head);
+    // Ganze eingeklappte Kopfzeile markiert: Das Ende steht am Anfang der verborgenen Zeile danach, gezeigt wird die Kopfzeile.
+    if let Some((a, _)) = fold::span_of(&g.hidden, lc.line) {
+        lc.line = a.saturating_sub(1);
+        lc.col = doc.line_len(lc.line);
+    }
     let starts = rows_of(doc, lc.line, g.wrap_cols, g.tab);
     let row = starts.iter().rposition(|s| *s <= lc.col).unwrap_or(0);
     let margin = 2.0 * g.row_h;
@@ -1191,6 +1213,19 @@ fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo) {
         }
     }
     normalize_scroll(doc, view, g);
+    if let Some((ranges, max)) = sticky {
+        // Beim Hinaufrollen ändert sich der Stapel: wiederholen, bis die Cursorzeile frei ist.
+        for _ in 0..=max.clamp(1, 10) + 1 {
+            let rows = visible_rows(doc, view, g, None);
+            let Some(y) = rows.iter().rfind(|r| r.line == lc.line && r.start <= lc.col).map(|r| r.y) else { break };
+            let under = g.text.top() + super::fold_ui::sticky_lines(ranges, &rows, max).len() as f32 * g.row_h - y;
+            if under < 0.5 || y + under + g.row_h > g.text.bottom() {
+                break;
+            }
+            view.top_off -= under;
+            normalize_scroll(doc, view, g);
+        }
+    }
     // Waagerecht (ohne Umbruch)
     if g.wrap_cols.is_none() {
         let x = vcol(doc, lc.line, lc.col, g.tab) as f32 * g.cw;
@@ -1206,7 +1241,9 @@ fn reveal_cursor(doc: &Document, view: &mut View, g: &Geo) {
 /// Position unter dem Zeiger (Zeichen-Index) und die visuelle Spalte dort.
 fn pos_at(doc: &Document, view: &View, g: &Geo, rows: &[Row], p: Pos2) -> (usize, usize, usize) {
     let Some(first) = rows.first() else { return (0, 0, 0) };
-    let r = if p.y < first.y {
+    // Oberkante samt der Lens-Zeile darüber (#438): ein Klick in deren leeren Teil gehört zum Symbol darunter.
+    let top_of = |r: &Row| r.y - if r.first { g.above(r.line) as f32 * g.row_h } else { 0.0 };
+    let r = if p.y < top_of(first) {
         // Über dem Feld: Zeile davor
         let line = if first.first && first.y >= g.text.top() - 0.5 { g.prev_line(first.line).unwrap_or(first.line) } else { first.line };
         if line != first.line {
@@ -1218,7 +1255,7 @@ fn pos_at(doc: &Document, view: &View, g: &Geo, rows: &[Row], p: Pos2) -> (usize
             *first
         }
     } else {
-        rows.iter().rev().find(|r| p.y >= r.y).copied().unwrap_or(*first)
+        rows.iter().rev().find(|r| p.y >= top_of(r)).copied().unwrap_or(*first)
     };
     let r = if p.y > rows.last().map(|l| l.y + g.row_h).unwrap_or(0.0) && g.next_line(r.line) < doc.len_lines() && rows.last().is_some_and(|l| l.line == r.line && l.end == doc.line_len(r.line)) {
         // Unter der letzten sichtbaren Zeile: nächste Zeile (Ziehen nach unten)
@@ -1546,6 +1583,7 @@ fn keyboard(ui: &mut Ui, doc: &mut Document, view: &mut View, g: &Geo, cx: &Text
                             let mut p = sels.primary();
                             p.anchor = p.head;
                             sels.set_primary(p);
+                            super::fold_ui::lift_cursors(doc, sels, &g.hidden);
                         }
                     }
                     None => moved = false,
@@ -1632,15 +1670,6 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
     let rope = doc.rope();
     let len = doc.len_chars();
     sels.transform(|s| {
-        // Ohne Umschalt fällt eine Auswahl bei Links/Rechts auf ihre Seite zusammen.
-        if !extend && !s.is_empty() {
-            match mv {
-                Move::Left => return Selection::cursor(s.start()),
-                Move::Right => return Selection::cursor(s.end()),
-                _ => {}
-            }
-        }
-        let mut goal = None;
         // Waagerecht über eine eingeklappte Stelle (#443): vorwärts an den Anfang der Zeile danach, rückwärts ans Ende
         // der Kopfzeile – nie in verborgenen Text.
         let skip = |p: usize, forward: bool| -> usize {
@@ -1654,6 +1683,15 @@ fn move_cursors(doc: &Document, sels: &mut Selections, mv: Move, extend: bool, g
                 None => p,
             }
         };
+        // Ohne Umschalt fällt eine Auswahl bei Links/Rechts auf ihre Seite zusammen.
+        if !extend && !s.is_empty() {
+            match mv {
+                Move::Left => return Selection::cursor(skip(s.start(), false)),
+                Move::Right => return Selection::cursor(skip(s.end(), true)),
+                _ => {}
+            }
+        }
+        let mut goal = None;
         let head = match mv {
             Move::Left => skip(et::prev_grapheme(rope, s.head), false),
             Move::Right => skip(et::next_grapheme(rope, s.head), true),
@@ -1711,7 +1749,7 @@ pub(super) fn move_in_doc(doc: &Document, sels: &mut Selections, mv: Move, exten
     move_cursors(doc, sels, mv, extend, &g);
 }
 
-/// `n` Bildschirmzeilen hoch/runter ab `pos`, Zielspalte `goal` (visuell innerhalb der Bildschirmzeile).
+/// `n` Bildschirmzeilen (Code-Lens-Zeilen dazwischen zählen mit, mindestens ein Schritt) hoch/runter ab `pos`, Zielspalte `goal` (visuell innerhalb der Bildschirmzeile).
 fn vertical(doc: &Document, pos: usize, goal: Option<usize>, n: usize, down: bool, g: &Geo) -> (usize, usize) {
     let rope = doc.rope();
     let lc = et::pos_to_linecol(rope, pos);
@@ -1721,7 +1759,20 @@ fn vertical(doc: &Document, pos: usize, goal: Option<usize>, n: usize, down: boo
     let row_v = row_vstart(doc, line, starts[row], g.tab);
     let gv = goal.unwrap_or_else(|| vcol(doc, line, lc.col, g.tab) - row_v);
     let last = doc.len_lines().saturating_sub(1);
-    for _ in 0..n {
+    let mut left = n;
+    while left > 0 {
+        // Zeilen, die dieser Schritt braucht: über einer neuen Zeile kann eine Code-Lens stehen (#438).
+        let cost = 1 + if down {
+            if row + 1 < starts.len() { 0 } else { g.above(g.next_line(line)) }
+        } else if row > 0 {
+            0
+        } else {
+            g.above(line)
+        };
+        if cost > left && left < n {
+            break;
+        }
+        left = left.saturating_sub(cost);
         if down {
             if row + 1 < starts.len() {
                 row += 1;
@@ -1924,13 +1975,7 @@ fn paint(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &[Row]
         paint_row(&text_p, doc, g, r, scroll, fg, dim, &cx.font, spans.zip(pal.as_ref()), sem);
     }
     // Inlay-Hinweise (#441): gedämpft auf leichter Fläche, nicht Teil des Texts.
-    if let Some(m) = g.inlays.as_ref() {
-        let bg = u.hover_bg.gamma_multiply(0.7);
-        for (r, e) in inlay_rects(doc, g, rows, scroll, m) {
-            text_p.rect_filled(r.shrink2(Vec2::new(0.0, 1.0)), 3.0, bg);
-            text_p.text(r.left_top(), Align2::LEFT_TOP, &e.text, cx.font.clone(), dim);
-        }
-    }
+    paint_inlays(&text_p, doc, g, rows, scroll, &cx.font, dim);
     // Cursor
     let blink_on = !focused || {
         let t = ui.input(|i| i.time) - view.blink_epoch;
@@ -1982,6 +2027,15 @@ fn inlay_rects<'m>(doc: &Document, g: &Geo, rows: &[Row], scroll: f32, m: &'m su
         }
     }
     out
+}
+
+fn paint_inlays(p: &egui::Painter, doc: &Document, g: &Geo, rows: &[Row], scroll: f32, font: &FontId, dim: Color32) {
+    let Some(m) = g.inlays.as_ref() else { return };
+    let bg = style::ui().hover_bg.gamma_multiply(0.7);
+    for (r, e) in inlay_rects(doc, g, rows, scroll, m) {
+        p.rect_filled(r.shrink2(Vec2::new(0.0, 1.0)), 3.0, bg);
+        p.text(r.left_top(), Align2::LEFT_TOP, &e.text, font.clone(), dim);
+    }
 }
 
 /// Flächen der Code-Lens-Einträge (#438): in der Zeile über der ersten Bildschirmzeile des Symbols, eingerückt wie
@@ -2053,6 +2107,8 @@ fn paint_sticky(ui: &Ui, doc: &Document, g: &Geo, lines: &[usize], scroll: f32, 
         let r = Row { line, start: 0, end, vstart: 0, y, first: true };
         let spans = hl.and_then(|h| h.spans(line));
         paint_row(&text_p, doc, g, &r, if g.wrap_cols.is_some() { 0.0 } else { scroll }, cx.theme.fg, style::dim(ui), &cx.font, spans.zip(pal.as_ref()), None);
+        // `paint_row` lässt Platz für die Inlay-Hinweise (#441).
+        paint_inlays(&text_p, doc, g, &[r], if g.wrap_cols.is_some() { 0.0 } else { scroll }, &cx.font, style::dim(ui));
     }
     p.line_segment([area.left_bottom(), area.right_bottom()], Stroke::new(1.0_f32, u.border));
     if hover.is_some() {
@@ -2347,9 +2403,9 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
     }
     painter.line_segment([m.left_top(), m.left_bottom()], Stroke::new(1.0_f32, u.border.gamma_multiply(0.5)));
     // Eingeklappte Zeilen (#443) zeigt die Minimap nicht: sie rechnet in sichtbaren Zeilen (Index).
-    let hidden_total: usize = g.hidden.iter().map(|(a, b)| b + 1 - a).sum();
-    let n = doc.len_lines().saturating_sub(hidden_total).max(1);
-    let idx_of = |line: usize| line - fold::hidden_before(&g.hidden, line);
+    let count = fold::HiddenCount::new(&g.hidden);
+    let n = doc.len_lines().saturating_sub(count.total()).max(1);
+    let idx_of = |line: usize| line - count.before(line);
     let fit = (m.height() / MINIMAP_ROW).floor() as usize;
     let vis_lines = ((g.text.height() / g.row_h).ceil() as usize).max(1);
     let top_idx = idx_of(view.top_line);
@@ -2438,9 +2494,9 @@ fn minimap_ui(ui: &mut Ui, m: Rect, doc: &Document, view: &mut View, g: &Geo, cx
 fn scrollbar_ui(ui: &mut Ui, g: &Geo, doc: &Document, view: &mut View, rows: &[Row], cx: &TextCx) {
     let u = style::ui();
     // In sichtbaren Zeilen (#443: eingeklappte zählen nicht).
-    let hidden_total: usize = g.hidden.iter().map(|(a, b)| b + 1 - a).sum();
-    let idx_of = |line: usize| (line - fold::hidden_before(&g.hidden, line)) as f32;
-    let n = doc.len_lines().saturating_sub(hidden_total).max(1) as f32;
+    let count = fold::HiddenCount::new(&g.hidden);
+    let idx_of = |line: usize| (line - count.before(line)) as f32;
+    let n = doc.len_lines().saturating_sub(count.total()).max(1) as f32;
     let vis = rows.iter().map(|r| r.line).collect::<std::collections::BTreeSet<_>>().len().max(1) as f32;
     if vis >= n && view.top_line == 0 && cx.marks.is_none_or(|m| m.hunks.is_empty()) && cx.occurrences.is_none() {
         return;
@@ -2497,7 +2553,7 @@ fn ime_output(ui: &Ui, rect: Rect, doc: &Document, view: &View, g: &Geo, rows: &
 
 /// Ohne Umbruch: längste Zeile messen und, wenn sie nicht passt, die Leiste unter den Text legen (`text` wird kürzer).
 #[allow(clippy::too_many_arguments)]
-fn hbar_prepare(ui: &Ui, doc: &Document, width: &mut super::hscroll::DocWidth, view: &mut View, no_wrap: bool, tab: usize, cw: f32, text: &mut Rect, left: f32, right: f32, bottom: f32) -> Option<super::hscroll::Layout> {
+fn hbar_prepare(ui: &Ui, doc: &Document, width: &mut super::hscroll::DocWidth, view: &mut View, inlays: Option<&std::sync::Arc<super::smart_marks::Inlays>>, no_wrap: bool, tab: usize, cw: f32, text: &mut Rect, left: f32, right: f32, bottom: f32) -> Option<super::hscroll::Layout> {
     if !no_wrap {
         view.hscroll.last_bar = None;
         return None;
@@ -2507,16 +2563,18 @@ fn hbar_prepare(ui: &Ui, doc: &Document, width: &mut super::hscroll::DocWidth, v
         Some(s) => view.hscroll.head_cols(doc, s, tab),
         None => 0,
     };
+    let cur = cur.max(view.hscroll.hint_cols(doc, inlays, tab));
     Some(super::hscroll::prepare(width, &mut view.hscroll, ui.ctx(), doc, tab, cw, cur, text, left, right, bottom))
 }
 
 /// Waagerechten Bildlauf auf die längste Zeile begrenzen (ohne Umbruch). Die Zeilen der Cursor zählen nach Eingaben
 /// in diesem Bild schon mit (Einfügen am Ende der längsten Zeile, auch mit mehreren Cursorn: sie bleiben sichtbar).
-fn hbar_clamp(doc: &Document, view: &mut View, tab: usize, h: Option<&mut super::hscroll::Layout>) {
+fn hbar_clamp(doc: &Document, view: &mut View, inlays: Option<&std::sync::Arc<super::smart_marks::Inlays>>, tab: usize, h: Option<&mut super::hscroll::Layout>) {
     let Some(h) = h else { return };
     if let Some(s) = &view.sels {
         h.include(view.hscroll.head_cols(doc, s, tab));
     }
+    h.include(view.hscroll.hint_cols(doc, inlays, tab));
     view.scroll_x = view.scroll_x.clamp(0.0, h.max);
 }
 

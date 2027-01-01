@@ -504,6 +504,8 @@ impl EditorUi {
             return Some(why_not(&st, lang));
         }
         self.symbols_close();
+        // Nur eine Liste zugleich: beide nehmen Pfeile, Eingabe und Esc.
+        self.crumb_popup = None;
         self.smart.outline.jump = Some(Jump { group: g, doc, query: String::new(), selected: 0, focus: true, scroll: true, siblings_of: None });
         self.smart.outline.seen = true;
         None
