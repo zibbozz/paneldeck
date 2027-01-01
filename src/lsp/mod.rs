@@ -453,6 +453,8 @@ pub struct Servers {
     pub off: std::collections::BTreeSet<String>,
     /// Schalter der Inlay-Hinweise und seit wann sie so stehen.
     inlay_seen: Option<(InlaySwitches, Instant)>,
+    /// Offene Anfragen beendeter Server ([`Servers::take_lost`]).
+    lost: Vec<client::Reply>,
 }
 
 /// Ergebnis von [`Servers::ensure`].
@@ -546,6 +548,7 @@ impl Servers {
             let Some(oldest) = running.iter().min_by_key(|(_, t)| *t).map(|(k, _)| (*k).clone()) else { return };
             if let Some(e) = self.entries.get_mut(&oldest) {
                 if let Some(mut c) = e.client.take() {
+                    self.lost.extend(c.take_unanswered());
                     c.stop();
                 }
                 e.stopped = None;
@@ -553,13 +556,18 @@ impl Servers {
         }
     }
 
+    /// Ergebnisse, die mit beendeten Servern verloren gingen: je Anfrage ein [`client::Reply::Failed`].
+    pub fn take_lost(&mut self) -> Vec<client::Reply> {
+        std::mem::take(&mut self.lost)
+    }
+
     pub fn client(&mut self, key: &Key) -> Option<&mut client::Client> {
         self.entries.get_mut(key).and_then(|e| e.client.as_mut())
     }
 
     /// Je Bild (#441, Entscheidung 2027-01-01): hat ein Schalter der Inlay-Hinweise die Startoptionen laufender Server
-    /// geändert, starten genau diese neu – wie mit *Neu starten*, aber erst, wenn die Schalter kurz stillstehen. Liefert,
-    /// ob noch gewartet wird.
+    /// geändert, starten genau diese neu, aber erst, wenn die Schalter kurz stillstehen. Anders als bei *Neu starten* bleiben
+    /// Absturz-Zählung und „zu oft abgestürzt“ der Sprache, wie sie sind. Liefert, ob noch gewartet wird.
     pub fn settle_inlay(&mut self, settings: &SmartSettings, now: Instant) -> bool {
         let want = settings.inlay_switches();
         let since = match self.inlay_seen {
@@ -577,18 +585,15 @@ impl Servers {
             return true;
         }
         let mut old = settings.clone();
-        let mut changed = Vec::new();
-        for (k, e) in self.entries.iter_mut().filter(|(_, e)| behind(e)) {
+        for e in self.entries.values_mut().filter(|e| behind(e)) {
             (old.inlay_hints, old.inlay_types, old.inlay_params) = e.started.1;
             if start_options(&e.server, &e.started.0, &e.root, &old) == start_options(&e.server, &e.started.0, &e.root, settings) {
                 // Für diesen Server dasselbe (er hat keine Voreinstellung, oder eigene init_options legen alles fest).
                 e.started.1 = want;
-            } else {
-                changed.push(k.clone());
+            } else if let Some(mut c) = e.client.take() {
+                self.lost.extend(c.take_unanswered());
+                c.stop();
             }
-        }
-        for k in &changed {
-            self.restart(k);
         }
         false
     }
@@ -615,6 +620,7 @@ impl Servers {
     pub fn stop(&mut self, key: &Key) {
         if let Some(e) = self.entries.get_mut(key) {
             if let Some(mut c) = e.client.take() {
+                self.lost.extend(c.take_unanswered());
                 c.stop();
             }
             e.stopped = Some(crate::state::t("angehalten", "stopped").to_string());
@@ -625,6 +631,7 @@ impl Servers {
     pub fn restart(&mut self, key: &Key) {
         if let Some(e) = self.entries.get_mut(key) {
             if let Some(mut c) = e.client.take() {
+                self.lost.extend(c.take_unanswered());
                 c.stop();
             }
             e.stopped = None;
@@ -647,6 +654,7 @@ impl Servers {
             if let Some(mut e) = self.entries.remove(&k)
                 && let Some(mut c) = e.client.take()
             {
+                self.lost.extend(c.take_unanswered());
                 c.stop();
             }
         }
@@ -665,6 +673,7 @@ impl Servers {
             if let Some(mut e) = self.entries.remove(&k)
                 && let Some(mut c) = e.client.take()
             {
+                self.lost.extend(c.take_unanswered());
                 c.stop();
             }
         }
@@ -678,6 +687,7 @@ impl Servers {
         let mut out = Vec::new();
         for (_, mut e) in std::mem::take(&mut self.entries) {
             if let Some(mut c) = e.client.take() {
+                self.lost.extend(c.take_unanswered());
                 out.extend(c.stop_handle());
             }
         }
@@ -692,6 +702,7 @@ impl Servers {
             if let Some(mut e) = self.entries.remove(k)
                 && let Some(mut c) = e.client.take()
             {
+                self.lost.extend(c.take_unanswered());
                 c.stop();
             }
         }
@@ -741,16 +752,16 @@ mod tests {
         s.settle_inlay(&set, at(21_000));
         s.settle_inlay(&set, at(23_000));
         assert_eq!(runs(&s), vec![true; 5]);
-        // An: nach der Ruhe genau die drei mit Voreinstellung, Absturzzählung zurück wie beim Neustart von Hand
+        // An: nach der Ruhe genau die drei mit Voreinstellung; Absturzzählung und abgeschaltete Sprachen bleiben
         set.inlay_types = true;
         set.inlay_hints = true;
         s.crashes.insert("go".into(), vec![t0]);
-        s.crashes.insert("rust".into(), vec![t0]);
+        s.off.insert("lua".into());
         assert!(s.settle_inlay(&set, at(30_000)) && s.settle_inlay(&set, at(30_900)), "wartet");
         assert_eq!(runs(&s), vec![true; 5]);
         s.settle_inlay(&set, at(31_100));
         assert_eq!(runs(&s), vec![false, false, false, true, true]);
-        assert!(s.entries[&key(GO)].stopped.is_none() && !s.crashes.contains_key("go") && s.crashes.contains_key("rust"));
+        assert!(s.entries[&key(GO)].stopped.is_none() && s.crashes.contains_key("go") && s.off.contains("lua"));
         // Mit den neuen Schaltern gestartet: kein weiterer Neustart; ein Unterschalter ändert die Optionen wieder
         insert(&mut s, GO, "go", set.inlay_switches());
         assert!(!s.settle_inlay(&set, at(40_000)));

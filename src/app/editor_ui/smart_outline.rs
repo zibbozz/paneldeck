@@ -464,6 +464,10 @@ impl EditorUi {
             return matches!(r, Reply::Feature { .. });
         }
         let Some(p) = self.smart.outline.pending.take() else { return true };
+        // Paneldeck hat den Server beendet: nichts merken, der neue wird gefragt.
+        if matches!(r, Reply::Failed { message, .. } if message == crate::lsp::client::STOPPED) {
+            return true;
+        }
         let busy = self.smart.servers.client(&p.key).is_some_and(|c| c.progress.is_some());
         let e = self.smart.outline.docs.entry(p.doc).or_default();
         e.rev = p.rev;
@@ -773,6 +777,18 @@ pub(super) fn jump_popup(ctx: &egui::Context, ed: &mut EditorUi, lang: Lang, cmd
         cmds.push(Cmd::OutlineGoto(doc, i));
     } else if outside {
         cmds.push(Cmd::OutlineJumpClose);
+    }
+}
+
+#[cfg(test)]
+impl Outline {
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Stand der gezeigten Gliederung.
+    pub(super) fn rev_of(&self, doc: u64) -> Option<u64> {
+        self.docs.get(&doc).filter(|d| d.status == Status::Ok).map(|d| d.rev)
     }
 }
 

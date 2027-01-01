@@ -235,29 +235,36 @@ pub(crate) fn project_lookup(root: &Path, lang: &str, disabled: &[String], own: 
 enum Job<T> {
     Pending(std::sync::mpsc::Receiver<T>),
     Done(Instant, T),
+    /// Abgelaufen, wird neu ermittelt; bis dahin gilt das alte Ergebnis.
+    Renew(std::sync::mpsc::Receiver<T>, T),
 }
 
 /// Ergebnis einer Hintergrund-Arbeit holen bzw. sie starten. `ttl` = so lange gilt ein Ergebnis (`None` = bleibt).
-/// `None` zurück, solange es läuft.
+/// `None` zurück, solange es zum ersten Mal läuft; ein abgelaufenes Ergebnis gilt weiter, bis das neue da ist (sonst fiele
+/// jede Datei bei jedem Ablauf kurz aus dem Smart-Modus, Review 3.13.0).
 fn job<K: std::hash::Hash + Eq + Clone, T: Clone + Send + 'static>(map: &mut HashMap<K, Job<T>>, key: &K, now: Instant, ttl: Option<Duration>, start: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    match map.get(key) {
+    let old = match map.get(key) {
         Some(Job::Done(at, v)) if ttl.is_none_or(|t| now.duration_since(*at) < t) => return Some(v.clone()),
-        Some(Job::Pending(rx)) => match rx.try_recv() {
-            Ok(v) => {
-                map.insert(key.clone(), Job::Done(now, v.clone()));
-                return Some(v);
+        Some(Job::Done(_, v)) => Some(v.clone()),
+        Some(j @ (Job::Pending(rx) | Job::Renew(rx, _))) => {
+            let old = if let Job::Renew(_, v) = j { Some(v.clone()) } else { None };
+            match rx.try_recv() {
+                Ok(v) => {
+                    map.insert(key.clone(), Job::Done(now, v.clone()));
+                    return Some(v);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return old,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => old,
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
-        },
-        _ => {}
-    }
+        }
+        None => None,
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = tx.send(start());
     });
-    map.insert(key.clone(), Job::Pending(rx));
-    None
+    map.insert(key.clone(), if let Some(v) = &old { Job::Renew(rx, v.clone()) } else { Job::Pending(rx) });
+    old
 }
 
 /// Hintergrund: Projektwurzel suchen. Pfade werden vorher bereinigt (`.`/`..` aufgelöst, unter Unix der echte Pfad),
@@ -309,7 +316,7 @@ impl SmartUi {
     /// Gefundene installierte Compiler (ISCC, makensis, Au3Check, Tidy) – für die Einstellungen.
     pub fn system_tools_found(&self) -> std::collections::BTreeMap<String, PathBuf> {
         match self.tooldefs.get(&0) {
-            Some(Job::Done(_, v)) => v.2.clone(),
+            Some(Job::Done(_, v) | Job::Renew(_, v)) => v.2.clone(),
             _ => Default::default(),
         }
     }
@@ -317,7 +324,7 @@ impl SmartUi {
     /// Fehler der eigenen Werkzeug-Definitionen (für die Einstellungen).
     pub fn tooldef_errors(&self) -> Vec<String> {
         match self.tooldefs.get(&0) {
-            Some(Job::Done(_, v)) => v.1.clone(),
+            Some(Job::Done(_, v) | Job::Renew(_, v)) => v.1.clone(),
             _ => Vec::new(),
         }
     }
@@ -450,6 +457,8 @@ impl EditorUi {
             let running = self.smart.servers.entries.values().any(|e| e.language == lang && e.root == root && e.client.as_ref().is_some_and(|c| !matches!(c.state, client::State::Exited(_))));
             let fk = (lang.clone(), root.clone());
             let ttl = if running { None } else { Some(RESOLVE_TTL) };
+            // Gestartet wird nur aus einem frischen Ergebnis (das Programm kann ersetzt oder gelöscht sein).
+            let starts = !running && !self.smart.servers.entries.values().any(|e| e.language == lang && e.root == root && e.stopped.is_some());
             #[cfg(test)]
             let test_launch = self.smart.test_resolve.clone();
             let (own, own_args) = (settings.own_paths.get(&lang).cloned(), settings.own_args.get(&lang).cloned().unwrap_or_default());
@@ -487,7 +496,8 @@ impl EditorUi {
                     }
                 };
                 Resolved { server, offer }
-            }) else {
+            })
+            .filter(|f| !starts || f.server.is_none() || !matches!(self.smart.found.get(&fk), Some(Job::Renew(..)))) else {
                 self.smart.state.insert(id, State::Resolving);
                 busy = true;
                 continue;
@@ -719,7 +729,7 @@ impl EditorUi {
             self.smart.shown.insert(id, list);
         }
         // Antworten der Vervollständigung
-        let mut replies: Vec<client::Reply> = Vec::new();
+        let mut replies: Vec<client::Reply> = self.smart.servers.take_lost();
         for e in self.smart.servers.entries.values_mut() {
             if let Some(c) = e.client.as_mut() {
                 replies.extend(c.take_replies());
@@ -1712,6 +1722,122 @@ mod tests {
         assert!(!ed.smart.shown.contains_key(&id));
         ed.smart_revoke(&root, &data).unwrap();
         assert_eq!(ed.smart.servers.running(), 0, "Entziehen beendet die Server");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review 3.13.0: ein abgelaufenes Ergebnis gilt, bis das neue da ist; auch ein weggefallenes wirkt danach.
+    #[test]
+    fn expired_lookups_keep_their_value_until_the_new_one_arrives() {
+        let mut map: HashMap<u8, Job<Option<u32>>> = HashMap::new();
+        let (ttl, t0) = (Some(Duration::from_secs(30)), Instant::now());
+        let gate = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let ask = |map: &mut HashMap<u8, Job<Option<u32>>>, now: Instant, new: Option<u32>| {
+            let gate = gate.clone();
+            job(map, &0, now, ttl, move || {
+                let _g = gate.lock().unwrap();
+                new
+            })
+        };
+        let wait = |map: &mut HashMap<u8, Job<Option<u32>>>, now: Instant, want: Option<u32>| {
+            let t = Instant::now();
+            while ask(map, now, Some(99)) != Some(want) {
+                assert!(t.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        assert_eq!(ask(&mut map, t0, Some(1)), None, "noch kein Ergebnis");
+        wait(&mut map, t0, Some(1));
+        let later = t0 + Duration::from_secs(31);
+        let held = gate.lock().unwrap();
+        for _ in 0..3 {
+            assert_eq!(ask(&mut map, later, None), Some(Some(1)));
+        }
+        drop(held);
+        wait(&mut map, later, None);
+        assert_eq!(ask(&mut map, later, Some(99)), Some(None), "bleibt");
+    }
+
+    /// Review 3.13.0: Läuft die Gültigkeit von Wurzel, Paket und Server-Suche ab, bleibt die Datei beim Server offen und im
+    /// Smart-Modus. Endet der Server mit offener Anfrage, kommt die Gliederung vom neuen.
+    #[test]
+    fn expired_lookups_keep_the_document_open_and_a_restart_asks_for_the_outline_again() {
+        let Some(exe) = crate::lsp::client::tests::fake_server_exe() else {
+            eprintln!("fake_lsp fehlt – übersprungen");
+            return;
+        };
+        let dir = crate::lsp::client::tests::temp_root().join(format!("pd-smart-ttl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let proj = dir.join("proj");
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::write(proj.join("Cargo.toml"), "[package]\n").unwrap();
+        std::fs::write(proj.join("main.rs"), "fn main() {\n}\n").unwrap();
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let prefs = EditorPrefs::default();
+        let settings = lsp::SmartSettings::default();
+        let mut ed = EditorUi::default();
+        ed.smart.test_resolve = Some(servers::Launch { program: exe.clone(), args: vec![], found: exe, rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None });
+        ed.smart_trust(&proj, &data).unwrap();
+        let id = ed.open_path(&proj.join("main.rs"), false);
+        ed.docs.get_mut(&id).unwrap().ensure_loaded_now(&prefs);
+        ed.set_doc_mode(id, Some(Mode::Smart));
+        let until = |ed: &mut EditorUi, what: &str, ok: &dyn Fn(&EditorUi) -> bool| {
+            let t0 = Instant::now();
+            loop {
+                ed.smart.outline.seen = true;
+                ed.smart_tick(&prefs, &settings, &data);
+                if ok(ed) {
+                    break;
+                }
+                assert!(t0.elapsed() < Duration::from_secs(60), "{what}: {:?}", ed.smart.state_of(id));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(&mut ed, "Gliederung", &|ed| !ed.outline_rows(id).is_empty());
+        // Zweiter Stand: nach einem didOpen stünde die Version wieder auf 1.
+        assert!(ed.docs.get_mut(&id).unwrap().apply_user_edit(crate::editor::TextEdit::insert(0, "\n")));
+        {
+            let e = ed.docs.get_mut(&id).unwrap();
+            let d = e.doc.as_ref().unwrap();
+            e.folds.set_server(d, d.revision(), Some(vec![]));
+        }
+        ed.smart_tick(&prefs, &settings, &data);
+        let State::Running(key) = ed.smart.state_of(id) else { panic!("läuft") };
+        let uri = ed.smart.docs[&id].uri.clone();
+        let run = ed.smart.servers.client(&key).unwrap().id;
+        assert_eq!(ed.smart.servers.client(&key).unwrap().version(&uri), Some(2));
+        fn expire<K, T>(m: &mut HashMap<K, Job<T>>) {
+            for j in m.values_mut() {
+                if let Job::Done(at, _) = j {
+                    *at = at.checked_sub(Duration::from_secs(60)).unwrap();
+                }
+            }
+        }
+        for _ in 0..3 {
+            expire(&mut ed.smart.roots);
+            expire(&mut ed.smart.pack);
+            expire(&mut ed.smart.found);
+            let t0 = Instant::now();
+            loop {
+                ed.smart_tick(&prefs, &settings, &data);
+                assert_eq!(ed.smart.state_of(id), State::Running(key.clone()));
+                let c = ed.smart.servers.client(&key).unwrap();
+                assert_eq!((c.id, c.version(&uri)), (run, Some(2)), "kein didClose/didOpen");
+                assert!(ed.docs[&id].folds.has_server());
+                if ed.smart.roots.values().all(|j| matches!(j, Job::Done(..))) && ed.smart.pack.values().all(|j| matches!(j, Job::Done(..))) {
+                    break;
+                }
+                assert!(t0.elapsed() < Duration::from_secs(60));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        // Neustart, während die Gliederung angefragt ist (die Antwort kommt nie an)
+        assert!(ed.docs.get_mut(&id).unwrap().apply_user_edit(crate::editor::TextEdit::insert(0, "\n")));
+        let rev = ed.docs[&id].doc.as_ref().unwrap().revision();
+        until(&mut ed, "angefragt", &|ed| ed.smart.outline.is_pending());
+        ed.smart.servers.restart(&key);
+        until(&mut ed, "Gliederung vom neuen Server", &|ed| ed.smart.outline.rev_of(id) == Some(rev) && !ed.smart.outline.is_pending());
+        assert!(!ed.outline_rows(id).is_empty() && ed.smart.servers.client(&key).unwrap().id != run);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

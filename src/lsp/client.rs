@@ -211,6 +211,9 @@ impl Default for ClientLimits {
     }
 }
 
+/// Grund von [`Reply::Failed`], wenn Paneldeck den Server beendet hat (anders als „server ended“ bei einem Absturz).
+pub const STOPPED: &str = "server stopped";
+
 /// Ein Language Server.
 pub struct Client {
     /// Kennung dieses Laufs: nach einem Neustart unter demselben Schlüssel eine andere.
@@ -880,6 +883,18 @@ impl Client {
     /// Ergebnisse abholen.
     pub fn take_replies(&mut self) -> Vec<Reply> {
         std::mem::take(&mut self.replies)
+    }
+
+    /// Vor dem Beenden: nicht abgeholte Ergebnisse, offene Anfragen als gescheitert ([`STOPPED`]) – sonst warteten die
+    /// Fragenden ewig.
+    pub fn take_unanswered(&mut self) -> Vec<Reply> {
+        let mut out = self.take_replies();
+        for (_, (p, _)) in self.pending.drain() {
+            if let Pending::Completion { ticket, .. } | Pending::CompletionResolve { ticket } | Pending::Feature { ticket, .. } = p {
+                out.push(Reply::Failed { ticket, message: STOPPED.into() });
+            }
+        }
+        out
     }
 
     /// Nur das Ergebnis mit diesem `ticket` abholen (die übrigen bleiben für [`Client::take_replies`]).

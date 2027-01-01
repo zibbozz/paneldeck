@@ -413,6 +413,15 @@ impl EditorUi {
             _ => None,
         };
         let x = &mut self.smart.ext;
+        // Paneldeck hat den Server beendet: an derselben Stelle den neuen fragen.
+        if matches!(r, Reply::Failed { message, .. } if message == lsp::client::STOPPED) {
+            if x.hl_req.as_ref().is_some_and(|q| q.ticket == ticket) {
+                x.hl_asked = None;
+            }
+            if x.linked_req.as_ref().is_some_and(|q| q.ticket == ticket) {
+                x.linked_asked = None;
+            }
+        }
         if x.hl_req.as_ref().is_some_and(|q| q.ticket == ticket) {
             let q = x.hl_req.take().expect("geprüft");
             if let Some(Feature::Highlights(list)) = result {

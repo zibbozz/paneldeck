@@ -214,11 +214,13 @@ impl EditorUi {
         shown.sort_unstable();
         shown.dedup();
         let mut busy = false;
+        // `Resolving` (der Server wird gerade gesucht, z. B. vor einem Neustart) räumt nichts ab: das Gezeigte wandert mit.
+        let gone_state = |s: &State| !matches!(s, State::Running(_) | State::Resolving);
         // Server weg (angehalten, abgestürzt, Smart-Modus aus): zurück zu den Bereichen aus dem Text – in allen Dokumenten,
         // auch in verdeckten Reitern (Review 3.13.0).
         for (id, e) in self.docs.iter_mut() {
             if e.folds.has_server()
-                && !matches!(self.smart.state_of(*id), State::Running(_))
+                && gone_state(&self.smart.state_of(*id))
                 && let Some(doc) = e.doc.as_ref()
             {
                 e.folds.set_server(doc, doc.revision(), None);
@@ -233,7 +235,7 @@ impl EditorUi {
             };
             // Nicht (mehr) gezeigt, kein Smart-Modus oder ausgeschaltet: Anfrage abbrechen, Zustand weg.
             let all: Vec<(u64, Option<Req>)> = self.smart.view.table(w).iter().map(|(d, t)| (*d, t.req.clone())).collect();
-            let gone: Vec<(u64, Option<Req>)> = all.into_iter().filter(|(d, _)| !on || !shown.contains(d) || !matches!(self.smart.state_of(*d), State::Running(_))).collect();
+            let gone: Vec<(u64, Option<Req>)> = all.into_iter().filter(|(d, _)| !on || !shown.contains(d) || gone_state(&self.smart.state_of(*d))).collect();
             for (d, r) in gone {
                 if let Some(r) = r
                     && let Some(c) = self.smart.servers.client(&r.key)
@@ -265,7 +267,7 @@ impl EditorUi {
             }
             for &doc in &shown {
                 // Farben des Servers aus für diese Sprache (#442)
-                if w == Which::Sem && !settings.semantic_off.is_empty() && self.docs.get_mut(&doc).and_then(|e| e.language(prefs)).is_some_and(|lang| settings.semantic_off.iter().any(|l| l.eq_ignore_ascii_case(&lang))) {
+                if w == Which::Sem && !settings.semantic_off.is_empty() && self.docs.get_mut(&doc).and_then(|e| e.language(prefs)).is_some_and(|lang| settings.semantic_off.iter().any(|l| crate::editor::syntax::languages::name_means(l, &lang))) {
                     self.smart.view.sem.remove(&doc);
                     // Wieder erlaubt: neu fragen.
                     self.smart.view.sem_req.remove(&doc);
@@ -963,7 +965,7 @@ pub(super) mod tests {
         f.settings.semantic_off = vec!["go".into(), "fake".into()];
         f.idle();
         assert!(f.ed.view_sem(id).is_some(), "andere Sprachen und Servernamen zählen nicht");
-        f.settings.semantic_off = vec!["Rust".into()];
+        f.settings.semantic_off = vec!["rs".into()];
         f.idle();
         assert!(f.ed.view_sem(id).is_none());
         f.settings.semantic_off.clear();
@@ -1130,6 +1132,11 @@ pub(super) mod tests {
         f.idle();
         f.until("beide aufgelöst", |f| titles(f).len() == 2);
         assert_eq!(titles(&mut f), vec![(0, "a refs 1".into()), (1, "b refs 1".into())]);
+        // Der Server wird kurz gesucht: Titel bleiben.
+        let run = f.ed.smart.state.insert(id, State::Resolving).unwrap();
+        f.step();
+        assert_eq!(titles(&mut f).len(), 2);
+        f.ed.smart.state.insert(id, run);
         // Tippen: Titel wandern mit; solange der Server den alten Stand hat, wird nichts aufgelöst.
         f.ed.smart.view.lens.get_mut(&id).unwrap().items[1] = CodeLens { title: None, kind: None, raw: Some(json!({"data": "alt"})), ..f.ed.smart.view.lens[&id].items[1].clone() };
         f.insert(id, 0, "\n");
@@ -1199,6 +1206,12 @@ pub(super) mod tests {
         let b = f.open("b.rs", "x\ny\nz\n");
         f.idle();
         assert!(f.ed.docs[&a].folds.has_server() && f.ed.docs[&b].folds.has_server(), "verdeckt, Server läuft: Bereiche bleiben");
+        // Der Server wird gerade (wieder) gesucht: nichts fällt weg.
+        for d in [a, b] {
+            f.ed.smart.state.insert(d, State::Resolving);
+        }
+        f.step();
+        assert!(f.ed.docs[&a].folds.has_server() && f.ed.docs[&b].folds.has_server(), "Resolving");
         for d in [a, b] {
             f.ed.smart.state.insert(d, State::Stopped("angehalten".into()));
         }
