@@ -7,7 +7,7 @@
 //! sonst wird es verworfen. Server-Bearbeitungen (Formatieren beim Tippen, Farbschreibweise) gehen über
 //! [`crate::lsp::edit`]; die gekoppelten Tag-Namen sind eigene Zeichenbereiche, die der Server nur nennt.
 
-use super::smart::{span_to_chars, State};
+use super::smart::{span_to_chars, spans_to_chars, State};
 use super::view::Cmd;
 use super::EditorUi;
 use crate::editor::{Document, EditOrigin};
@@ -460,7 +460,7 @@ impl EditorUi {
         if d.revision() != q.rev {
             return;
         }
-        let mut items: Vec<(Range<usize>, HighlightKind)> = list.iter().map(|h| (span_to_chars(d, h.range, enc), h.kind)).filter(|(r, _)| !r.is_empty() && r.len() <= MAX_NAME * 5).collect();
+        let mut items: Vec<(Range<usize>, HighlightKind)> = spans_to_chars(d, list.iter().map(|h| h.range), enc).into_iter().zip(list.iter().map(|h| h.kind)).filter(|(r, _)| !r.is_empty() && r.len() <= MAX_NAME * 5).collect();
         items.sort_by_key(|(r, _)| (r.start, r.end));
         items.dedup_by(|a, b| a.0 == b.0);
         if items.is_empty() {
@@ -649,10 +649,11 @@ impl EditorUi {
         if d.revision() != q.rev {
             return;
         }
-        let mut items: Vec<Swatch> = list
-            .iter()
-            .filter(|c| c.range.start.line == c.range.end.line)
-            .map(|c| Swatch { range: span_to_chars(d, c.range, enc), color: c.color, lsp: c.range })
+        let list: Vec<_> = list.iter().filter(|c| c.range.start.line == c.range.end.line).collect();
+        let mut items: Vec<Swatch> = spans_to_chars(d, list.iter().map(|c| c.range), enc)
+            .into_iter()
+            .zip(&list)
+            .map(|(range, c)| Swatch { range, color: c.color, lsp: c.range })
             .filter(|s| !s.range.is_empty() && s.range.len() <= MAX_NAME)
             .collect();
         keep_disjoint(&mut items);

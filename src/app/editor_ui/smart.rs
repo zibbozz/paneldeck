@@ -133,7 +133,7 @@ pub(crate) struct SmartUi {
     pub trust: Option<Trust>,
     /// Datenordner (aus [`EditorUi::smart_tick`]): Bearbeitungen des Servers ändern dort nie Dateien (Review 3.5.0).
     pub data_dir: Option<PathBuf>,
-    docs: HashMap<u64, DocLsp>,
+    pub(super) docs: HashMap<u64, DocLsp>,
     pub state: HashMap<u64, State>,
     pub shown: HashMap<u64, Vec<Shown>>,
     /// Projektwurzel je (Datei, Sprache) und Server je (Sprache, Wurzel): im Hintergrund ermittelt (nie im UI-Thread).
@@ -726,7 +726,7 @@ impl EditorUi {
             }
         }
         for r in replies {
-            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) || self.extra_reply(&r) || self.view_reply(&r) || self.hier_reply(&r) {
+            if self.nav_reply(&r) || self.symbols_reply(&r) || self.select_reply(&r) || self.info_reply(&r) || self.edit_reply(&r) || self.outline_reply(&r) || self.extra_reply(&r) || self.view_reply(&r, now) || self.hier_reply(&r) {
                 continue;
             }
             match r {
@@ -1355,11 +1355,51 @@ pub(super) fn span_to_chars(doc: &crate::editor::Document, span: proto::Span, en
     a.min(b)..a.max(b)
 }
 
+/// Viele LSP-Stellen auf einmal in Zeichen umrechnen (Tokens, Hinweise, Lenses: bis zu Zehntausende), mit demselben
+/// Ergebnis wie [`span_to_chars`]: jede Zeile wird nur einmal kopiert und einmal durchlaufen, auch wenn alle Stellen in
+/// einer sehr langen Zeile liegen (Review 3.13.0). `None` = die Zeile hat `skip_from` Zeichen oder mehr.
+pub(super) fn positions_to_chars(doc: &crate::editor::Document, pos: &[proto::Pos], enc: proto::Encoding, skip_from: usize) -> Vec<Option<usize>> {
+    let n = doc.len_lines();
+    let mut order: Vec<usize> = (0..pos.len()).collect();
+    order.sort_by_key(|i| (pos[*i].line, pos[*i].character));
+    let mut out = vec![None; pos.len()];
+    for group in order.chunk_by(|a, b| pos[*a].line == pos[*b].line) {
+        let line = pos[group[0]].line as usize;
+        if line >= n {
+            group.iter().for_each(|i| out[*i] = Some(doc.len_chars()));
+            continue;
+        }
+        if doc.line_len(line) >= skip_from {
+            continue;
+        }
+        let s = doc.line_string(line);
+        let mut chars = s.trim_end_matches(['\n', '\r']).chars().peekable();
+        let base = doc.line_to_char(line);
+        let (mut col, mut units) = (0usize, 0u32);
+        for &i in group {
+            while let Some(w) = chars.peek().map(|c| enc.width(*c)).filter(|w| units + w <= pos[i].character) {
+                units += w;
+                col += 1;
+                chars.next();
+            }
+            out[i] = Some(base + col);
+        }
+    }
+    out
+}
+
+/// Wie [`span_to_chars`] für viele Bereiche auf einmal (Diagnosen, Vorkommen, Farben), siehe [`positions_to_chars`].
+pub(super) fn spans_to_chars(doc: &crate::editor::Document, spans: impl Iterator<Item = proto::Span>, enc: proto::Encoding) -> Vec<Range<usize>> {
+    let ends: Vec<proto::Pos> = spans.flat_map(|s| [s.start, s.end]).collect();
+    let at: Vec<usize> = positions_to_chars(doc, &ends, enc, usize::MAX).into_iter().flatten().collect();
+    at.chunks_exact(2).map(|p| p[0].min(p[1])..p[0].max(p[1])).collect()
+}
+
 fn to_shown(doc: &crate::editor::Document, items: &[proto::Diagnostic], enc: proto::Encoding) -> Vec<Shown> {
     items
         .iter()
-        .map(|d| {
-            let r = span_to_chars(doc, d.range, enc);
+        .zip(spans_to_chars(doc, items.iter().map(|d| d.range), enc))
+        .map(|(d, r)| {
             let lc = crate::editor::text::pos_to_linecol(doc.rope(), r.start);
             Shown { range: r, line: lc.line, col: lc.col, severity: d.severity, message: d.message.clone(), unnecessary: d.unnecessary, deprecated: d.deprecated, source: d.source.clone(), code: d.code.clone() }
         })
@@ -1539,6 +1579,39 @@ mod tests {
         let deep = format!("{}x{}", "${1:".repeat(100), "}".repeat(100));
         let (t, _) = expand_snippet(&deep);
         assert!(t.contains('x') && t.len() < deep.len());
+    }
+
+    /// Review 3.13.0: viele Stellen auf einmal ergeben dasselbe wie einzeln, auch ungeordnet, doppelt, hinter dem Ende und
+    /// mitten in einem Zeichen; Zehntausende Stellen in einer riesigen Zeile bleiben schnell.
+    #[test]
+    fn many_positions_convert_like_single_ones_and_in_one_sweep() {
+        let d = crate::editor::Document::from_text("aä😀b\tc\r\n\n  x😀\nende");
+        let mut pos = Vec::new();
+        for line in (0..6).rev() {
+            for character in [7, 0, 3, 1, 2, 4, 5, 6, 3, 40, i32::MAX as u32] {
+                pos.push(proto::Pos { line, character });
+            }
+        }
+        for enc in [proto::Encoding::Utf16, proto::Encoding::Utf8, proto::Encoding::Utf32] {
+            let many = positions_to_chars(&d, &pos, enc, usize::MAX);
+            for (p, m) in pos.iter().zip(&many) {
+                assert_eq!(*m, Some(span_to_chars(&d, proto::Span { start: *p, end: *p }, enc).start), "{p:?} {enc:?}");
+            }
+            // Bereiche, auch verdrehte und über mehrere Zeilen
+            let spans: Vec<proto::Span> = pos.windows(8).map(|w| proto::Span { start: w[0], end: w[7] }).collect();
+            assert_eq!(spans_to_chars(&d, spans.iter().copied(), enc), spans.iter().map(|s| span_to_chars(&d, *s, enc)).collect::<Vec<_>>());
+        }
+        // Lange Zeilen auslassen, die übrigen nicht
+        let d = crate::editor::Document::from_text(&format!("kurz\n{}\nkurz", "x".repeat(50)));
+        let at = |line| proto::Pos { line, character: 2 };
+        assert_eq!(positions_to_chars(&d, &[at(1), at(2), at(0)], proto::Encoding::Utf16, 50), vec![None, Some(58), Some(2)]);
+        // 40 000 Stellen in einer Zeile mit 2 MB: einzeln wären das 80 Milliarden Zeichen.
+        let d = crate::editor::Document::from_text(&"abcdefgh".repeat(250_000));
+        let pos: Vec<proto::Pos> = (0..40_000u32).map(|i| proto::Pos { line: 0, character: i * 50 }).collect();
+        let t0 = Instant::now();
+        let r = positions_to_chars(&d, &pos, proto::Encoding::Utf16, usize::MAX);
+        assert!(r.iter().enumerate().all(|(i, x)| *x == Some(i * 50)));
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     }
 
     /// Ende zu Ende mit dem Ersatz-Server (`examples/fake_lsp.rs`): Vertrauen, Diagnosen nach der Pause, Vervollständigen
