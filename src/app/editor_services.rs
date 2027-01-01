@@ -501,14 +501,7 @@ impl App {
         let top = ui.cursor().min.y;
         srow(ui, cx, "smart_semantic_colors", |ui| {
             style::toggle(ui, &mut s.semantic_colors);
-            let mut text = s.semantic_off.join(", ");
-            let r = ui.add_enabled(s.semantic_colors, egui::TextEdit::singleline(&mut text).hint_text(cx.lang.t("Sprachen ohne Serverfarben, z. B. rust, go", "Languages without server colours, e.g. rust, go")).desired_width(220.0));
-            if r.changed() {
-                let mut v: Vec<String> = text.split([',', ' ', ';']).map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).take(200).collect();
-                v.sort();
-                v.dedup();
-                s.semantic_off = v;
-            }
+            ui.add_enabled_ui(s.semantic_colors, |ui| semantic_off_edit(ui, &mut s.semantic_off, cx.lang));
         });
         super::tutorial::spot_since(ui, Spot::EditorSemanticColors, top);
         srow(ui, cx, "smart_trace", |ui| {
@@ -1240,6 +1233,17 @@ pub(super) fn buffered_edit(ui: &mut Ui, key: (&str, &str), shown: String, hint:
     changed
 }
 
+/// Feld „Sprachen ohne Serverfarben“ (#442): Komma, Semikolon oder Leerzeichen trennen. Beim Tippen bleibt der Text
+/// stehen (sonst verschwände jedes Trennzeichen sofort), gespeichert wird die Liste sortiert und ohne Doppelte.
+fn semantic_off_edit(ui: &mut Ui, list: &mut Vec<String>, lang: Lang) {
+    if let Some(text) = buffered_edit(ui, ("smart_semantic_off", ""), list.join(", "), lang.t("Sprachen ohne Serverfarben, z. B. rust, go", "Languages without server colours, e.g. rust, go")) {
+        let mut v: Vec<String> = text.split([',', ' ', ';']).map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty()).take(200).collect();
+        v.sort();
+        v.dedup();
+        *list = v;
+    }
+}
+
 /// Argumente aus einer Zeile (Leerzeichen trennen, `"…"` hält zusammen) – für den eigenen Server (#367).
 pub(super) fn split_args(s: &str) -> Vec<String> {
     let mut v = Vec::new();
@@ -1274,5 +1278,31 @@ mod smart_settings_tests {
         assert_eq!(super::split_args(r#"-NoLogo -File "C:\a b\x.ps1"  --stdio"#), vec!["-NoLogo", "-File", r"C:\a b\x.ps1", "--stdio"]);
         assert!(super::split_args("  ").is_empty());
         assert_eq!(super::split_args("\"\""), vec![String::new()]);
+    }
+
+    /// Review 3.13.0 (10): „rust, go“ lässt sich Zeichen für Zeichen tippen; gespeichert wird eine saubere Liste.
+    #[test]
+    fn several_languages_without_server_colours_can_be_typed() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut list = vec!["python".to_string()];
+        let frame = |list: &mut Vec<String>, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| super::semantic_off_edit(ui, list, crate::state::Lang::En));
+            });
+        };
+        let key = |key: egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut list, vec![]);
+        frame(&mut list, vec![key(egui::Key::Tab)]);
+        frame(&mut list, vec![key(egui::Key::End)]);
+        for c in ", Rust, go; go".chars() {
+            frame(&mut list, vec![egui::Event::Text(c.to_string())]);
+        }
+        assert_eq!(list, vec!["go", "python", "rust"]);
+        // Feld verlassen und wieder hinein: die Liste steht im Feld, Löschen geht auch.
+        frame(&mut list, vec![key(egui::Key::Tab)]);
+        frame(&mut list, vec![]);
+        assert_eq!(list, vec!["go", "python", "rust"]);
     }
 }
