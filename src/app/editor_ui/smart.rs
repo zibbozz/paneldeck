@@ -389,6 +389,7 @@ impl EditorUi {
             self.smart.data_dir = Some(data.to_path_buf());
         }
         let mut busy = self.smart.servers.tick();
+        busy |= self.smart.servers.settle_inlay(settings, now);
         // Sprachpaket (#368) und Optionen für paneldeck-ls (Sprache, Stilprüfungen, Werkzeuge des Adapters)
         let pack = self.smart.pack_now(now);
         self.smart.own_langs = settings.own_paths.keys().cloned().collect();
@@ -553,7 +554,8 @@ impl EditorUi {
                     let cur = self.smart.extra.get(&id).map(|x| (x.key.clone(), x.sent_rev));
                     if let Some(c) = self.smart.servers.client(&tk) {
                         match cur {
-                            Some((k, r)) if k == tk => {
+                            // nach einem Neustart unter demselben Schlüssel: neu öffnen (unten)
+                            Some((k, r)) if k == tk && c.version(&uri).is_some() => {
                                 if r != rev {
                                     c.change(&uri, &doc.text());
                                     if let Some(x) = self.smart.extra.get_mut(&id) {
@@ -628,7 +630,9 @@ impl EditorUi {
             let uri = proto::path_to_uri(&uri_path);
             let Some(c) = self.smart.servers.client(&key) else { continue };
             let entry = self.smart.docs.get(&id);
-            if entry.is_none_or(|d| d.key != key) {
+            // Auch nach einem Neustart unter demselben Schlüssel (von Hand, Absturz, Inlay-Schalter): der neue Server kennt
+            // das Dokument noch nicht.
+            if entry.is_none_or(|d| d.key != key) || c.version(&uri).is_none() {
                 if let Some(old) = self.smart.docs.remove(&id)
                     && let Some(oc) = self.smart.servers.client(&old.key)
                 {
@@ -1616,6 +1620,19 @@ mod tests {
         assert!(ed.smart_next_stop());
         assert!(ed.docs.get_mut(&id).unwrap().undo_user());
         assert_eq!(ed.docs[&id].text().unwrap(), "fn main() {\n    pr\n}\n", "ein Rückgängig-Schritt");
+        // *Neu starten* (gleicher Schlüssel, neuer Prozess): der neue Server bekommt das Dokument wieder geöffnet.
+        let State::Running(key) = ed.smart.state_of(id) else { panic!("läuft") };
+        let old = ed.smart.servers.client(&key).unwrap().id;
+        ed.smart.servers.restart(&key);
+        let t0 = Instant::now();
+        loop {
+            ed.smart_tick(&prefs, &settings, &data);
+            if ed.smart.servers.client(&key).is_some_and(|c| c.id != old && !c.diagnostics.is_empty()) && ed.smart.counts(id) == (1, 0) {
+                break;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(60), "nach dem Neustart keine Diagnose");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         // Zurück in den Syntax-Modus: beim Server geschlossen, keine Diagnosen mehr
         ed.set_doc_mode(id, Some(Mode::Syntax));
         ed.smart_tick(&prefs, &settings, &data);

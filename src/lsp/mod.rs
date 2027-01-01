@@ -311,6 +311,10 @@ impl SmartSettings {
         self.max_file_mb as u64 * 1024 * 1024
     }
 
+    fn inlay_switches(&self) -> InlaySwitches {
+        (self.inlay_hints, self.inlay_types, self.inlay_params)
+    }
+
     pub fn typing_pause(&self) -> Duration {
         Duration::from_millis(self.typing_pause_ms as u64)
     }
@@ -365,6 +369,36 @@ pub fn inlay_preset(server: &str, s: &SmartSettings) -> Option<Value> {
     })
 }
 
+/// `initializationOptions` eines Servers beim Start.
+fn start_options(server: &str, lang: &str, root: &Path, settings: &SmartSettings) -> Option<Value> {
+    // paneldeck-ls (#368): Sprache der Texte, Stilprüfungen, Werkzeuge des Adapters; eigene init_options gehen darüber.
+    let init = match (server, langpack::ls_options(), settings.init_options.get(lang).cloned()) {
+        (servers::PANELDECK_LS | servers::PANELDECK_LS_TOOLS, Some(base), own) => {
+            // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt
+            let mut base = langtools::for_root(base, root);
+            if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), own) {
+                b.extend(o);
+            }
+            Some(base)
+        }
+        (_, _, own) => own,
+    };
+    // Inlay-Hinweise (#441): Voreinstellungen für Server, die sie sonst nicht liefern – nur wenn eingeschaltet; eigene
+    // init_options gewinnen.
+    inlay_preset(server, settings).map(|mut base| {
+        if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), init.clone()) {
+            merge_json(b, o);
+        }
+        base
+    }).or(init)
+}
+
+/// Schalter der Inlay-Hinweise (#441): an, Typen, Parameternamen.
+type InlaySwitches = (bool, bool, bool);
+
+/// So lange müssen die Schalter stillstehen, bevor Server dafür neu starten (Hin- und Herschalten zählt einmal).
+const INLAY_SETTLE: Duration = Duration::from_secs(1);
+
 /// `o` tief in `b` übernehmen (`o` gewinnt).
 fn merge_json(b: &mut serde_json::Map<String, Value>, o: serde_json::Map<String, Value>) {
     for (k, v) in o {
@@ -391,6 +425,8 @@ pub struct Entry {
     pub stopped: Option<String>,
     /// Absturz schon gezählt (der beendete Client wartet auf den Neustart).
     counted: bool,
+    /// Sprache und Schalter der Inlay-Hinweise beim Start ([`Servers::settle_inlay`]).
+    started: (String, InlaySwitches),
 }
 
 impl Entry {
@@ -415,6 +451,8 @@ pub struct Servers {
     crashes: BTreeMap<String, Vec<Instant>>,
     /// Sprachen, für die der Smart-Modus in dieser Sitzung aus ist (zu oft abgestürzt).
     pub off: std::collections::BTreeSet<String>,
+    /// Schalter der Inlay-Hinweise und seit wann sie so stehen.
+    inlay_seen: Option<(InlaySwitches, Instant)>,
 }
 
 /// Ergebnis von [`Servers::ensure`].
@@ -472,35 +510,17 @@ impl Servers {
             }
         }
         self.make_room(settings.max_servers as usize, &key);
-        let e = self.entries.entry(key.clone()).or_insert_with(|| Entry { server, language: lang.to_string(), root: root.to_path_buf(), launch: launch.clone(), client: None, stopped: None, counted: false });
+        let e = self.entries.entry(key.clone()).or_insert_with(|| Entry { server, language: lang.to_string(), root: root.to_path_buf(), launch: launch.clone(), client: None, stopped: None, counted: false, started: Default::default() });
         e.launch = launch;
         e.counted = false;
+        e.started = (lang.to_string(), settings.inlay_switches());
         if let Some(why) = e.launch.invalid.clone() {
             e.stopped = Some(why.clone());
             return Ensure::Failed(why);
         }
         let lsp_root = e.launch.lsp_root.clone().map(PathBuf::from).unwrap_or_else(|| root.to_path_buf());
         let cwd = if e.launch.lsp_root.is_some() { std::env::temp_dir() } else { root.to_path_buf() };
-        // paneldeck-ls (#368): Sprache der Texte, Stilprüfungen, Werkzeuge des Adapters; eigene init_options gehen darüber.
-        let init = match (e.server.as_str(), langpack::ls_options(), settings.init_options.get(lang).cloned()) {
-            (servers::PANELDECK_LS | servers::PANELDECK_LS_TOOLS, Some(base), own) => {
-                // erzeugte Konfigurationen des Regel-Browsers für dieses Projekt
-                let mut base = langtools::for_root(base, root);
-                if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), own) {
-                    b.extend(o);
-                }
-                Some(base)
-            }
-            (_, _, own) => own,
-        };
-        // Inlay-Hinweise (#441): Voreinstellungen für Server, die sie sonst nicht liefern – nur wenn eingeschaltet; eigene
-        // init_options gewinnen.
-        let init = inlay_preset(&e.server, settings).map(|mut base| {
-            if let (Some(b), Some(Value::Object(o))) = (base.as_object_mut(), init.clone()) {
-                merge_json(b, o);
-            }
-            base
-        }).or(init);
+        let init = start_options(&e.server, lang, root, settings);
         match client::Client::spawn(&e.launch.program, &e.launch.args, e.launch.raw_tail.as_deref(), &cwd, &lsp_root, settings.client_limits(), init) {
             Ok(mut c) => {
                 // Grenze für Bearbeitungen des Servers (#397): seine Projektwurzel, unter WSL als Linux-Pfad.
@@ -535,6 +555,49 @@ impl Servers {
 
     pub fn client(&mut self, key: &Key) -> Option<&mut client::Client> {
         self.entries.get_mut(key).and_then(|e| e.client.as_mut())
+    }
+
+    /// Je Bild (#441, Entscheidung 2027-01-01): hat ein Schalter der Inlay-Hinweise die Startoptionen laufender Server
+    /// geändert, starten genau diese neu – wie mit *Neu starten*, aber erst, wenn die Schalter kurz stillstehen. Liefert,
+    /// ob noch gewartet wird.
+    pub fn settle_inlay(&mut self, settings: &SmartSettings, now: Instant) -> bool {
+        let want = settings.inlay_switches();
+        let since = match self.inlay_seen {
+            Some((w, at)) if w == want => at,
+            _ => {
+                self.inlay_seen = Some((want, now));
+                now
+            }
+        };
+        let behind = |e: &Entry| e.started.1 != want && e.client.as_ref().is_some_and(|c| !matches!(c.state, client::State::Exited(_)));
+        if !self.entries.values().any(behind) {
+            return false;
+        }
+        if now.saturating_duration_since(since) < INLAY_SETTLE {
+            return true;
+        }
+        let mut old = settings.clone();
+        let mut changed = Vec::new();
+        for (k, e) in self.entries.iter_mut().filter(|(_, e)| behind(e)) {
+            (old.inlay_hints, old.inlay_types, old.inlay_params) = e.started.1;
+            if start_options(&e.server, &e.started.0, &e.root, &old) == start_options(&e.server, &e.started.0, &e.root, settings) {
+                // Für diesen Server dasselbe (er hat keine Voreinstellung, oder eigene init_options legen alles fest).
+                e.started.1 = want;
+            } else {
+                changed.push(k.clone());
+            }
+        }
+        for k in &changed {
+            self.restart(k);
+        }
+        false
+    }
+
+    /// Tests der Oberfläche: einen fertigen Client eintragen, ohne einen Prozess zu starten.
+    #[cfg(test)]
+    pub(crate) fn test_insert(&mut self, key: Key, client: client::Client) {
+        let launch = servers::Launch { program: PathBuf::new(), args: vec![], found: PathBuf::new(), rustup_proxy: false, lsp_root: None, raw_tail: None, invalid: None };
+        self.entries.insert(key.clone(), Entry { server: key.0, language: "rust".into(), root: key.1, launch, client: Some(client), stopped: None, counted: false, started: ("rust".into(), (false, true, true)) });
     }
 
     /// Je Bild alle Server abfragen; liefert, ob sich etwas getan hat.
@@ -643,6 +706,70 @@ impl Servers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #441 (Entscheidung 2027-01-01): Umlegen der Inlay-Schalter startet nur Server neu, deren Startoptionen sich dadurch
+    /// ändern, und erst, wenn die Schalter stillstehen.
+    #[test]
+    fn inlay_switches_restart_only_servers_whose_start_options_change() {
+        const GO: &str = "gopls";
+        let mut s = Servers::default();
+        let key = |n: &str| (n.to_string(), PathBuf::from("p"));
+        let insert = |s: &mut Servers, n: &str, lang: &str, sw: InlaySwitches| {
+            s.test_insert(key(n), client::tests::scripted(|_| Some(vec![])));
+            let e = s.entries.get_mut(&key(n)).unwrap();
+            e.language = lang.into();
+            e.started = (lang.into(), sw);
+        };
+        let all = [(GO, "go"), ("typescript-language-server", "typescript"), ("lua-language-server", "lua"), ("rust-analyzer", "rust"), ("pylsp", "python")];
+        let mut set = SmartSettings::default();
+        let off = set.inlay_switches();
+        all.iter().for_each(|(n, l)| insert(&mut s, n, l, off));
+        let runs = |s: &Servers| -> Vec<bool> { all.iter().map(|(n, _)| s.entries[&key(n)].client.is_some()).collect() };
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        assert!(!s.settle_inlay(&set, at(0)));
+        // Hin und Her: nichts startet neu, der letzte Stand ist der alte.
+        for i in 0..11 {
+            set.inlay_hints = i % 2 == 0;
+            s.settle_inlay(&set, at(100 + i * 300));
+        }
+        set.inlay_hints = false;
+        assert!(!s.settle_inlay(&set, at(9_000)) && !s.settle_inlay(&set, at(20_000)));
+        assert_eq!(runs(&s), vec![true; 5]);
+        // Unterschalter bei ausgeschalteten Hinweisen: ohne Wirkung
+        set.inlay_types = false;
+        s.settle_inlay(&set, at(21_000));
+        s.settle_inlay(&set, at(23_000));
+        assert_eq!(runs(&s), vec![true; 5]);
+        // An: nach der Ruhe genau die drei mit Voreinstellung, Absturzzählung zurück wie beim Neustart von Hand
+        set.inlay_types = true;
+        set.inlay_hints = true;
+        s.crashes.insert("go".into(), vec![t0]);
+        s.crashes.insert("rust".into(), vec![t0]);
+        assert!(s.settle_inlay(&set, at(30_000)) && s.settle_inlay(&set, at(30_900)), "wartet");
+        assert_eq!(runs(&s), vec![true; 5]);
+        s.settle_inlay(&set, at(31_100));
+        assert_eq!(runs(&s), vec![false, false, false, true, true]);
+        assert!(s.entries[&key(GO)].stopped.is_none() && !s.crashes.contains_key("go") && s.crashes.contains_key("rust"));
+        // Mit den neuen Schaltern gestartet: kein weiterer Neustart; ein Unterschalter ändert die Optionen wieder
+        insert(&mut s, GO, "go", set.inlay_switches());
+        assert!(!s.settle_inlay(&set, at(40_000)));
+        assert!(runs(&s)[0]);
+        set.inlay_params = false;
+        s.settle_inlay(&set, at(50_000));
+        s.settle_inlay(&set, at(51_100));
+        assert!(!runs(&s)[0]);
+        // Eigene init_options legen alles fest: gleich, also kein Neustart. Angehaltene bleiben angehalten.
+        insert(&mut s, GO, "go", set.inlay_switches());
+        insert(&mut s, "lua-language-server", "lua", set.inlay_switches());
+        s.stop(&key("lua-language-server"));
+        set.init_options.insert("go".into(), inlay_preset(GO, &set).unwrap());
+        set.inlay_params = true;
+        s.settle_inlay(&set, at(60_000));
+        s.settle_inlay(&set, at(61_100));
+        assert!(runs(&s)[0]);
+        assert!(s.entries[&key("lua-language-server")].stopped.is_some());
+    }
 
     #[test]
     fn go_to_usages_is_optional_default_on_and_round_trips() {

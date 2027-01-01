@@ -2902,7 +2902,9 @@ Vorbereitung wie in Abschnitt 172, zusätzlich ein Go-Projekt mit gopls. Jeden P
 - [ ] **Kein Text:** Cursor mit ←/→ springt über den Hinweis (keine Stelle darin); Klick in den Hinweis setzt den Cursor an seine Stelle; Zeile markieren und kopieren → Zwischenablage ohne Hinweis; Suche findet ihn nicht; Speichern → Datei ohne Hinweis.
 - [ ] **Tooltip und Sprung:** Überfahren → Tooltip des Servers; **Strg+Klick** auf einen Typ-Hinweis → Sprung zur Typdefinition, Alt+← zurück.
 - [ ] **Umbruch:** Zeilenumbruch an, schmale Teilung → Zeilen mit Hinweisen brechen am Rand um, kein Text und kein Hinweis läuft rechts hinaus; Cursor ↑/↓, Pos1/Ende, Klick und Auswahl treffen in umbrochenen Zeilen genau; Hinweis genau am Anfang einer Zeile oder Bildschirmzeile ist sichtbar; Zeilen mit Tabs bleiben ausgerichtet. Fenster schmaler/breiter ziehen und Hinweise aus/an → Umbruch passt sich sofort an.
-- [ ] **Voreinstellungen:** gopls und typescript-language-server zeigen Hinweise nur mit eingeschaltetem Schalter (nach Server-Neustart); eigene `init_options` (z. B. `hints.parameterNames: false`) gewinnen.
+- [ ] **Voreinstellungen:** gopls und typescript-language-server zeigen Hinweise nur mit eingeschaltetem Schalter; eigene `init_options` (z. B. `hints.parameterNames: false`) gewinnen.
+- [ ] **Neustart von selbst:** Go- oder TypeScript-Datei offen, Server läuft → Schalter an: nach etwa einer Sekunde startet genau dieser Server neu (Fenster *Language Server*), Diagnosen und Hinweise erscheinen ohne weiteren Klick; rust-analyzer läuft weiter. Unterschalter umlegen → wieder ein Neustart. Schalter mehrmals schnell hin und her → höchstens ein Neustart, zurück auf dem alten Stand keiner. Server vorher angehalten → bleibt angehalten.
+- [ ] **Neu starten von Hand:** Fenster *Language Server* → *Neu starten* → Diagnosen, Farben und Hinweise der offenen Dateien kommen wieder, ohne zu tippen.
 - [ ] **Grenzen:** Hinweis länger als 30 Zeichen → mit `…` gekürzt; sehr lange Zeile, große Datei, Minimap → keine Hinweise; Rollen in langer Datei → neue Anfrage nur für den sichtbaren Bereich (Protokoll).
 
 ## 175 · Editor: Farben des Sprachservers (#442, 3.13.0)
