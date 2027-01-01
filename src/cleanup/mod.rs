@@ -35,6 +35,9 @@ pub const HOT_EXIT: &str = "hot-exit";
 /// Zustand des Editor-Reiters (offener Ordner, Tabs, Teilungen, zuletzt geöffnet; #54, intern) – gehört zu
 /// „Sitzungen und Layout“.
 pub const EDITOR_STATE: &str = "editor-state.json";
+/// Eingeklappte Stellen des Editors je Datei (#443, intern; `app::editor_ui` `fold_store::FILE`) – enthält Pfade geöffneter
+/// Dateien und gehört darum auch zu „Sitzungen und Layout“.
+pub const EDITOR_FOLDS: &str = "editor-folds.json";
 /// Beispiel-Theme, das immer bleibt (wird beim Start ohnehin neu angelegt).
 pub const EXAMPLE_THEME: &str = "nord-beispiel.json";
 /// Standard für „älter als X Tage“.
@@ -304,7 +307,7 @@ impl Item {
             Themes => l.t("Selbst angelegte Themes (themes\\*.json) samt Hintergrundbildern (themes\\<name>\\); eingebaute und das Beispiel bleiben.", "Themes you created (themes\\*.json) with their background images (themes\\<name>\\); built-in ones and the example stay."),
             SystemPrompt => l.t("Zurück zur eingebauten Vorlage.", "Back to the built-in template."),
             Database => l.t("paneldeck.db – wird vorher immer gesichert. Neustart.", "paneldeck.db – always backed up first. Restart."),
-            Sessions => l.t("state.json, Scrollback, Chats und die Tabs des Editors (editor-state.json); offene Sitzungen werden beendet. Neustart.", "state.json, scrollback, chats and the editor's tabs (editor-state.json); open sessions are ended. Restart."),
+            Sessions => l.t("state.json, Scrollback, Chats und die Tabs und eingeklappten Stellen des Editors (editor-state.json, editor-folds.json); offene Sitzungen werden beendet. Neustart.", "state.json, scrollback, chats and the editor's tabs and collapsed folds (editor-state.json, editor-folds.json); open sessions are ended. Restart."),
             SettingsAll => l.t("Wie --reset-settings (mit .bak-Kopie).", "Like --reset-settings (with a .bak copy)."),
             SettingsModels => l.t("Eingerichtete LLM-Server samt gespeicherter Schlüssel.", "Configured LLM servers including stored keys."),
             SettingsClaude => l.t("Standard-Startoptionen neuer Claude-Sitzungen.", "Default start options of new Claude sessions."),
@@ -818,6 +821,7 @@ pub fn scan(ctx: &Ctx) -> Scan {
                 let mut files = one_file(&d.join("state.json"));
                 // Tabs, Teilungen und „zuletzt geöffnet“ des Editor-Reiters (#54).
                 files.extend(one_file(&d.join(EDITOR_STATE)));
+                files.extend(one_file(&d.join(EDITOR_FOLDS)));
                 files.extend(sb_all.iter().cloned());
                 files.extend(ch_all.iter().cloned());
                 Found { files, linked: sb_link.iter().chain(ch_link.iter()).cloned().collect(), ..Default::default() }

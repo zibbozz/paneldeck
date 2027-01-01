@@ -671,10 +671,13 @@ fn editor_buffers_and_editor_context_entry() {
     assert!(Item::HotExit.needs_typing(false) && !Item::HotExit.preselected());
     assert!(Item::HotExit.needs_restart(), "offene Tabs schreiben ihre Puffer beim Beenden neu");
     assert_eq!(HOT_EXIT, "hot-exit", "Ordner des Editors (app::editor_ui HOT_DIR)");
-    // editor-state.json gehört zu „Sitzungen und Layout“.
+    // editor-state.json und die eingeklappten Stellen (Review 3.13.0) gehören zu „Sitzungen und Layout“.
     let d0 = tmp("edstate");
-    put(&d0.join(EDITOR_STATE), 5);
-    assert!(scan(&ctx(&d0)).found(Item::Sessions).unwrap().files.iter().any(|f| f.path.ends_with(EDITOR_STATE)));
+    for name in [EDITOR_STATE, EDITOR_FOLDS] {
+        put(&d0.join(name), 5);
+        assert!(scan(&ctx(&d0)).found(Item::Sessions).unwrap().files.iter().any(|f| f.path.ends_with(name)), "{name}");
+        assert!(Item::Sessions.hint(Lang::De).contains(name) && Item::Sessions.hint(Lang::En).contains(name), "{name}");
+    }
     let _ = std::fs::remove_dir_all(&d0);
     let d = tmp("edctx");
     let vals = vec![(r"Software\Classes\*\shell\Paneldeck".to_string(), Some("MUIVerb".to_string()), "Paneldeck".to_string())];

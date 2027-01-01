@@ -43,6 +43,7 @@ With `--profile <name>` the subfolder `profiles\<name>` of that folder is used.
 | `pdf-trust/` | your own trusted certificates for [verifying PDF signatures](pdf-redact-sign.md#own-trust-list-pdf-trust) (`.cer`/`.crt`/`.der`/`.pem`; Paneldeck names its own files `<SHA-256>.cer`; since 3.11.0) |
 | `profiles/<name>/` | data folders of the [profiles](command-line.md#profiles-and-several-instances), each with the same structure |
 | `editor-state.json` | open folder, tabs, splits and recent files of the [Editor tab](editor.md) (internal, since 3.0.0) |
+| `editor-folds.json` | collapsed folds per file in the editor (internal, since 3.13.0) |
 | `ipc.json` | port and token of the running instance (internal) |
 | `full-restore.pending` | full backup to restore at the next start (internal, see [Full backup](#full-backup-of-the-data-folder); deleted when the start applies it) |
 | `cleanup-pending.json` | clean-up steps scheduled for the next start (internal, see [Clean up](#clean-up); deleted once they ran) |
@@ -236,7 +237,7 @@ All fields are optional; older versions ignore them, and missing fields mean the
   | `search_include_ignored` | `false` | default of the search switch *Include ignored* |
   | `agent_open`, `agent_edit`, `agent_save` | `false` | the [agent switches](editor.md#agents) (only `true` switches one on; only effective at level *Control*) |
 
-- `hot-exit/`: unsaved editor buffers; `editor-state.json`: open folder, tabs, splits and recent files of the Editor tab (both internal formats; in *Clean up* as *Editor: unsaved buffers* and as part of *Sessions and layout*).
+- `hot-exit/`: unsaved editor buffers; `editor-state.json`: open folder, tabs, splits and recent files of the Editor tab; `editor-folds.json`: collapsed folds per file (all internal formats; in *Clean up* as *Editor: unsaved buffers*, the two files as part of *Sessions and layout*).
 
 ## New fields in 3.2.0
 - New file `save-actions.json` for the editor's [actions on save](editor.md#actions-on-save) (see [above](#actions-on-save-save-actionsjson)) and the folder `save-action-logs/`. Older versions ignore both.
