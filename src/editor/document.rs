@@ -510,6 +510,43 @@ impl Document {
         true
     }
 
+    /// Map line starts taken at revision `rev` to the current text (#443 fold ranges), many at once; `gone` marks those
+    /// inside deleted text. `false` when the change log no longer reaches back that far.
+    pub fn map_line_starts(&self, rev: u64, pos: &mut [usize], assoc: Assoc, gone: &mut [bool]) -> bool {
+        if rev > self.revision {
+            return false;
+        }
+        if rev == self.revision {
+            return true;
+        }
+        if !self.log.front().is_some_and(|(first, _)| *first <= rev + 1) {
+            return false;
+        }
+        for (r, cs) in self.log.iter() {
+            if *r > rev {
+                cs.map_all(pos, assoc, gone);
+            }
+        }
+        let len = self.len_chars();
+        for p in pos.iter_mut() {
+            *p = (*p).min(len);
+        }
+        true
+    }
+
+    /// Is every line of revision `rev` (which had `n_lines` lines) still at its place, i.e. was no line break inserted
+    /// or removed since? Cheap test for the usual typing (#443).
+    pub fn lines_kept_since(&self, rev: u64, n_lines: usize) -> bool {
+        if rev == self.revision {
+            return true;
+        }
+        // Nothing inserted with a line break and as many lines as before: none was removed either.
+        rev < self.revision
+            && self.len_lines() == n_lines
+            && self.log.front().is_some_and(|(first, _)| *first <= rev + 1)
+            && self.log.iter().rev().take_while(|(r, _)| *r > rev).all(|(_, cs)| cs.changes().iter().all(|c| !c.inserted.contains('\n')))
+    }
+
     // ---- syncing views ----
 
     /// Selections for a new view: a cursor at `pos`, synced to the current revision.

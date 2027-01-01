@@ -1115,7 +1115,7 @@ impl super::super::App {
             Cmd::ToggleWrap => self.ed.wrap = !self.ed.wrap,
             Cmd::ToggleMinimap => self.ed.minimap = !self.ed.minimap,
             Cmd::Fold(g, c) => {
-                if let Some(h) = self.ed.fold_cmd(g, c, prefs.folding, lang) {
+                if let Some(h) = self.ed.fold_cmd(g, c, &prefs, lang) {
                     self.ed.hint = Some((h, std::time::Instant::now()));
                 }
             }
@@ -1673,6 +1673,8 @@ pub(super) fn draw(ctx: &egui::Context, ed: &mut EditorUi, theme: &crate::theme:
             return;
         }
         let cx = GroupCx { theme, prefs, lang };
+        // Sichtbare Zeilen je Dokument: in diesem Bild neu sammeln (mehrere Teilungen können dasselbe zeigen).
+        ed.smart.view.visible.clear();
         show_node(ui, &mut layout, rect, ed, &cx, cmds);
         ed.panes.layout = Some(layout);
         drag_overlay(ui, ed, lang, cmds);
@@ -1977,7 +1979,8 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Inlay-Hinweise (#441, Standard aus) und Farben des Servers (#442, Standard an).
     let inlays = if cx.prefs.smart_inlay { ed.view_inlays(doc_id, cx.prefs.smart_inlay_types, cx.prefs.smart_inlay_params) } else { None };
     let sem = if cx.prefs.smart_semantic { ed.view_sem(doc_id) } else { None };
-    ed.fold_seed(doc_id, cx.prefs.folding);
+    let foldable = cx.prefs.folding && !ed.docs.get(&doc_id).is_some_and(|d| d.is_large(cx.prefs));
+    ed.fold_seed(doc_id, foldable);
     let Some(d) = ed.docs.get_mut(&doc_id) else { return };
     // Änderungsmarken (#385): im Hintergrund lesen und vergleichen.
     if super::marks::tick(d, cx.prefs, generation, std::time::Instant::now()) {
@@ -2037,7 +2040,11 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
         cmds.push(Cmd::InlayJump(loc, enc));
     }
     if let Some(v) = out.visible_lines {
+        let v = merge_visible(ed.smart.view.visible.get(&doc_id).copied(), v, focused);
         ed.smart.view.visible.insert(doc_id, v);
+    }
+    if out.folded {
+        ed.lift_all_views(doc_id);
     }
     if let Some(at) = out.caret
         && ed.smart.edit.rename.as_ref().is_some_and(|b| b.group == g && b.doc == doc_id)
@@ -2133,6 +2140,23 @@ fn show_group(ui: &mut Ui, g: u64, rect: Rect, ed: &mut EditorUi, cx: &GroupCx, 
     // Rahmen der fokussierten Gruppe (bei mehreren)
     if focused && ed.panes.groups.len() > 1 {
         ui.painter().rect_stroke(rect.shrink(0.5), 0.0, Stroke::new(1.0_f32, style::accent().gamma_multiply(0.5)), StrokeKind::Inside);
+    }
+}
+
+/// So viele Zeilen darf der gemeinsame Bereich mehrerer Teilungen umfassen ([`merge_visible`]).
+const VISIBLE_SPAN_MAX: usize = 5_000;
+
+/// Sichtbare Zeilen eines Dokuments über mehrere Teilungen: der Bereich, der beide umfasst (der Sprachserver wird je
+/// Dokument für einen Bereich gefragt). Liegen sie zu weit auseinander, zählt die fokussierte Teilung.
+pub(super) fn merge_visible(old: Option<(usize, usize)>, new: (usize, usize), focused: bool) -> (usize, usize) {
+    let Some(old) = old else { return new };
+    let all = (old.0.min(new.0), old.1.max(new.1));
+    if all.1 - all.0 <= VISIBLE_SPAN_MAX {
+        all
+    } else if focused {
+        new
+    } else {
+        old
     }
 }
 
