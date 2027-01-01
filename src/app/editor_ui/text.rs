@@ -399,7 +399,7 @@ pub(super) fn rows_of(doc: &Document, line: usize, cols: Option<usize>, tab: usi
     let tail: usize = hints[hi..].iter().map(|h| h.1).sum();
     let start = *rows.last().unwrap_or(&0);
     if tail > 0 && v + tail - row_v > cols && len > start + 1 {
-        let col = last_space.map(|(c, sv)| (c, sv)).filter(|(c, sv)| *c > start && *c < len && v + tail - sv <= cols).map_or(len - 1, |(c, _)| c);
+        let col = last_space.filter(|(c, sv)| *c > start && *c < len && v + tail - sv <= cols).map_or(len - 1, |(c, _)| c);
         rows.push(col);
     }
     rows

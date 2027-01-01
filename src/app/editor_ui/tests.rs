@@ -301,7 +301,10 @@ fn wrapping_with_hints_keeps_tab_stops() {
         for (start, _, v) in test_rows(&d, 0, 11, 4).into_iter().skip(1) {
             assert_eq!(v, vcol(&d, 0, start, 4));
         }
-        assert_eq!(test_rows(&d, 0, 11, 4).iter().map(|r| r.0).collect::<Vec<_>>(), vec![0, 6, 12]);
+        assert_eq!(test_rows(&d, 0, 11, 4).iter().map(|r| r.0).collect::<Vec<_>>(), vec![0, 6]);
+        // Die Zeile ist genau 18 Spalten breit; ein Tab, der den Hinweis mitzählt, bräuchte eine mehr.
+        assert_eq!(test_rows(&d, 0, 18, 4).len(), 1);
+        assert_eq!(test_rows(&d, 0, 17, 4).len(), 2);
     });
 }
 

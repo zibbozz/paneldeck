@@ -738,8 +738,8 @@ fn build() -> Vec<Item> {
             &[
                 "ollama", "lm studio", "openai", "server", "modell", "model", "api key", "schlüssel", "kontext", "context", "stufe", "level", "werkzeuge", "tools", "chat-prompt", "chat prompt",
                 // Felder je llama.cpp-Server (#520), Beschriftungen wie in `llama_settings_ui`/`llama_fit_ui`
-                "llama.cpp", "llama-server", "Genaue Berechnung", "Exact calculation", "llama-fit-params", "Automatisch neu berechnen", "Recalculate automatically", "Sicherheitsabstand", "Safety margin", "Build", "CUDA",
-                "Programm", "Program", "Modellordner", "Model folders", "Gleichzeitig geladen", "Loaded at once", "Entladen nach", "Unload after",
+                "llama.cpp", "llama-server", "genaue berechnung", "exact calculation", "llama-fit-params", "automatisch neu berechnen", "recalculate automatically", "sicherheitsabstand", "safety margin", "build", "cuda",
+                "programm", "program", "modellordner", "model folders", "gleichzeitig geladen", "loaded at once", "entladen nach", "unload after",
             ],
             Def::S { modified: Arc::new(|s: &Settings, d: &Settings| !s.llm_servers.is_empty() || !same(&s.chat_prompt_parts, &d.chat_prompt_parts)), reset: None },
         ),
@@ -1419,7 +1419,7 @@ mod tests {
         for q in ["cuda", "CUDA", "llama.cpp"] {
             assert!(search(&Query::new(q), Lang::En).hits.contains_key("llm_servers"), "{q}");
         }
-        assert_eq!(search(&Query::new("Recalculate automatically"), Lang::En).hits.get("llm_servers"), Some(&Via::Keyword("Recalculate automatically")));
+        assert_eq!(search(&Query::new("Recalculate automatically"), Lang::En).hits.get("llm_servers"), Some(&Via::Keyword("recalculate automatically")));
     }
 
     #[test]

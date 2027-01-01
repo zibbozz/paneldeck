@@ -119,7 +119,7 @@ fn is_import(t: &str) -> bool {
 
 /// `Some(true)` = region start, `Some(false)` = region end.
 fn is_region_marker(t: &str) -> Option<bool> {
-    let s = t.trim_start_matches(|c: char| matches!(c, '/' | '#' | '-' | '<' | '!' | '*' | ';' | '\'' | '%')).trim_start();
+    let s = t.trim_start_matches(['/', '#', '-', '<', '!', '*', ';', '\'', '%']).trim_start();
     let s = s.strip_prefix("pragma ").unwrap_or(s);
     let low = s.to_ascii_lowercase();
     let start = |w: &str| low.starts_with(w) && low[w.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric());
@@ -538,11 +538,6 @@ impl FoldState {
     pub fn starting_at(&self, line: usize) -> Option<&FoldRange> {
         let i = self.ranges.partition_point(|r| r.start < line);
         self.ranges.get(i).filter(|r| r.start == line)
-    }
-
-    #[cfg(test)]
-    pub fn is_collapsed(&self, doc: &Document, line: usize) -> bool {
-        self.collapsed_lines(doc).contains(&line)
     }
 
     /// Collapse/expand the range starting on `line`. Returns whether something changed.
